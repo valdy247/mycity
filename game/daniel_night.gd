@@ -142,7 +142,7 @@ func _lead(delta: float,target: Vector3) -> void:
 		lead_retry = 0.0
 		actor.remove_meta("conversation_until")
 		business._notify("Daniel: Dale, mano, vamos caminando.")
-	if actor.global_position.distance_to(player_at)>12.0 and not world.street_geometry.point_on_road(actor.global_position):
+	if actor.global_position.distance_to(player_at)>5.5 and not world.street_geometry.point_on_road(actor.global_position):
 		actor.animate(delta,false)
 		return
 	if actor.global_position.distance_to(target)<2.2:
@@ -183,14 +183,15 @@ func _lead(delta: float,target: Vector3) -> void:
 		return
 	var next: Vector3 = lead_path[lead_index]
 	var before: Vector3 = actor.global_position
-	var step := before.move_toward(next,1.8*delta)
+	var speed: float = game.normal_walk_speed()
+	var step := before.move_toward(next,speed*delta)
 	# Check each actual step. Keep the chosen waypoint until reached.
 	if step.distance_to(player_at)<.85 and step.distance_to(player_at)<before.distance_to(player_at):
 		actor.animate(delta,false)
 		lead_still += delta
 	elif _lead_clear(before,step) and world.pedestrian_space_clear(actor,step,.52):
 		actor.remove_meta("conversation_until")
-		actor.walk_to(next,delta,1.8)
+		actor.walk_to(next,delta,speed)
 		lead_still = 0.0
 		lead_notice = false
 	else:
@@ -381,27 +382,171 @@ func ready() -> bool:
 	var activities: Dictionary = state.activities
 	return activities.size()>=3 or int(state.get("rum_servings",6))<=0
 
+const SHOP_VERSION := 2
+const SHOP_ROOM := Vector3(95,175,0)
+var shop_interior: Node3D
+var shop_sign: Node3D
+var shop_seller: Person
+var shop_previous_first := true
+
+func _resolve_corner_shop() -> bool:
+	if int(state.get("night_shop_version",0))==SHOP_VERSION and _point("night_cafe_entry").is_finite():
+		_build_shop_sign()
+		return true
+	var home: Vector3 = party._house()
+	if not home.is_finite(): return false
+	# Reuse a residential facade on the opposite side of the street.
+	# No new building over the existing OSM geometry.
+	var home_normal := Vector3.ZERO
+	var door_distance := INF
+	for entry in world.npc_doorways:
+		if String(entry.get("kind",""))!="home": continue
+		var p: Vector3 = entry.threshold
+		var distance := p.distance_to(home)
+		if distance<door_distance:
+			door_distance = distance
+			home_normal = Vector3(entry.normal)
+	var road: Dictionary = {}
+	var road_center := Vector3.INF
+	var best_road := INF
+	for edge in world.geography.roads_near(home,28.0):
+		if not bool(edge.get("driveable",false)): continue
+		var a: Vector3 = edge.a
+		var b: Vector3 = edge.b
+		var q := Geometry3D.get_closest_point_to_segment(home,a,b)
+		var direction := q-home
+		direction.y = 0.0
+		if direction.length_squared()<.01: continue
+		var facing := direction.normalized().dot(home_normal)
+		if home_normal.length_squared()>.1 and facing<.35: continue
+		var score := direction.length()+(1.0-facing)*6.0
+		if score<best_road:
+			best_road = score
+			road = edge
+			road_center = q
+	if road.is_empty(): return false
+	var across := road_center-home
+	across.y = 0.0
+	across = across.normalized()
+	var lateral := Vector3(-across.z,0,across.x)
+	var selected: Dictionary = {}
+	var best := INF
+	for entry in world.npc_doorways:
+		if String(entry.get("kind",""))!="home": continue
+		var door: Vector3 = entry.threshold
+		var normal: Vector3 = entry.normal
+		var offset := door-road_center
+		if offset.dot(across)<maxf(1.0,float(road.get("width",5.0))*.25): continue
+		if offset.dot(across)>22.0 or absf(offset.dot(lateral))>24.0: continue
+		if normal.dot(-across)<.45: continue
+		var site: Dictionary = game.carlos_mission._door_data(entry)
+		if site.is_empty(): continue
+		var p: Vector3 = site.p
+		var score := absf(offset.dot(lateral))*2.5+home.distance_to(p)
+		if score<best:
+			best = score
+			selected = site
+	if selected.is_empty(): return false
+	var door: Vector3 = selected.door
+	var entrance: Vector3 = selected.p
+	var normal: Vector3 = selected.normal
+	_remember("night_cafe",entrance)
+	_remember("night_cafe_entry",entrance)
+	_remember("night_cafe_door",door)
+	_remember("night_cafe_normal",normal)
+	_remember("night_cross_axis",across)
+	_remember("night_cross_center",road_center)
+	state.night_cafe_name = "Casa de Marta"
+	state.night_shop_version = SHOP_VERSION
+	party._save()
+	_build_shop_sign()
+	print("MyCity Daniel: venta frente a casa | casa=",home," | venta=",entrance," | distancia=",home.distance_to(entrance))
+	return true
+
+func _build_shop_sign() -> void:
+	if is_instance_valid(shop_sign): return
+	var door := _point("night_cafe_door")
+	var normal := _point("night_cafe_normal")
+	if not door.is_finite() or not normal.is_finite(): return
+	shop_sign = Node3D.new()
+	add_child(shop_sign)
+	shop_sign.global_position = door+normal*.12+Vector3.UP*2.26
+	shop_sign.rotation.y = atan2(normal.x,normal.z)
+	business._box(shop_sign,Vector3.ZERO,Vector3(.74,.27,.035),Color("#d6c5a1"))
+	var label: Label3D = business._label(shop_sign,"SE VENDE RON",Vector3(0,0,.025),Color("#493e2f"))
+	label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	label.pixel_size = .0024
+	label.font_size = 32
+	label.outline_size = 0
+
+func _enter_corner_shop() -> void:
+	_save_phase("shop")
+	business.close()
+	party.marker.hide()
+	shop_previous_first = game.first_person
+	if is_instance_valid(shop_interior): shop_interior.queue_free()
+	shop_interior = Node3D.new()
+	add_child(shop_interior)
+	shop_interior.position = SHOP_ROOM
+	var wall := Color("#bcb39d")
+	_solid(shop_interior,Vector3(0,-.10,0),Vector3(5,.2,5.5),Color("#a69b87"),2)
+	_solid(shop_interior,Vector3(0,2.95,0),Vector3(5,.2,5.5),wall)
+	for x in [-2.45,2.45]: _solid(shop_interior,Vector3(float(x),1.45,0),Vector3(.1,2.9,5.5),wall)
+	for z in [-2.70,2.70]: _solid(shop_interior,Vector3(0,1.45,float(z)),Vector3(5,2.9,.1),wall)
+	business._box(shop_interior,Vector3(0,1.0,2.62),Vector3(.95,2,.08),Color("#645747"))
+	_solid(shop_interior,Vector3(0,.52,-.55),Vector3(1.8,1.04,.68),Color("#79624a"))
+	_solid(shop_interior,Vector3(0,.62,-2.2),Vector3(2.0,1.2,.45),Color("#746650"))
+	for i in range(6):
+		var at := Vector3(-.8+float(i)*.27,1.34,-2.2)
+		business._box(shop_interior,at,Vector3(.09,.27,.09),Color("#946a3c") if i<3 else Color("#59733d"))
+		business._box(shop_interior,at+Vector3.UP*.17,Vector3(.045,.08,.045),Color("#bc965d"))
+		business._box(shop_interior,at+Vector3(0,0,.05),Vector3(.07,.08,.012),Color("#e0caa4"))
+	var light := OmniLight3D.new()
+	shop_interior.add_child(light)
+	light.position = Vector3(0,2.65,0)
+	light.omni_range = 7.0
+	light.light_energy = 1.1
+	shop_seller = Person.new()
+	shop_interior.add_child(shop_seller)
+	shop_seller.setup(931)
+	shop_seller.remove_from_group("social_people")
+	shop_seller.remove_from_group("pedestrian_spacing")
+	shop_seller.position = Vector3(0,0,-1.35)
+	shop_seller.rotation.y = 0.0
+	business._label(shop_seller,"Marta",Vector3(0,2.02,0))
+	_spawn(SHOP_ROOM+Vector3(-1.45,0,.55))
+	actor.rotation.y = PI
+	game.player.global_position = SHOP_ROOM+Vector3(.35,.86,1.65)
+	game.player.velocity = Vector3.ZERO
+	game.first_person = true
+	game.yaw = 0.0
+	game.pitch = -.08
+	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+	game._apply_camera_mode()
+	game._update_visual_lighting(true)
+	business._notify("Daniel: Buenas, Marta. ¿Te queda una botella de ron?")
+
+func _leave_corner_shop() -> void:
+	if is_instance_valid(shop_interior): shop_interior.queue_free()
+	shop_interior = null
+	shop_seller = null
+	var at := _point("night_cafe_entry")
+	game.player.global_position = at+Vector3.UP*.86
+	game.player.velocity = Vector3.ZERO
+	game.first_person = shop_previous_first
+	game._apply_camera_mode()
+	game._update_visual_lighting(true)
+	_actor_near(at)
+
 func propose() -> void:
 	if active() or party.completed(): return
-	var best := INF
-	var selected: Dictionary = {}
-	for site in world.commerce_sites:
-		if String(site.get("kind",""))!="cafe": continue
-		var entrance: Vector3 = site.entrance
-		var distance := entrance.distance_to(party._house())
-		if distance<best:
-			best = distance
-			selected = site
-	if selected.is_empty():
-		business._notify("No hay una cafetería disponible en este mapa.")
+	if not _resolve_corner_shop():
+		business._notify("No se encontró una puerta válida al frente de casa de Daniel.")
 		return
-	_remember("night_cafe",Vector3(selected.counter))
-	_remember("night_cafe_entry",Vector3(selected.entrance))
-	state.night_cafe_name = String(selected.name)
 	state.rum_servings = 0
 	party._refresh_refreshments()
 	party._save()
-	_dialog("Daniel","Mano, se acabó la bebida. Vamos a comprar una botella aquí a la esquina.","Sí, dale, vamos.",_depart)
+	_dialog("Daniel","Mano, se acabó la bebida. Vamos a comprar una botella aquí al frente.","Sí, dale, vamos.",_depart)
 
 func _depart() -> void:
 	restored = true
@@ -423,6 +568,7 @@ func objective() -> String:
 		"cafe":
 			if not is_instance_valid(actor) or actor.global_position.y>70.0: return "Espera a Daniel junto a la puerta."
 			return "Ve con Daniel a la cafetería."
+		"shop": return "Compra una botella de ron en casa de Marta."
 		"return": return "Regresa a casa de Daniel con la botella."
 		"police": return "Habla con el policía."
 		"patrol": return "Sube a la patrulla · traslado a la Cuarta Unidad."
@@ -437,7 +583,10 @@ func action() -> String:
 	if not active() or locked() or game.taxi_riding or game.driving or game.bus_riding: return ""
 	match phase():
 		"cafe":
-			if _near(_point("night_cafe"),3.0): return "[E] Comprar botella"
+			if _near(_point("night_cafe_entry"),2.1): return "[E] Entrar a casa de Marta"
+		"shop":
+			if _near(SHOP_ROOM+Vector3(0,0,0),2.0): return "[E] Comprar botella"
+			return "[E] Acércate al mostrador"
 		"police": return "[E] Hablar con el policía"
 		"patrol":
 			if not is_instance_valid(patrol) or _near(patrol.global_position,5.0): return "[E] Subir a la patrulla"
@@ -454,7 +603,9 @@ func action() -> String:
 func interact() -> bool:
 	if action().is_empty(): return false
 	match phase():
-		"cafe":
+		"cafe": _enter_corner_shop()
+		"shop":
+			if not _near(SHOP_ROOM+Vector3(0,0,0),2.0): return true
 			var cost := mini(BOTTLE_PRICE,maxi(0,int(business.ledger.cash)))
 			var body := "Dependiente: Aquí tienes la botella. Son %d CUP." % BOTTLE_PRICE
 			if cost<BOTTLE_PRICE: body = "Daniel: Mano, yo pongo lo que falta. Tú tranquilo."
@@ -474,7 +625,7 @@ func interact() -> bool:
 	return true
 
 func _buy(cost: int) -> void:
-	if phase()!="cafe": return
+	if phase()!="shop": return
 	if not bool(state.get("night_bottle_paid",false)):
 		cost = mini(cost,maxi(0,int(business.ledger.cash)))
 		business.ledger.cash -= cost
@@ -482,6 +633,7 @@ func _buy(cost: int) -> void:
 		state.night_bottle_paid = true
 	_save_phase("return")
 	business.close()
+	_leave_corner_shop()
 	_make_bottle()
 	_mark(party._house(),"Casa de Daniel")
 	business._notify("Daniel: Dale, vamos, que los muchachos están esperando.")
@@ -803,6 +955,13 @@ func _complete() -> void:
 func tick(delta: float) -> void:
 	if not active(): return
 	if not restored:
+		# Migrate old cafe checkpoints to the new across-the-street shop.
+		if phase() in ["cafe","shop","return"] and not _resolve_corner_shop():
+			retry += delta
+			if retry>=3.0:
+				retry = 0.0
+				business._notify("Buscando el punto de venta frente a Daniel.")
+			return
 		restored = true
 		match phase():
 			"cafe":
@@ -810,6 +969,7 @@ func tick(delta: float) -> void:
 				game.player.velocity = Vector3.ZERO
 				lead_retry = 0.0
 				_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
+			"shop": _enter_corner_shop()
 			"return":
 				game.player.global_position = _point("night_cafe_entry")+Vector3.UP*.86
 				game.player.velocity = Vector3.ZERO
@@ -840,6 +1000,9 @@ func tick(delta: float) -> void:
 	if business.modal_open(): return
 	match phase():
 		"cafe": _lead(delta,_point("night_cafe_entry"))
+		"shop":
+			if is_instance_valid(shop_seller): shop_seller.animate(delta,false)
+			if is_instance_valid(actor): actor.animate(delta,false)
 		"return":
 			_lead(delta,party._house())
 			retry = maxf(0.0,retry-delta)
