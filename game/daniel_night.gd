@@ -26,6 +26,9 @@ var arrival_seen := false
 var goodbye_clock := 0.0
 var goodbye_target := Vector3.INF
 var patrol_door: Node3D
+var lead_retry := 0.0
+var lead_still := 0.0
+var lead_notice := false
 
 func setup(host) -> void:
 	party = host
@@ -82,17 +85,70 @@ func _spawn(p: Vector3) -> void:
 	actor.global_position = p
 	actor.show()
 
-func _actor_near(p: Vector3) -> void:
-	var at := _ground(p+Vector3(1.3,0,0))
-	if at.is_finite(): _spawn(at)
+func _actor_near(p: Vector3) -> bool:
+	if not p.is_finite(): return false
+	var player_at: Vector3 = game.player.global_position-Vector3.UP*.86
+	var best := Vector3.INF
+	var best_score := INF
+	for radius in [1.35,1.9,2.5,3.5,5.0,7.0]:
+		for i in range(12):
+			var angle := float(i)*TAU/12.0
+			var candidate := p+Vector3(cos(angle),0,sin(angle))*float(radius)
+			var ground: Vector3 = game.yordi_mission._ground(candidate)
+			if not ground.is_finite(): continue
+			if ground.distance_to(player_at)<1.15: continue
+			if not world.pedestrian_space_clear(actor,ground,.7,false): continue
+			var score := ground.distance_to(p)
+			if world.pedestrian_segment_clear(p,ground): score -= 3.0
+			if score<best_score:
+				best = ground
+				best_score = score
+		if best.is_finite(): break
+	if not best.is_finite(): return false
+	_spawn(best)
+	game.yordi_mission.walkers.erase(actor.get_instance_id())
+	return true
 
 func _lead(delta: float,target: Vector3) -> void:
-	if not is_instance_valid(actor) or not target.is_finite(): return
-	var player_at: Vector3 = game.player.global_position
+	if not target.is_finite(): return
+	lead_retry = maxf(0.0,lead_retry-delta)
+	var player_at: Vector3 = game.player.global_position-Vector3.UP*.86
+	if not is_instance_valid(actor) or actor.global_position.y>70.0:
+		if lead_retry>0.0: return
+		lead_retry = .5
+		var origin: Vector3 = party._house() if phase()=="cafe" else _point("night_cafe_entry")
+		if not _actor_near(origin):
+			if not lead_notice:
+				lead_notice = true
+				business._notify("Daniel está saliendo. Deja libre la puerta.")
+			return
+		lead_notice = false
+		business._notify("Daniel: Dale, mano, vamos caminando.")
 	if actor.global_position.distance_to(player_at)>12.0 and not world.street_geometry.point_on_road(actor.global_position):
 		actor.animate(delta,false)
 		return
-	game.yordi_mission._walk(actor,target,delta,1.8,1.1)
+	var before: Vector3 = actor.global_position
+	if game.yordi_mission._walk(actor,target,delta,1.8,1.1):
+		lead_still = 0.0
+		return
+	if before.distance_to(actor.global_position)<.001: lead_still += delta
+	else: lead_still = 0.0
+	if lead_still>=2.0 and lead_retry<=0.0:
+		lead_retry = 1.0
+		game.yordi_mission.walkers.erase(actor.get_instance_id())
+		var direction := target-before
+		direction.y = 0.0
+		if direction.length_squared()>.01:
+			for angle in [0.0,.65,-.65,1.25,-1.25,PI*.5,-PI*.5]:
+				var candidate := before+direction.normalized().rotated(Vector3.UP,float(angle))*1.2
+				var ground: Vector3 = game.yordi_mission._ground(candidate,false)
+				if not ground.is_finite() or ground.distance_to(player_at)<.9: continue
+				if not world.pedestrian_segment_clear(before,ground) or not world.pedestrian_space_clear(actor,ground,.58): continue
+				actor.walk_to(ground,delta,1.8)
+				break
+	if lead_still>=6.0 and not lead_notice:
+		lead_notice = true
+		business._notify("Daniel está buscando paso. La cafetería está marcada en el GPS.")
 
 func _dialog(title: String,body: String,next: String,callback: Callable) -> void:
 	business._open(title,body)
@@ -127,15 +183,24 @@ func propose() -> void:
 
 func _depart() -> void:
 	restored = true
+	if is_instance_valid(party.daniel_actor):
+		actor = party.daniel_actor
+		actor.reparent(self,true)
+		business._label(actor,"Daniel",Vector3(0,2.05,0))
 	_save_phase("cafe")
 	party._exit()
-	_actor_near(party._house())
 	_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
-	business._notify("Sigue a Daniel. La cafetería está marcada.")
+	if _actor_near(party._house()):
+		business._notify("Sigue a Daniel. La cafetería está marcada.")
+	else:
+		business._notify("Daniel está saliendo. Deja libre la puerta.")
+		lead_retry = 0.0
 
 func objective() -> String:
 	match phase():
-		"cafe": return "Ve con Daniel a la cafetería."
+		"cafe":
+			if not is_instance_valid(actor) or actor.global_position.y>70.0: return "Espera a Daniel junto a la puerta."
+			return "Ve con Daniel a la cafetería."
 		"return": return "Regresa a casa de Daniel con la botella."
 		"police": return "Habla con el policía."
 		"patrol": return "Sube a la patrulla · traslado a la Cuarta Unidad."
@@ -521,12 +586,12 @@ func tick(delta: float) -> void:
 			"cafe":
 				game.player.global_position = party._house()+Vector3.UP*.86
 				game.player.velocity = Vector3.ZERO
-				_actor_near(party._house())
+				lead_retry = 0.0
 				_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
 			"return":
 				game.player.global_position = _point("night_cafe_entry")+Vector3.UP*.86
 				game.player.velocity = Vector3.ZERO
-				_actor_near(_point("night_cafe_entry"))
+				lead_retry = 0.0
 				_make_bottle()
 				_mark(party._house(),"Casa de Daniel")
 			"police","patrol":
