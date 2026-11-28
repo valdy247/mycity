@@ -2,6 +2,11 @@ extends Node3D
 # First visit story, persisted separately from reusable social gatherings.
 const Person = preload("res://street_person.gd")
 const CELL := Vector3(65,175,0)
+const CELL_SPAWN := Vector3(0,.86,1.0)
+const CELL_BED := Vector3(-1.7,0,-.65)
+const CELL_TOILET := Vector3(2.85,0,.15)
+const CELL_SINK := Vector3(2.85,0,1.65)
+const RECEPTION_DESK := Vector3(1.6,0,-.25)
 const BOTTLE_PRICE := 1200
 const TAXI_ALLOWANCE := 1500
 var party
@@ -608,7 +613,8 @@ func objective() -> String:
 		"patrol": return "Traslado a la Cuarta Unidad · mueve el ratón para mirar."
 		"station": return "Entra en la Cuarta Unidad de Policía."
 		"reception": return "Sigue al agente hasta el calabozo."
-		"cell": return "Pasa la noche en el calabozo."
+		"cell": return "Descansa en la litera izquierda hasta las 7:00 AM. Puedes usar el baño."
+		"processing": return "Habla con el agente y recupera tus pertenencias."
 		"release": return "Despídete de Daniel."
 		"taxi": return "Consigue un taxi y regresa a tu casa."
 	return ""
@@ -626,10 +632,18 @@ func action() -> String:
 			if not is_instance_valid(patrol) or _near(patrol.global_position,5.0): return "[E] Subir a la patrulla"
 		"station":
 			if _near(_point("night_station"),4.5): return "[E] Entrar a la Cuarta Unidad"
-		"reception": return "[E] Entrar al calabozo"
+		"reception":
+			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Hablar con el agente"
+			return "[E] Acércate al mostrador"
 		"cell":
-			if _near(CELL+Vector3(-1.7,0,0),2.5): return "[E] Descansar hasta mañana"
-			return "[E] Conversar con Daniel"
+			if _near(CELL+CELL_TOILET,1.05): return "[E] Usar el baño"
+			if _near(CELL+CELL_SINK,1.05): return "[E] Lavarte las manos"
+			if _near(CELL+CELL_BED,1.65): return "[E] Descansar hasta mañana"
+			if _near(CELL+Vector3(1.8,0,-.85),1.65): return "[E] Conversar con Daniel"
+			return "[E] Ver indicaciones del calabozo"
+		"processing":
+			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Recuperar pertenencias y salir"
+			return "[E] Acércate al mostrador"
 		"release":
 			if _near(_point("night_station"),6.0): return "[E] Despedirte de Daniel"
 	return ""
@@ -650,11 +664,23 @@ func interact() -> bool:
 			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
 		"patrol": _begin_escort()
 		"station": _enter_reception()
-		"reception": _enter_cell()
+		"reception":
+			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0):
+				_dialog("Recepción","Agente: Vamos a comprobar sus datos. Por ahora tendrán que esperar en el calabozo. Sus pertenencias quedan aquí.","Ir al calabozo",_enter_cell)
+			else: business._notify("Acércate al mostrador del agente.")
 		"cell":
-			if _near(CELL+Vector3(-1.7,0,0),2.5):
+			if _near(CELL+CELL_TOILET,1.05): _cell_bath(false)
+			elif _near(CELL+CELL_SINK,1.05): _cell_bath(true)
+			elif _near(CELL+CELL_BED,1.65):
 				_dialog("Calabozo","Daniel: Bueno, mano, trata de descansar. Mañana será otro día.","Dormir hasta mañana",_sleep)
-			else: _dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
+			elif _near(CELL+Vector3(1.8,0,-.85),1.65):
+				_dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
+			else:
+				_dialog("Calabozo","La litera izquierda es tuya. Daniel está junto a la otra. El baño y el lavamanos están a la derecha.","Entendido",business.close)
+		"processing":
+			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0):
+				_dialog("Recepción","Agente: Ya comprobamos sus datos. Pueden retirarse. Aquí tienen sus pertenencias. Procuren llevar sus documentos.","Salir de la unidad",_finish_processing)
+			else: business._notify("Acércate al mostrador del agente.")
 		"release": _farewell()
 	return true
 
@@ -1146,8 +1172,8 @@ func _solid(parent: Node3D,p: Vector3,size: Vector3,color: Color,layer: int=1) -
 	collision.shape = shape
 	body.add_child(collision)
 
-func _enter_reception() -> void:
-	_save_phase("reception")
+func _enter_reception(processing: bool = false) -> void:
+	_save_phase("processing" if processing else "reception")
 	business.close()
 	party.marker.hide()
 	if is_instance_valid(cell): cell.queue_free()
@@ -1167,13 +1193,20 @@ func _enter_reception() -> void:
 	light.position = Vector3(0,2.7,0)
 	light.omni_range = 10.0
 	light.light_energy = 1.0
-	game.player.global_position = cell.global_position+Vector3(0,.86,2.5)
-	game.player.velocity = Vector3.ZERO
-	game.first_person = true
-	game._apply_camera_mode()
-	game._update_visual_lighting(true)
+	var guard := Person.new()
+	cell.add_child(guard)
+	guard.setup(901)
+	guard.remove_from_group("social_people")
+	guard.remove_from_group("pedestrian_spacing")
+	guard.position = Vector3(1.6,0,-2.2)
+	guard.rotation.y = 0.0
+	guard._part(guard,"box",Vector3(0,1.18,0),Vector3(.44,.55,.28),Color("#3c5a76"))
+	guard._part(guard,"box",Vector3(0,1.77,0),Vector3(.32,.09,.31),Color("#304455"))
+	business._label(guard,"Agente",Vector3(0,2.05,0))
+	business._label(cell,"ATENCIÓN",Vector3(1.6,1.45,-1.03))
+	_place_indoor(cell.global_position+Vector3(0,.86,2.5))
 	_spawn(cell.global_position+Vector3(-1.5,0,.7))
-	business._notify("Agente: Dejen sus pertenencias aquí. Pasen al calabozo.")
+	business._notify("7:00 AM · Habla con el agente para salir." if processing else "Acércate al mostrador del agente.")
 
 func _enter_cell() -> void:
 	_save_phase("cell")
@@ -1187,10 +1220,24 @@ func _enter_cell() -> void:
 	add_child(cell)
 	cell.position = CELL
 	var wall := Color("#92928a")
-	_solid(cell,Vector3(0,-.1,0),Vector3(8,.2,6),Color("#777b76"),2)
-	_solid(cell,Vector3(0,3.1,0),Vector3(8,.2,6),wall)
+	# The jail is an isolated interior. Enclose the corridor beyond the bars
+	# so the city below and the sky cannot be seen from inside the cell.
+	_solid(cell,Vector3(0,-.1,1.15),Vector3(8,.2,8.3),Color("#777b76"),2)
+	_solid(cell,Vector3(0,3.1,1.15),Vector3(8,.2,8.3),wall)
 	for x in [-3.9,3.9]:
-		_solid(cell,Vector3(float(x),1.5,0),Vector3(.2,3,6),wall)
+		_solid(cell,Vector3(float(x),1.5,1.15),Vector3(.2,3,8.3),wall)
+	_solid(cell,Vector3(0,1.5,5.2),Vector3(8,3,.2),Color("#84877f"))
+	business._box(cell,Vector3(0,1.1,5.08),Vector3(1.15,2.2,.06),Color("#4c5354"))
+	business._label(cell,"PASILLO · PNR",Vector3(0,2.45,5.04))
+	# The continuous collision barrier prevents squeezing through visual bars.
+	var barrier := StaticBody3D.new()
+	cell.add_child(barrier)
+	barrier.position = Vector3(0,1.5,2.85)
+	var blocker := CollisionShape3D.new()
+	var block_shape := BoxShape3D.new()
+	block_shape.size = Vector3(8,3,.10)
+	blocker.shape = block_shape
+	barrier.add_child(blocker)
 	_solid(cell,Vector3(0,1.5,-2.9),Vector3(8,3,.2),wall)
 	for i in range(26):
 		_solid(cell,Vector3(-3.8+float(i)*.30,1.5,2.85),Vector3(.055,3,.055),Color("#4b5151"))
@@ -1198,33 +1245,88 @@ func _enter_cell() -> void:
 		_solid(cell,Vector3(0,float(y),2.85),Vector3(8,.06,.06),Color("#4b5151"))
 	_solid(cell,Vector3(-1.7,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
 	_solid(cell,Vector3(1.8,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
+	for x in [-1.7,1.8]:
+		for dx in [-1.05,1.05]: _solid(cell,Vector3(float(x)+float(dx),.13,-1.5),Vector3(.12,.26,.65),Color("#555b59"))
+		business._box(cell,Vector3(float(x),.52,-1.5),Vector3(2.45,.08,.69),Color("#85877c"))
+		business._box(cell,Vector3(float(x)-.91,.59,-1.5),Vector3(.40,.09,.57),Color("#aaa99c"))
+	business._label(cell,"TU LITERA",Vector3(-1.7,1.16,-1.65))
+	_build_cell_bath()
 	var light := OmniLight3D.new()
 	cell.add_child(light)
 	light.position = Vector3(0,2.75,0)
 	light.omni_range = 10.0
 	light.light_energy = 1.0
 	business._label(cell,"4TA UNIDAD · CALABOZO",Vector3(0,2.5,-2.73))
-	game.player.global_position = CELL+Vector3(0,.86,1.0)
-	game.player.velocity = Vector3.ZERO
-	game.first_person = true
-	game._apply_camera_mode()
-	game._update_visual_lighting(true)
+	_place_indoor(CELL+CELL_SPAWN)
 	_spawn(CELL+Vector3(1.8,0,-.85))
 	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
+
+func _place_indoor(at: Vector3) -> void:
+	game.player.global_position = at
+	game.player.velocity = Vector3.ZERO
+	game.player_shape.set_deferred("disabled",false)
+	game.first_person = true
+	game.yaw = 0.0
+	game.pitch = -.08
+	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+	game._apply_camera_mode()
+	game._update_visual_lighting(true)
+	# The station waypoint is only meaningful outdoors.
+	game.garage.waypoint_active = false
+	game.garage.state.gps = {}
+	game.taxis.set_garage_destination(Vector3.ZERO,"")
+	party._save()
+
+func _build_cell_bath() -> void:
+	var ceramic := Color("#c4c5b8")
+	# Basic institutional fixtures, original procedural geometry.
+	_solid(cell,Vector3(3.45,.24,.15),Vector3(.52,.48,.54),ceramic)
+	business._box(cell,Vector3(3.45,.49,.15),Vector3(.64,.10,.64),ceramic)
+	business._box(cell,Vector3(3.40,.55,.15),Vector3(.34,.025,.36),Color("#686f69"))
+	business._box(cell,Vector3(3.66,.77,.15),Vector3(.20,.46,.52),ceramic)
+	_solid(cell,Vector3(3.47,.76,1.65),Vector3(.60,.16,.57),ceramic)
+	business._box(cell,Vector3(3.46,.85,1.65),Vector3(.34,.025,.36),Color("#78837e"))
+	business._box(cell,Vector3(3.66,.96,1.65),Vector3(.14,.13,.055),Color("#929a98"))
+	business._label(cell,"BAÑO",Vector3(3.38,1.42,.15))
+	business._label(cell,"LAVAMANOS",Vector3(3.38,1.42,1.65))
+
+func _cell_bath(wash: bool) -> void:
+	if phase()!="cell": return
+	var bathroom: Dictionary = game.garage.state.get("bathroom",{})
+	if wash:
+		bathroom.hands_dirty = false
+		business._notify("Te lavaste las manos.")
+	else:
+		bathroom.need = 0.0
+		bathroom.rate = randf_range(.28,.45)
+		bathroom.hands_dirty = true
+		# Institutional toilet flushes as part of the interaction.
+		bathroom.flush = false
+		game.garage.bath_warned = false
+		business._notify("Usaste el baño. Puedes lavarte las manos.")
+	game.garage.state.bathroom = bathroom
+	game.garage._save()
+	party._save()
+
+func _finish_processing() -> void:
+	if phase()!="processing": return
+	_save_phase("release")
+	business.close()
+	_release_scene()
 
 func _sleep() -> void:
 	if phase()!="cell": return
 	var life = business.life
 	var duration: float = fposmod(7.0*60.0-float(life.state.minutes),1440.0)
-	if duration<60.0: duration += 1440.0
+	# Never keep the player an extra day just because it is nearly 7 AM.
+	if float(life.state.minutes)>=420.0 and float(life.state.minutes)<720.0: duration = 0.0
 	game.garage._advance_home_sleep(duration)
 	life.advance_sleep_economy(duration)
 	life.advance_game_minutes(duration)
-	life.state.fatigue = maxf(0.0,float(life.state.fatigue)-35.0)
-	life.state.party_alcohol = 0.0
-	_save_phase("release")
-	business.close()
-	_release_scene()
+	life.state.fatigue = maxf(0.0,float(life.state.fatigue)-minf(55.0,duration*.12))
+	life.state.party_alcohol = maxf(0.0,float(life.state.get("party_alcohol",0.0))-duration*.45)
+	life._update_hud()
+	_enter_reception(true)
 
 func _release_scene() -> void:
 	if is_instance_valid(cell): cell.queue_free()
@@ -1300,6 +1402,7 @@ func tick(delta: float) -> void:
 			"station": _arrive_station()
 			"reception": _enter_reception()
 			"cell": _enter_cell()
+			"processing": _enter_reception(true)
 			"release": _release_scene()
 			"taxi":
 				var resume_at := _point("night_taxi_dropoff") if bool(state.get("night_taxi_arrived",false)) else _point("night_station")
@@ -1318,6 +1421,12 @@ func tick(delta: float) -> void:
 		if game.incidents._drive_trip(patrol_trip,delta) or ride_elapsed>180.0:
 			_arrive_station()
 		return
+	# Recover old saves and physics glitches without skipping the mission.
+	if phase() in ["cell","reception","processing"] and is_instance_valid(cell):
+		var local := game.player.global_position-cell.global_position
+		var limit_z := 2.70 if phase()=="cell" else 3.65
+		if absf(local.x)>3.75 or local.y<.35 or local.y>3.0 or local.z>limit_z or local.z<(-2.75 if phase()=="cell" else -3.65):
+			_place_indoor(cell.global_position+(CELL_SPAWN if phase()=="cell" else Vector3(0,.86,2.5)))
 	if business.modal_open(): return
 	match phase():
 		"cafe": _lead(delta,_point("night_cafe_entry"))
