@@ -228,6 +228,8 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 			if not goals.is_empty(): break
 	for goal in goals:
 		if _lead_avoids_blocked(goal) and _lead_clear(start,goal) and _lead_avoids_player(start,goal,player_at): return PackedVector3Array([goal])
+	var crossing := _plan_short_crossing(start,goals,player_at)
+	if not crossing.is_empty(): return crossing
 	var router = game.monte_pedestrians
 	if router.initialized:
 		# Try several reachable nodes instead of trusting only the closest
@@ -446,6 +448,22 @@ func _resolve_corner_shop() -> bool:
 		if score<best:
 			best = score
 			selected = site
+	# If a column blocks the closest door, allow the next residence on
+	# the opposite frontage, rather than returning to a remote cafeteria.
+	if selected.is_empty():
+		for entry in world.npc_doorways:
+			if String(entry.get("kind",""))!="home": continue
+			var candidate: Vector3 = entry.threshold
+			var offset := candidate-road_center
+			var normal: Vector3 = entry.normal
+			if offset.dot(across)<2.0 or offset.dot(across)>28.0: continue
+			if absf(offset.dot(lateral))>35.0 or normal.dot(-across)<.2: continue
+			var site: Dictionary = game.carlos_mission._door_data(entry)
+			if site.is_empty(): continue
+			var score := absf(offset.dot(lateral))*3.0+home.distance_to(Vector3(site.p))
+			if score<best:
+				best = score
+				selected = site
 	if selected.is_empty(): return false
 	var door: Vector3 = selected.door
 	var entrance: Vector3 = selected.p
@@ -1037,3 +1055,37 @@ func on_taxi_arrival(at: Vector3) -> void:
 
 func _lead_avoids_blocked(p: Vector3) -> bool:
 	return lead_blocked_retry<=0.0 or not lead_blocked_at.is_finite() or p.distance_to(lead_blocked_at)>.9
+
+# Dedicated short crossing for this mission: connect the two sidewalks
+# with a clear segment instead of requiring a city-wide graph route.
+func _plan_short_crossing(start: Vector3,goals: Array[Vector3],player_at: Vector3) -> PackedVector3Array:
+	var center := _point("night_cross_center")
+	var axis := _point("night_cross_axis")
+	if not center.is_finite() or not axis.is_finite() or goals.is_empty(): return PackedVector3Array()
+	axis.y = 0.0
+	axis = axis.normalized()
+	if phase()=="return": axis = -axis
+	var tangent := Vector3(-axis.z,0,axis.x)
+	var best := PackedVector3Array()
+	var best_length := INF
+	for offset in [0.0,2.0,-2.0,4.0,-4.0,6.0,-6.0,8.0,-8.0]:
+		var line := center+tangent*float(offset)
+		var near_points: Array[Vector3] = []
+		var far_points: Array[Vector3] = []
+		for depth in [2.5,3.5,4.5,5.5,6.5,8.0,10.0,12.0]:
+			var near := _lead_ground(line-axis*float(depth))
+			var far := _lead_ground(line+axis*float(depth))
+			if near.is_finite() and _lead_avoids_blocked(near): near_points.append(near)
+			if far.is_finite() and _lead_avoids_blocked(far): far_points.append(far)
+		for near in near_points:
+			if not _lead_clear(start,near) or not _lead_avoids_player(start,near,player_at): continue
+			for far in far_points:
+				if not _lead_clear(near,far): continue
+				for goal in goals:
+					if not _lead_clear(far,goal): continue
+					var length := start.distance_to(near)+near.distance_to(far)+far.distance_to(goal)
+					if length<best_length:
+						best_length = length
+						best = PackedVector3Array([near,far,goal])
+		if not best.is_empty() and absf(float(offset))>=4.0: break
+	return best
