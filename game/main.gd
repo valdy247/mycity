@@ -978,6 +978,7 @@ func _open_city_map() -> void:
 
 func _input(event: InputEvent) -> void:
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
+		if event is InputEventMouseMotion: daniel_mission.night.handle_look(event.relative)
 		get_viewport().set_input_as_handled()
 		return
 	if is_instance_valid(park_leisure) and park_leisure.active() and event is InputEventKey:
