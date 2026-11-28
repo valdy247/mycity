@@ -1581,6 +1581,9 @@ func _face_cuba_home() -> void:
 	pivot.rotation = Vector3(pitch,yaw,0)
 
 func _reset_player() -> void:
+	if carlos_mission!=null and carlos_mission.rooftop!=null and carlos_mission.rooftop.active:
+		carlos_mission.rooftop.leave()
+		return
 	if business!=null and business.first_story!=null and business.first_story.reset_checkpoint(): return
 	if is_instance_valid(park_leisure) and park_leisure.active():
 		park_leisure.end_session()
@@ -1691,6 +1694,7 @@ func _update_hud() -> void:
 	else:
 		status.text = title + "\nWASD / flechas: caminar | Mouse: mirar | Espacio: saltar\nShift: correr | R: regresar | Esc: liberar mouse"
 		var action: String = garage.action_text(player.global_position) if adaptation_mode and garage!=null and (garage.inside or garage.rental_entry_near(player.global_position)) else ""
+		if carlos_mission!=null and carlos_mission.rooftop!=null and carlos_mission.rooftop.active: action = carlos_mission.rooftop.action_text()
 		if action.is_empty() and not adaptation_mode and business!=null and business.first_story!=null: action = business.first_story.action_text()
 		if action.is_empty() and daniel_mission!=null: action = daniel_mission.action_text()
 		if action.is_empty() and is_instance_valid(park_leisure): action = park_leisure.action_text()
@@ -1757,6 +1761,7 @@ func _update_compact_hud() -> void:
 		lines.append("%d km/h · [Shift] Turbo · [E] Bajar detenido" % roundi(absf(drive_speed)*3.6))
 	else:
 		var action: String = garage.action_text(player.global_position) if adaptation_mode and garage!=null and (garage.inside or garage.rental_entry_near(player.global_position)) else ""
+		if carlos_mission!=null and carlos_mission.rooftop!=null and carlos_mission.rooftop.active: action = carlos_mission.rooftop.action_text()
 		if action.is_empty() and not adaptation_mode and business!=null and business.first_story!=null: action = business.first_story.action_text()
 		if action.is_empty() and daniel_mission!=null: action = daniel_mission.action_text()
 		if action.is_empty() and is_instance_valid(park_leisure): action = park_leisure.action_text()
@@ -2208,6 +2213,11 @@ func _physics_process(delta: float) -> void:
 			elif not _safe_exit():
 				exit_message = "No hay espacio para salir. Mueve la van."
 				message_time = 2.0
+		elif carlos_mission!=null and carlos_mission.rooftop!=null and carlos_mission.rooftop.active:
+			carlos_mission.rooftop.interact()
+			player.velocity = Vector3.ZERO
+			_update_hud()
+			return
 		elif adaptation_mode and garage!=null and (garage.rental_entry_near(player.global_position) or (garage.inside and garage.action_text(player.global_position).begins_with("[E]"))):
 			garage.interact(player.global_position)
 			player.velocity = Vector3.ZERO
@@ -2339,7 +2349,7 @@ func _physics_process(delta: float) -> void:
 			avatar.rotation.y = lerp_angle(avatar.rotation.y, atan2(direction.x, direction.z), minf(delta * 13.0, 1.0))
 		if not player.is_on_floor():
 			player.velocity.y -= 18.0 * delta
-		elif gameplay_input() and control_pressed(KEY_SPACE):
+		elif gameplay_input() and control_pressed(KEY_SPACE) and not (carlos_mission!=null and carlos_mission.rooftop!=null and carlos_mission.rooftop.active):
 			player.velocity.y = 5.5
 		player.move_and_slide()
 		if not first_person:
