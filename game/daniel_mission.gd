@@ -5,6 +5,9 @@ const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const PartyPlay = preload("res://party_play.gd")
 const ROOM := Vector3(65,110,0)
+const DANIEL_LAT := 23.1217265
+const DANIEL_LON := -82.3672583
+const HOUSE_LOCATION_VERSION := 1
 const TRACKS := ["01_fuego","02_my_oxygen","03_reggaeton_fiesta","04_music_box","05_tumbao","06_old_school_salsa","07_rumba","08_afro_cuban","09_bailando","10_bajo_la_luna"]
 # Initial rhythm-game tempos, adjustable after listening to the real audio.
 const TEMPOS := [95,95,100,92,108,100,110,105,125,125]
@@ -75,7 +78,9 @@ func setup(controller) -> void:
 	exterior.attenuation_filter_cutoff_hz = 1300.0
 	exterior.finished.connect(_next_track)
 	# Reenter the house after restart; never restore the player into an unloaded room.
-	if int(state.stage)==2: _target(false)
+	if int(state.stage)>=2 and _find_house():
+		if int(state.stage)==2: _target(false)
+		else: exterior.global_position = _house()+Vector3.UP
 
 func _save() -> void:
 	business.ledger.save_game()
@@ -94,40 +99,44 @@ func _house() -> Vector3:
 	return Vector3(float(row.get("x",INF)),float(row.get("y",0)),float(row.get("z",INF)))
 
 func _find_house() -> bool:
-	if _house().is_finite(): return true
-	var origin: Vector3 = world.home_spawn
+	if _house().is_finite() and int(state.get("house_location_version",0))==HOUSE_LOCATION_VERSION: return true
+	# Fixed WGS84 cursor location chosen by the player in the map editor.
+	var preferred: Vector3 = world.geography.project(DANIEL_LAT,DANIEL_LON)
+	var q := Vector2(preferred.x,preferred.z)
+	var footprints: Array = []
+	for item in world.geography.footprints_near(preferred,18.0):
+		if Geometry2D.is_point_in_polygon(q,item.poly): footprints.append(item.poly)
 	var best := INF
 	var selected := Vector3.INF
-	# Use a real, verified residential doorway. Optional local GPS override
-	# picks the closest verified home to the supplied latitude/longitude.
-	var config := "user://daniel_house.json"
-	var preferred := Vector3.INF
-	if FileAccess.file_exists(config):
-		var f := FileAccess.open(config,FileAccess.READ)
-		if f!=null:
-			var data: Variant = JSON.parse_string(f.get_as_text())
-			if data is Dictionary and data.has("lat") and data.has("lon"):
-				preferred = world.geography.project(float(data.lat),float(data.lon))
-			f.close()
 	for entry in world.npc_doorways:
 		if String(entry.get("kind",""))!="home": continue
 		var door: Vector3 = entry.threshold
-		var distance := origin.distance_to(door)
-		if preferred.is_finite():
-			if door.distance_to(preferred)>40.0: continue
-		elif distance<35.0 or distance>350.0: continue
-		if not game.carlos_mission.customer.is_empty():
-			var customer_point: Vector3 = game.carlos_mission.customer.get("p",Vector3.INF)
-			if door.distance_to(customer_point)<12.0: continue
+		var distance := Vector2(door.x-preferred.x,door.z-preferred.z).length()
+		if distance>18.0: continue
+		var normal: Vector3 = entry.normal
+		var inner := door-normal*.65
+		var belongs := false
+		for poly in footprints:
+			if Geometry2D.is_point_in_polygon(Vector2(inner.x,inner.z),poly):
+				belongs = true
+				break
+		if not footprints.is_empty() and not belongs: continue
+		if footprints.is_empty() and distance>10.0: continue
 		var site: Dictionary = game.carlos_mission._door_data(entry)
 		if site.is_empty(): continue
 		var point: Vector3 = site.p
-		var score := point.distance_to(preferred) if preferred.is_finite() else absf(distance-125.0)
+		var score := point.distance_to(preferred)
 		if score<best:
 			best = score
 			selected = point
-	if not selected.is_finite(): return false
+	if not selected.is_finite():
+		state.erase("house")
+		state.erase("house_location_version")
+		_save()
+		print("MyCity Daniel: no se encontró una entrada residencial válida para ",DANIEL_LAT,", ",DANIEL_LON)
+		return false
 	state.house = {"x":selected.x,"y":selected.y,"z":selected.z}
+	state.house_location_version = HOUSE_LOCATION_VERSION
 	_save()
 	return true
 
