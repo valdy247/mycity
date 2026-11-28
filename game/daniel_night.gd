@@ -23,6 +23,9 @@ var restored := false
 var ride_elapsed := 0.0
 var ride_locked := false
 var arrival_seen := false
+var goodbye_clock := 0.0
+var goodbye_target := Vector3.INF
+var patrol_door: Node3D
 
 func setup(host) -> void:
 	party = host
@@ -117,6 +120,8 @@ func propose() -> void:
 	_remember("night_cafe",Vector3(selected.counter))
 	_remember("night_cafe_entry",Vector3(selected.entrance))
 	state.night_cafe_name = String(selected.name)
+	state.rum_servings = 0
+	party._refresh_refreshments()
 	party._save()
 	_dialog("Daniel","Mano, se acabó la bebida. Vamos a comprar una botella aquí a la esquina.","Sí, dale, vamos.",_depart)
 
@@ -134,6 +139,7 @@ func objective() -> String:
 		"police": return "Habla con el policía."
 		"patrol": return "Sube a la patrulla · traslado a la Cuarta Unidad."
 		"station": return "Entra en la Cuarta Unidad de Policía."
+		"reception": return "Sigue al agente hasta el calabozo."
 		"cell": return "Pasa la noche en el calabozo."
 		"release": return "Despídete de Daniel."
 		"taxi": return "Consigue un taxi y regresa a tu casa."
@@ -145,9 +151,11 @@ func action() -> String:
 		"cafe":
 			if _near(_point("night_cafe"),3.0): return "[E] Comprar botella"
 		"police": return "[E] Hablar con el policía"
-		"patrol": return "[E] Subir a la patrulla"
+		"patrol":
+			if not is_instance_valid(patrol) or _near(patrol.global_position,5.0): return "[E] Subir a la patrulla"
 		"station":
 			if _near(_point("night_station"),4.5): return "[E] Entrar a la Cuarta Unidad"
+		"reception": return "[E] Entrar al calabozo"
 		"cell":
 			if _near(CELL+Vector3(-1.7,0,0),2.5): return "[E] Descansar hasta mañana"
 			return "[E] Conversar con Daniel"
@@ -166,7 +174,8 @@ func interact() -> bool:
 		"police":
 			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
 		"patrol": _start_patrol()
-		"station": _enter_cell()
+		"station": _enter_reception()
+		"reception": _enter_cell()
 		"cell":
 			if _near(CELL+Vector3(-1.7,0,0),2.5):
 				_dialog("Calabozo","Daniel: Bueno, mano, trata de descansar. Mañana será otro día.","Dormir hasta mañana",_sleep)
@@ -237,10 +246,36 @@ func _prepare_patrol() -> bool:
 		body.global_position = Vector3(option.p)+Vector3.UP*.065
 		var d: Vector3 = option.d
 		body.rotation.y = atan2(d.x,d.z)
+		body.remove_from_group("autonomous_traffic")
 		body.add_to_group("traffic_parked")
-		business._box(body,Vector3(0,1.52,-.2),Vector3(.72,.10,.21),Color("#252e37"))
-		business._box(body,Vector3(-.20,1.62,-.2),Vector3(.29,.17,.20),Color("#377cc5"))
-		business._box(body,Vector3(.20,1.62,-.2),Vector3(.29,.17,.20),Color("#b03c39"))
+		# Build a hollow passenger cabin using the already-tested arrival vehicle.
+		if is_instance_valid(game.arrival_story):
+			for child in body.get_children():
+				if child is MeshInstance3D or child is Label3D: child.hide()
+			var visual := Node3D.new()
+			body.add_child(visual)
+			var story = game.arrival_story
+			var old_lid: Node3D = story.lid
+			var old_door: Node3D = story.door
+			var old_other: Node3D = story.opposite_door
+			story._car_shell(visual,Color("#e5e6e4"),true)
+			patrol_door = story.door
+			story.lid = old_lid
+			story.door = old_door
+			story.opposite_door = old_other
+			var driver: Person = Person.new()
+			body.add_child(driver)
+			driver.setup(901)
+			driver.remove_from_group("social_people")
+			driver.remove_from_group("pedestrian_spacing")
+			driver.position = Vector3(.39,.17,.19)
+			driver.scale = Vector3.ONE*.74
+			for leg in driver.limbs: leg.rotation.x = -1.45
+			for knee in driver.knees: knee.rotation.x = 1.35
+			for arm in driver.arms: arm.rotation.x = -1.15
+		business._box(body,Vector3(0,1.77,-.2),Vector3(.72,.10,.21),Color("#252e37"))
+		business._box(body,Vector3(-.20,1.87,-.2),Vector3(.29,.17,.20),Color("#377cc5"))
+		business._box(body,Vector3(.20,1.87,-.2),Vector3(.29,.17,.20),Color("#b03c39"))
 		for side in [-1.0,1.0]:
 			var label: Label3D = business._label(body,"PNR",Vector3(float(side)*.94,.77,.15),Color.WHITE)
 			label.rotation.y = float(side)*PI*.5
@@ -254,6 +289,7 @@ func _arrest() -> void:
 	_save_phase("patrol")
 	business.close()
 	_show_cuffs()
+	if is_instance_valid(patrol): _mark(patrol.global_position,"Patrulla PNR")
 	business._notify("Los agentes les colocan las esposas. Suban a la patrulla.")
 
 func _show_cuffs() -> void:
@@ -298,6 +334,9 @@ func _start_patrol() -> void:
 	ride_camera.position = Vector3(.32,1.35,-.65)
 	ride_camera.rotation.y = PI
 	ride_camera.make_current()
+	if is_instance_valid(cuffs):
+		cuffs.reparent(ride_camera,false)
+		cuffs.position = Vector3(0,-.29,-.54)
 	if is_instance_valid(actor):
 		actor.reparent(patrol,false)
 		actor.position = Vector3(-.38,.16,-.72)
@@ -312,6 +351,9 @@ func _clear_patrol() -> void:
 		actor.scale = Vector3.ONE
 		for leg in actor.limbs: leg.rotation.x = 0.0
 		for knee in actor.knees: knee.rotation.x = 0.0
+	if is_instance_valid(cuffs):
+		cuffs.reparent(game.play_camera,false)
+		cuffs.position = Vector3(0,-.29,-.54)
 	if is_instance_valid(ride_camera): ride_camera.queue_free()
 	if is_instance_valid(patrol): patrol.queue_free()
 	if is_instance_valid(officer): officer.queue_free()
@@ -346,6 +388,35 @@ func _solid(parent: Node3D,p: Vector3,size: Vector3,color: Color,layer: int=1) -
 	shape.size = size
 	collision.shape = shape
 	body.add_child(collision)
+
+func _enter_reception() -> void:
+	_save_phase("reception")
+	business.close()
+	party.marker.hide()
+	if is_instance_valid(cell): cell.queue_free()
+	cell = Node3D.new()
+	add_child(cell)
+	cell.position = CELL+Vector3(0,0,15)
+	var wall := Color("#b9b9ac")
+	_solid(cell,Vector3(0,-.1,0),Vector3(8,.2,8),Color("#777b76"),2)
+	_solid(cell,Vector3(0,3.1,0),Vector3(8,.2,8),wall)
+	for x in [-3.9,3.9]: _solid(cell,Vector3(float(x),1.5,0),Vector3(.2,3,8),wall)
+	for z in [-3.9,3.9]: _solid(cell,Vector3(0,1.5,float(z)),Vector3(8,3,.2),wall)
+	_solid(cell,Vector3(1.6,.55,-1.5),Vector3(2.5,1.10,.8),Color("#6c6f65"))
+	_solid(cell,Vector3(-2.1,1.05,-3.72),Vector3(1.1,2.1,.12),Color("#4b555c"))
+	business._label(cell,"CUARTA UNIDAD · RECEPCIÓN",Vector3(0,2.5,-3.7))
+	var light := OmniLight3D.new()
+	cell.add_child(light)
+	light.position = Vector3(0,2.7,0)
+	light.omni_range = 10.0
+	light.light_energy = 1.0
+	game.player.global_position = cell.global_position+Vector3(0,.86,2.5)
+	game.player.velocity = Vector3.ZERO
+	game.first_person = true
+	game._apply_camera_mode()
+	game._update_visual_lighting(true)
+	_spawn(cell.global_position+Vector3(-1.5,0,.7))
+	business._notify("Agente: Dejen sus pertenencias aquí. Pasen al calabozo.")
 
 func _enter_cell() -> void:
 	_save_phase("cell")
@@ -422,6 +493,8 @@ func _go_home() -> void:
 	business.close()
 	var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
 	_mark(home,"Mi casa")
+	goodbye_clock = 0.0
+	if is_instance_valid(actor): goodbye_target = _ground(actor.global_position+Vector3(5,0,3))
 	business._notify("Busca un taxi y selecciona tu casa como destino.")
 
 func _complete() -> void:
@@ -454,6 +527,7 @@ func tick(delta: float) -> void:
 				_police_scene()
 				if phase()=="patrol": _show_cuffs()
 			"station": _arrive_station()
+			"reception": _enter_reception()
 			"cell": _enter_cell()
 			"release": _release_scene()
 			"taxi":
@@ -470,12 +544,16 @@ func tick(delta: float) -> void:
 		"cafe": _lead(delta,_point("night_cafe_entry"))
 		"return":
 			_lead(delta,party._house())
-			if _near(party._house(),10.0): _stop()
+			if not game.taxi_riding and not game.driving and not game.bus_riding and _near(party._house(),10.0): _stop()
 		"police","patrol":
 			if is_instance_valid(officer): officer.animate(delta,false)
 		"cell":
 			if is_instance_valid(actor): actor.animate(delta,false)
 		"taxi":
+			if is_instance_valid(actor):
+				goodbye_clock += delta
+				if goodbye_target.is_finite(): game.yordi_mission._walk(actor,goodbye_target,delta,1.6,.8)
+				if goodbye_clock>12.0 or game.player.global_position.distance_to(actor.global_position)>35.0: actor.queue_free()
 			if game.taxi_riding:
 				if not bool(state.get("night_taxi_taken",false)):
 					state.night_taxi_taken = true
