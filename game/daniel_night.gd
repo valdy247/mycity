@@ -34,6 +34,9 @@ var lead_index := 0
 var lead_goal := Vector3.INF
 var lead_last_detour := Vector3.INF
 var lead_logged := false
+var lead_blocked_at := Vector3.INF
+var lead_blocked_retry := 0.0
+var lead_debug_clock := 0.0
 
 func setup(host) -> void:
 	party = host
@@ -122,6 +125,8 @@ func _actor_near(p: Vector3) -> bool:
 func _lead(delta: float,target: Vector3) -> void:
 	if not target.is_finite(): return
 	lead_retry = maxf(0.0,lead_retry-delta)
+	lead_blocked_retry = maxf(0.0,lead_blocked_retry-delta)
+	lead_debug_clock = maxf(0.0,lead_debug_clock-delta)
 	var player_at: Vector3 = game.player.global_position-Vector3.UP*.86
 	if not is_instance_valid(actor) or actor.global_position.y>70.0:
 		if lead_retry>0.0: return
@@ -145,6 +150,10 @@ func _lead(delta: float,target: Vector3) -> void:
 		return
 	if not lead_goal.is_finite() or lead_goal.distance_to(target)>.25:
 		lead_goal = target
+		lead_last_detour = Vector3.INF
+		lead_blocked_at = Vector3.INF
+		lead_blocked_retry = 0.0
+		lead_logged = false
 		lead_path = PackedVector3Array()
 		lead_retry = 0.0
 		lead_still = 0.0
@@ -188,6 +197,11 @@ func _lead(delta: float,target: Vector3) -> void:
 		actor.animate(delta,false)
 		lead_still += delta
 	if lead_still>=1.5:
+		if lead_debug_clock<=0.0:
+			lead_debug_clock = 5.0
+			print("MyCity Daniel: paso bloqueado | origen=",before," | siguiente=",next," | jugador=",player_at," | geometria libre=",_lead_clear(before,step)," | peatones libres=",world.pedestrian_space_clear(actor,step,.52))
+		lead_blocked_at = next
+		lead_blocked_retry = 5.0
 		game.monte_pedestrians.yield_to_runner(actor,next)
 		lead_path = PackedVector3Array()
 		lead_index = 0
@@ -212,7 +226,7 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 				if p.is_finite(): goals.append(p)
 			if not goals.is_empty(): break
 	for goal in goals:
-		if _lead_clear(start,goal) and _lead_avoids_player(start,goal,player_at): return PackedVector3Array([goal])
+		if _lead_avoids_blocked(goal) and _lead_clear(start,goal) and _lead_avoids_player(start,goal,player_at): return PackedVector3Array([goal])
 	var router = game.monte_pedestrians
 	if router.initialized:
 		# Try several reachable nodes instead of trusting only the closest
@@ -237,6 +251,12 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 			for e in ends.slice(0,10):
 				var path: PackedVector3Array = graph.get_point_path(int(s.id),int(e.id))
 				if path.is_empty(): continue
+				var usable := true
+				for point in path:
+					if not _lead_avoids_blocked(point):
+						usable = false
+						break
+				if not usable: continue
 				path.append(Vector3(e.p))
 				return path
 	# A real local detour, retained until the NPC reaches its end.
@@ -331,7 +351,7 @@ func _lead_local_route(start: Vector3,target: Vector3,player_at: Vector3) -> Pac
 			else:
 				p = _lead_ground(start+Vector3(float(next.x)*.8,0,float(next.y)*.8),false)
 				tried[next] = p
-			if not p.is_finite(): continue
+			if not p.is_finite() or not _lead_avoids_blocked(p): continue
 			if not _lead_avoids_player(here,p,player_at) or not _lead_clear(here,p): continue
 			positions[next] = p
 			parent[next] = key
@@ -851,3 +871,6 @@ func on_taxi_arrival(at: Vector3) -> void:
 	_remember("night_taxi_dropoff",at-Vector3.UP*.86)
 	party._save()
 	business._notify("Llegaste al barrio. Entra en casa para terminar la misión.")
+
+func _lead_avoids_blocked(p: Vector3) -> bool:
+	return lead_blocked_retry<=0.0 or not lead_blocked_at.is_finite() or p.distance_to(lead_blocked_at)>.9
