@@ -224,6 +224,7 @@ func setup(controller) -> void:
 		state.home_food.table_plate = saved_meal.get("ingredients",["arroz"]).duplicate()
 		state.home_food.table_bites = int(saved_meal.get("food_bites",3))
 		state.home_food.table_used_plate = true
+		state.home_food.table_dirty = int(state.home_food.table_bites)<=0
 		business.life.state.meal = {}
 		business.life._refresh_meal()
 	if not state.home_food.has("table_used_plate"): state.home_food.table_used_plate = not state.home_food.table_plate.is_empty()
@@ -2739,7 +2740,7 @@ func dining_look(relative: Vector2,sensitivity: float) -> void:
 	# Lock the view during a bite or sip; between actions allow just enough
 	# movement to select the plate and the bottle, never look under the table.
 	if dining_water_busy or business.life.bite_anim>0.0: return
-	game.yaw = clampf(game.yaw-relative.x*sensitivity,-.58,.22)
+	game.yaw = clampf(game.yaw-relative.x*sensitivity,-.72,.72)
 	game.pitch = clampf(game.pitch-relative.y*sensitivity,-.68,-.20)
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 
@@ -3186,7 +3187,7 @@ func _home_food_transfer(key: String,serving: bool) -> void:
 			food.heat_on = false
 			food.overcook = 0.0
 			food.burned = false
-		business._notify("Añadiste "+key+" al plato. Mira la mesa o hacia tu plato para comer.")
+		business._notify("Añadiste "+key+" al plato. Sirve otro alimento o deja el plato en la mesa.")
 	else:
 		food.stock[key] = maxi(0,int(food.stock.get(key,0))-1)
 		food.hand = ""
@@ -3209,16 +3210,21 @@ func _discard_plate_food() -> void:
 	var food: Dictionary = state.home_food
 	if home_food_busy or String(food.hand)!="plato" or food.plate.is_empty() or not _aim_food_waste(): return
 	var volume := maxi(1,ceili(float(food.plate.size())*float(food.carried_bites)/3.0))
-	if waste_volume(state.waste_items)+volume>WASTE_CAPACITY:
-		business._notify("La bolsa está llena. Saca la basura antes de tirar más comida.")
-		return
+	# A full bag uses the existing recoverable overflow, avoiding a stuck player
+	# with both table slots occupied and food still in hand.
 	home_food_busy = true
 	carried_view.hide()
 	var model := _rental_root(waste_bag,Vector3(0,.64,.08))
 	business.life.draw_home_plate(model,food.plate,int(food.carried_bites))
 	_attach_interaction_hand(model,Vector3(-.105,-.027,.045),true,true)
+	var scraps: Array[Node3D] = []
+	for i in range(1,model.get_child_count()):
+		var child = model.get_child(i)
+		if child is MeshInstance3D or child is MultiMeshInstance3D: scraps.append(child)
 	var motion := create_tween()
 	motion.tween_property(model,"rotation:x",1.35,.45)
+	motion.tween_callback(func():
+		for scrap in scraps: scrap.hide())
 	motion.tween_interval(.35)
 	motion.tween_property(model,"rotation:x",0.0,.35)
 	await motion.finished
@@ -3227,12 +3233,12 @@ func _discard_plate_food() -> void:
 	food.carried_bites = 0
 	food.plate_dirty = true
 	food.just_washed = false
-	add_house_waste("food_scraps",volume)
+	var fits := add_house_waste("food_scraps",volume)
 	home_food_busy = false
 	_refresh_carried()
 	carried_view.show()
 	_save()
-	business._notify("Restos en la basura. Conservaste el plato; llévalo al fregadero.")
+	business._notify("Restos en la basura. Conservaste el plato; llévalo al fregadero." if fits else "Bolsa llena: los restos quedaron en el suelo. Conservaste el plato.")
 
 func _tick_home_pan(delta: float) -> void:
 	if not is_instance_valid(home_pan): return
