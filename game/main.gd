@@ -359,7 +359,7 @@ func _ready() -> void:
 			arrival_story = ArrivalStory.new()
 			add_child(arrival_story)
 			arrival_story.setup(self)
-			print("MyCity HISTORIA: llegada=",arrival_story.phase," | paso=",arrival_story.state.get("step",0)," | Albertico=",business.ledger.stage," | saldo=",business.ledger.cash)
+			print("MyCity HISTORIA: llegada=",arrival_story.phase," | paso=",arrival_story.state.get("step",0)," | Dairon=",business.ledger.stage," | saldo=",business.ledger.cash)
 			if get_tree().has_meta("mycity_city_load_started"):
 				print("MyCity carga (ms): inicialización ciudad y llegada=",Time.get_ticks_msec()-int(get_tree().get_meta("mycity_city_load_started")))
 				get_tree().remove_meta("mycity_city_load_started")
@@ -1837,7 +1837,7 @@ func _greet_person() -> bool:
 	if context=="bus_wait":
 		replies = ["Aquí esperando la guagua.","Esperando a ver si llega la guagua.","Voy pa' casa, esperando el transporte.","Aquí en la parada, tú sabes.","A ver si pasa pronto la guagua."]
 	elif context=="shopping":
-		replies = ["Voy a comprar algo de comida.","Voy a ver qué tiene Albertico.","Aquí buscando algo pa' la casa.","Voy a resolver la comida de hoy.","De compras, tú sabes, en la lucha."]
+		replies = ["Voy a comprar algo de comida.","Voy a ver qué tiene Dairon.","Aquí buscando algo pa' la casa.","Voy a resolver la comida de hoy.","De compras, tú sabes, en la lucha."]
 	elif context=="homeward":
 		replies = ["Voy pa' casa, ya terminé por hoy.","Ya toca descansar un rato."]
 	elif context=="workward":

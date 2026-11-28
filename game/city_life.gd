@@ -290,7 +290,7 @@ func advance_sleep_economy(minutes: float) -> void:
 			_economy_step(current,int(state.day)+floori(minute/1440.0))
 		minute += step*GAME_MINUTES_PER_SECOND
 		remaining -= step
-	if sales>0: ledger.add_message("Albertico","Mientras descansabas vendí %d productos. Ingresaron %d CUP." % [sales,earned])
+	if sales>0: ledger.add_message("Dairon","Mientras descansabas vendí %d productos. Ingresaron %d CUP." % [sales,earned])
 	var order: Dictionary = state.order
 	if not order.is_empty():
 		order.remaining = maxf(0.0,float(order.remaining)-seconds)

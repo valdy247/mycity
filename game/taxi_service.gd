@@ -397,8 +397,8 @@ func _make_dialog() -> void:
 	factory_button.pressed.connect(func(): _business_destination(business_factory,"MIPYME de alimentos"))
 	places.add_child(factory_button)
 	home_button = Button.new()
-	home_button.text = "Puesto de Albertico"
-	home_button.pressed.connect(func(): _business_destination(business_home,"Puesto de Albertico"))
+	home_button.text = "Puesto de Dairon"
+	home_button.pressed.connect(func(): _business_destination(business_home,"Puesto de Dairon"))
 	places.add_child(home_button)
 	garage_button = Button.new()
 	garage_button.text = "Repuestos / casa"

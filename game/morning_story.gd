@@ -1,6 +1,6 @@
 extends Node3D
 # First morning in the rental home. All tasks are checkpointed; the legacy
-# Albertico trade/tutorial is deliberately not activated.
+# Dairon trade/tutorial is deliberately not activated.
 const Person = preload("res://street_person.gd")
 const ENTRY := Vector3(-.7,110.86,4.85)
 const SINK := Vector3(5.65,110.86,-4.42)
@@ -8,13 +8,13 @@ const BAG_SPOT := Vector3(-1.88,110.86,4.35)
 const LINES := [
 	["Tú","Qué día más largo... Voy a descansar un rato.",3.6],
 	["Tú","¿Quién será a esta hora?",2.3],
-	["Albertico","Buen día, mi socio. Yo soy Albertico, el vecino de al frente. ¿Tú eres familia de Odalis?",5.6],
+	["Dairon","Buen día, mi socio. Yo soy Dairon, me dicen el Monarca, el vecino de al frente. ¿Tú eres familia de Odalis?",5.6],
 	["Tú","Ah, sí, ya Odalis me habló de usted. No somos familia. Ella me alquiló esto desde Miami. Es que me deportaron, brother.",8.0],
-	["Albertico","Coño, qué mal, caballo.",2.2],
+	["Dairon","Coño, qué mal, caballo.",2.2],
 	["Tú","No, tranquilo, todo bien... Oye, ¿tú sabes de alguien que quiera comprar unas cosas que traje pa' vender?",6.2],
-	["Albertico","Tranquilo, dame eso a mí. Yo vengo en la tarde con la plata.",4.5],
+	["Dairon","Tranquilo, dame eso a mí. Yo vengo en la tarde con la plata.",4.5],
 	["Tú","Dale, mi hermano. Ven, que tengo las cosas aquí en las maletas.",4.0],
-	["Albertico","Bueno, mi socio, nos vemos por la tarde.",3.0],
+	["Dairon","Bueno, mi socio, nos vemos por la tarde.",3.0],
 	["Tú","Dale, gracias, brother.",2.2]
 ]
 var story
@@ -123,6 +123,8 @@ func _say(i: int) -> void:
 	var item: Array = LINES[i]
 	story.subtitle.text = String(item[0])+": "+String(item[1])
 	var path := "res://audio/chapter1/morning_%02d.mp3" % (i+1)
+	if String(item[0])=="Dairon":
+		path = "res://audio/chapter1/dairon/morning_%02d.mp3" % (i+1)
 	var stream: AudioStreamMP3
 	if FileAccess.file_exists(path): stream = AudioStreamMP3.load_from_file(path)
 	elif ResourceLoader.exists(path): stream = load(path) as AudioStreamMP3
@@ -299,7 +301,7 @@ func _visitor_talk(delta: float) -> void:
 	var d: Vector3 = game.player.global_position-actor.global_position
 	actor.rotation.y = lerp_angle(actor.rotation.y,atan2(d.x,d.z),minf(delta*5.0,1.0))
 	_face(actor.global_position+Vector3.UP*1.53)
-	var talking := line>=2 and line<LINES.size() and String(LINES[line][0])=="Albertico"
+	var talking := line>=2 and line<LINES.size() and String(LINES[line][0])=="Dairon"
 	actor.arms[1].rotation.x = lerpf(actor.arms[1].rotation.x,-.35+.12*sin(clock*6.0) if talking else 0.0,minf(delta*5.0,1.0))
 
 func _give_bag(i: int) -> void:

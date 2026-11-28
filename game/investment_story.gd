@@ -11,21 +11,21 @@ const OIL := Vector3(-5.38,110.86,-.65)
 const KITCHEN_AISLE := [Vector3(-2.35,110,1.0),Vector3(-5.15,110,1.0)]
 const TABLE_ROOM := Vector3(60,110,0)
 const LINES := [
-	["Tú","Déjame ponerme a limpiar un poco esta casa mientras Albertico viene.",4.4],
-	["Albertico","Mi socio, vendí todo. Aquí tienes tu plata.",3.0],
+	["Tú","Déjame ponerme a limpiar un poco esta casa mientras Dairon viene.",4.4],
+	["Dairon","Mi socio, vendí todo. Aquí tienes tu plata.",3.0],
 	["Tú","Coño, asere, tremenda ayuda.",2.1],
-	["Albertico","Oye, yo conozco una MIPYME donde podemos comprar mercancía y revenderla.",4.8],
+	["Dairon","Oye, yo conozco una MIPYME donde podemos comprar mercancía y revenderla.",4.8],
 	["Tú","¿Y eso deja algo?",1.6],
-	["Albertico","Claro, caballo. Vamos pa' allá.",2.4],
+	["Dairon","Claro, caballo. Vamos pa' allá.",2.4],
 	["Vendedor","Buen día, ¿en qué te puedo ayudar?",2.5],
 	["Tú","Mira, tengo esto. ¿Qué puedo comprar pa' empezar a invertir?",3.8],
 	["Vendedor","Mmm... a ver... Sí, llévate una caja de pollo, cien huevos y diez pomos de aceite. Eso es lo que más se vende.",7.0],
-	["Albertico","Vamos a guardar esto en tu casa y después buscamos una mesa que tengo en la mía.",5.0],
-	["Albertico","Ven, sígueme.",1.3],
-	["Albertico","Te voy a avisar cuando se me esté acabando algo, pa' tener siempre mercancía.",4.6],
+	["Dairon","Vamos a guardar esto en tu casa y después buscamos una mesa que tengo en la mía.",5.0],
+	["Dairon","Ven, sígueme.",1.3],
+	["Dairon","Te voy a avisar cuando se me esté acabando algo, pa' tener siempre mercancía.",4.6],
 	["Tú","Dale, está bien. Vamos a ver si esto camina.",3.0],
 	["Tú","Ah, mira, hazme un favor. Hoy viene un taxista a buscar este dinero. Es que tengo que ir a un lugar ahora.",6.5],
-	["Albertico","Dale, mi hermano. Nos vemos.",2.1]
+	["Dairon","Dale, mi hermano. Nos vemos.",2.1]
 ]
 var story
 var game
@@ -203,6 +203,9 @@ func _say(i: int) -> void:
 	story.voice.stop()
 	speech_left = float(item[2])+.35
 	var path := "res://audio/chapter1/investment_%02d.mp3" % (i+1)
+	# Dairon has his own new takes; the first protagonist line names him.
+	if String(item[0])=="Dairon" or i==0:
+		path = "res://audio/chapter1/dairon/investment_%02d.mp3" % (i+1)
 	var audio: AudioStreamMP3
 	if FileAccess.file_exists(path): audio = AudioStreamMP3.load_from_file(path)
 	elif ResourceLoader.exists(path): audio = load(path) as AudioStreamMP3
@@ -249,14 +252,14 @@ func _after_dialogue() -> void:
 			if is_instance_valid(money_prop): money_prop.queue_free()
 			money_prop = null
 			_set_phase("outbound","outbound")
-			_task("Sal de casa con Albertico y sube al taxi.")
+			_task("Sal de casa con Dairon y sube al taxi.")
 		"load": _purchase()
 		"unload":
 			_set_phase("unload","unload")
 			_task("Descarga las cajas y guárdalas en la cocina.")
 		"neighbor":
 			_set_phase("neighbor","neighbor")
-			_task("Sigue a Albertico hasta su casa.")
+			_task("Sigue a Dairon hasta su casa.")
 		"finish": _finish()
 
 func _seed_dirt() -> void:
@@ -508,7 +511,7 @@ func _start_ride(outbound: bool) -> void:
 		game._start_taxi_ride()
 		ride_view = Camera3D.new()
 		cab.body.add_child(ride_view)
-		# Rear bench: player and Albertico have independent seat positions.
+		# Rear bench: player and Dairon have independent seat positions.
 		ride_view.position = Vector3(.36,1.34,-.72)
 		ride_look = Vector2(0,-.03)
 		ride_view.rotation = Vector3(ride_look.y,PI,0)
@@ -517,7 +520,7 @@ func _start_ride(outbound: bool) -> void:
 		ride_view.far = 320
 		ride_view.make_current()
 		_set_phase("ride")
-		_task("Viaje con Albertico · Mueve el mouse para mirar")
+		_task("Viaje con Dairon · Mueve el mouse para mirar")
 		return
 	game.taxis.close_dialog()
 	story.subtitle.text = "No hay una ruta segura a esa acera. Pulsa E para volver a intentar."
@@ -558,7 +561,7 @@ func _ride_tick(delta: float) -> void:
 			fare_notice_left = 6.0
 			fare_notice.show()
 		_dialogue(9,9,"unload")
-		_task("Llegaste a casa con Albertico.")
+		_task("Llegaste a casa con Dairon.")
 		if is_instance_valid(cab_lid): cab_lid.rotation.x = 1.15
 		_save()
 
@@ -585,7 +588,7 @@ func _purchase() -> void:
 		_save()
 	_set_phase("load","load")
 	_rebuild_boxes()
-	_task("Lleva dos cajas al maletero. Albertico carga la de aceite.")
+	_task("Lleva dos cajas al maletero. Dairon carga la de aceite.")
 
 func _rebuild_boxes() -> void:
 	if is_instance_valid(cab_lid): cab_lid.rotation.x = 1.15 if phase in ["load","unload","return"] and not _all_at("stored") else 0.0
@@ -870,7 +873,7 @@ func _offer_manual_oil() -> void:
 	_clear_helper_path()
 	_save()
 	_rebuild_boxes()
-	game.business._notify("Ayuda a Albertico: recoge la caja de aceite del taxi y guárdala en el armario.")
+	game.business._notify("Ayuda a Dairon: recoge la caja de aceite del taxi y guárdala en el armario.")
 
 func _neighbor_lead(delta: float) -> void:
 	if not is_instance_valid(actor) or not actor.visible: return
@@ -1007,7 +1010,7 @@ func _enter_neighbor() -> void:
 	game.player.global_position = TABLE_ROOM+Vector3(0,.86,1.6)
 	_spawn_actor(TABLE_ROOM+Vector3(.9,0,.3))
 	_set_phase("table_room","table_room")
-	_task("Recoge la mesa con Albertico.")
+	_task("Recoge la mesa con Dairon.")
 
 func _lift_table() -> void:
 	carry_table = true
@@ -1122,9 +1125,9 @@ func _finish() -> void:
 		state.taxi_payment_pending = true
 		state.taxi_money_with_albertico = true
 		state.investment_complete = true
-		ledger.change_reputation("Albertico",8)
+		ledger.change_reputation("Dairon",8)
 		state.investment_stage = "done"
-		ledger.add_message("Albertico","Ya tenemos mercancía. Te aviso cuando quede poca.")
+		ledger.add_message("Dairon","Ya tenemos mercancía. Te aviso cuando quede poca.")
 		_save()
 	if is_instance_valid(actor): actor.queue_free()
 	if is_instance_valid(table): table.queue_free()
@@ -1139,7 +1142,7 @@ func _finish() -> void:
 		if bool(state.get("suitcase_sale_paid",false)):
 			game.business.show_mission_reward("+150.000 CUP","Mi primera inversión · dinero recibido por la venta de las maletas")
 		else:
-			game.business.show_mission_reward("Mi primera inversión","Negocio con Albertico establecido")
+			game.business.show_mission_reward("Mi primera inversión","Negocio con Dairon establecido")
 
 func _restore() -> void:
 	match resume:
@@ -1268,7 +1271,7 @@ func tick(delta: float) -> void:
 				_set_phase("return_door","return_door")
 				if is_instance_valid(story.morning): story.morning._play_effect(story.morning.knock)
 		"return_door":
-			_task("Abre la puerta. Albertico ha vuelto.")
+			_task("Abre la puerta. Dairon ha vuelto.")
 			_mark(Vector3(-.7,111.3,4.25))
 			story.subtitle.text = "[E] Abrir puerta" if _near_return_door() else "Acércate a la puerta de entrada."
 		"enter_actor":
@@ -1282,7 +1285,7 @@ func tick(delta: float) -> void:
 				_dialogue(1,5,"outbound")
 		"outbound","return":
 			if game.garage.inside:
-				_task("Sal de casa con Albertico.")
+				_task("Sal de casa con Dairon.")
 				_mark(ENTRY)
 				story.subtitle.text = "[E] Salir" if _near(ENTRY,1.8) else ""
 			else:
@@ -1292,7 +1295,7 @@ func tick(delta: float) -> void:
 					_park_cab(phase=="return")
 				_actor_follow(delta)
 				if not cab.is_empty():
-					_task("Sube al taxi con Albertico.")
+					_task("Sube al taxi con Dairon.")
 					_mark(cab.body.global_position+Vector3.UP*1.9)
 					story.subtitle.text = "[E] Subir al taxi" if _near(cab.body.global_position+Vector3.UP*.86,4.0) else ""
 				else: _task("Esperando una parada segura para el taxi.")
@@ -1322,7 +1325,7 @@ func tick(delta: float) -> void:
 					else: _mark(_trunk())
 					story.subtitle.text = "[E] Salir por otra caja" if game.garage.inside else "[E] Recoger caja del taxi"
 				else:
-					story.subtitle.text = "Albertico está guardando el aceite. Deja libre el paso de la cocina."
+					story.subtitle.text = "Dairon está guardando el aceite. Deja libre el paso de la cocina."
 			elif not carry.is_empty():
 				var target: Vector3 = OIL if carry=="aceite" else FRIDGE
 				_mark(target if game.garage.inside else _house_out())
@@ -1334,18 +1337,18 @@ func tick(delta: float) -> void:
 						_spawn_actor(Vector3(-2.35,110,3.9))
 					if is_instance_valid(actor) and actor.global_position.y>70.0:
 						_dialogue(10,10,"neighbor")
-					else: story.subtitle.text = "Deja libre la entrada para Albertico."
+					else: story.subtitle.text = "Deja libre la entrada para Dairon."
 				else:
-					_task("Entra a la casa. Albertico terminó de guardar la mercancía.")
+					_task("Entra a la casa. Dairon terminó de guardar la mercancía.")
 					_mark(_house_out())
 		"neighbor":
 			_neighbor_lead(delta)
 			if game.garage.inside:
 				_mark(ENTRY)
-				story.subtitle.text = "[E] Salir" if _near(ENTRY,1.8) else "Sigue a Albertico hacia la puerta."
+				story.subtitle.text = "[E] Salir" if _near(ENTRY,1.8) else "Sigue a Dairon hacia la puerta."
 			elif not neighbor.is_empty():
 				_mark(Vector3(neighbor.door)+Vector3.UP)
-				story.subtitle.text = "[E] Entrar a casa de Albertico" if _near(Vector3(neighbor.door)+Vector3.UP*.86,2.2) else ("Albertico está buscando paso. Puedes dirigirte a la puerta marcada." if neighbor_route.is_empty() else "Sigue a Albertico.")
+				story.subtitle.text = "[E] Entrar a casa de Dairon" if _near(Vector3(neighbor.door)+Vector3.UP*.86,2.2) else ("Dairon está buscando paso. Puedes dirigirte a la puerta marcada." if neighbor_route.is_empty() else "Sigue a Dairon.")
 			else: _task("No se encontró una puerta vecina accesible.")
 		"table_room":
 			_mark(table.global_position+Vector3.UP)

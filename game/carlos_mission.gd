@@ -345,7 +345,7 @@ func _prepare_call() -> void:
 
 func open_call() -> void:
 	if not _call_unlocked() and _stage()==0:
-		business._open("Carlos","La llamada estará disponible después de completar la primera inversión con Albertico.")
+		business._open("Carlos","La llamada estará disponible después de completar la primera inversión con Dairon.")
 		business._button("Cerrar",business.close)
 		return
 	if _stage()==0: _prepare_call()
@@ -1127,7 +1127,7 @@ func _process(delta: float) -> void:
 	elif game.touch_blocked(): blocker = "menú, mapa o diálogo abierto"
 	if blocker!=call_last_blocker:
 		call_last_blocker = blocker
-		print("MyCity Carlos: ", "listo para llamar" if blocker.is_empty() else blocker, "; Albertico=",business.ledger.stage,"; Carlos=",_stage())
+		print("MyCity Carlos: ", "listo para llamar" if blocker.is_empty() else blocker, "; Dairon=",business.ledger.stage,"; Carlos=",_stage())
 	if not blocker.is_empty():
 		call_wait = 0.0
 		call_ring_started = false

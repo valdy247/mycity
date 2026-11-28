@@ -50,7 +50,7 @@ var camera: Camera3D
 var albertico: Node3D
 var albertico_intro_clock := 0.0
 var adaptation_mode := false
-const ALBERTICO_INVITE_DELAY := 15.0
+const DAIRON_INVITE_DELAY := 15.0
 var arrow: Node3D
 var stand: Node3D
 var factory_arrow: Node3D
@@ -299,7 +299,7 @@ func _make_stall_details() -> void:
 		[Vector3(0,.45,-.25),Vector3(1.20,.055,.035),dark],
 		[Vector3(0,.59,.295),Vector3(1.08,.16,.014),cream]
 	])
-	stall_sign = _label(stand,"ALIMENTOS · ALBERTICO",Vector3(0,.59,.307),dark)
+	stall_sign = _label(stand,"ALIMENTOS · EL MONARCA",Vector3(0,.59,.307),dark)
 	stall_sign.billboard = BaseMaterial3D.BILLBOARD_DISABLED
 	stall_sign.pixel_size = .002
 	stall_sign.font_size = 30
@@ -391,7 +391,7 @@ func aimed_text(at: Vector3) -> String:
 	if bool(target.get_meta("paid")): return "[E] Recoger caja de "+_product_name(key)
 	if first_story!=null and first_story.active() and first_story._phase()=="shopping" and key in first_story.REQUIRED:
 		if first_story.state.bought.has(key): return "Caja ya comprada"
-		var owner := "Tú" if first_story.player_box(key) else "Albertico"
+		var owner := "Tú" if first_story.player_box(key) else "Dairon"
 		return "[E] Comprar "+_product_name(key)+" · %d CUP · Carga: %s" % [int(ledger.product(key).cost),owner]
 	return "[E] Comprar y recoger "+_product_name(key)+" · %d CUP" % int(ledger.product(key).cost)
 
@@ -405,7 +405,7 @@ func take_aimed(at: Vector3) -> bool:
 		_notify("Ya llevas una caja. G para cargarla en un vehículo.")
 		return true
 	if ledger.stage<2:
-		_notify("Primero acepta la misión de Albertico y llega a la MIPYME.")
+		_notify("Primero acepta la misión de Dairon y llega a la MIPYME.")
 		return true
 	var key := String(target.get_meta("mipyme_key"))
 	if first_story!=null and first_story.active():
@@ -465,7 +465,7 @@ func _make_scene() -> void:
 	albertico = _person(self,810)
 	albertico.position = home.to_global(Vector3(-2.55+side_offset,.105,2.85))
 	albertico.rotation.y = home.rotation.y
-	_label(albertico,"Albertico",Vector3(0,2.03,0))
+	_label(albertico,"Dairon",Vector3(0,2.03,0))
 	arrow = _arrow(albertico,Vector3(0,2.68,0),Color("#49ff72"))
 	stand = Node3D.new()
 	add_child(stand)
@@ -648,7 +648,7 @@ func mission_objectives() -> Array[String]:
 	var entries: Array[String] = []
 	if not adaptation_mode and ledger.stage<4:
 		var first := _objective()
-		if not first.is_empty(): entries.append("01 · Albertico\n"+first)
+		if not first.is_empty(): entries.append("01 · Dairon\n"+first)
 	if carlos_objective.is_valid():
 		var job := String(carlos_objective.call())
 		if not job.is_empty(): entries.append("02 · Carlos\n"+job)
@@ -1074,10 +1074,10 @@ func cargo_action(at: Vector3) -> bool:
 		else:
 			_notify("El vehículo está lleno: máximo 8 cajas.")
 	elif id==auto_unload_id and not auto_box.is_empty():
-		_notify("Albertico está descargando ese vehículo.")
+		_notify("Dairon está descargando ese vehículo.")
 	elif ledger.unload_vehicle(id):
 		last_unloaded_id = id
-		_notify("Caja descargada. Llévasela a Albertico.")
+		_notify("Caja descargada. Llévasela a Dairon.")
 	else:
 		_notify("No hay cajas en este vehículo.")
 	_sync_visuals()
@@ -1092,7 +1092,7 @@ func taxi_arrival(at: Vector3) -> void:
 			_sync_visuals()
 
 # Test only the visible body meshes, not the floating name or mission arrow.
-# Albertico has no physics collider; a ray against his mesh bounds provides
+# Dairon has no physics collider; a ray against his mesh bounds provides
 # precise selection without adding a collision body or continuous physics.
 func aimed_albertico_text(at: Vector3) -> String:
 	if not is_instance_valid(albertico) or not albertico.is_visible_in_tree() or camera==null or player==null: return ""
@@ -1115,11 +1115,11 @@ func aimed_albertico_text(at: Vector3) -> String:
 	var ray := PhysicsRayQueryParameters3D.create(origin,origin+direction*depth,1|4|8|16|32)
 	ray.exclude = [player.get_rid()]
 	if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): return ""
-	if ledger.stage==0: return "[E] Hablar con Albertico"
+	if ledger.stage==0: return "[E] Hablar con Dairon"
 	if first_story!=null and first_story.active(): return first_story.companion_action()
-	if not ledger.carry.is_empty() and ledger.stage>=3: return "[E] Entregar caja a Albertico"
-	if ledger.stage==3 and ledger.total(ledger.stock)>0: return "[E] Contratar a Albertico"
-	return "[E] Hablar con Albertico"
+	if not ledger.carry.is_empty() and ledger.stage>=3: return "[E] Entregar caja a Dairon"
+	if ledger.stage==3 and ledger.total(ledger.stock)>0: return "[E] Contratar a Dairon"
+	return "[E] Hablar con Dairon"
 
 func action_text(at: Vector3) -> String:
 	if life!=null:
@@ -1136,7 +1136,7 @@ func interact(at: Vector3) -> bool:
 	if life!=null and life.interact(at): return true
 	var action := action_text(at)
 	if action.is_empty(): return false
-	if action.contains("Albertico"):
+	if action.contains("Dairon"):
 		return interact_albertico(at)
 	if life!=null and life.sites.has("primary"):
 		life._contact_page("primary")
@@ -1146,7 +1146,7 @@ func interact(at: Vector3) -> bool:
 func interact_albertico(at: Vector3) -> bool:
 	if aimed_albertico_text(at).is_empty(): return false
 	if ledger.stage==0:
-		open_story(albertico,"Albertico",["Albertico: Asere, te tengo un bisne. Hay una gente que vende comida por cajas.","Albertico: Vamos juntos a la MIPYME. Ya hay un taxi cerca. Compramos huevos, perritos, pollo y picadillo.","Albertico: Yo te ayudo a cargar las cajas y luego montamos el puesto. Mi parte es el 15% de cada venta. ¿Te sirve?"],"Sí, vamos arriba",_accept,"No, ahora no")
+		open_story(albertico,"Dairon",["Dairon: Asere, te tengo un bisne. Hay una gente que vende comida por cajas.","Dairon: Vamos juntos a la MIPYME. Ya hay un taxi cerca. Compramos huevos, perritos, pollo y picadillo.","Dairon: Yo te ayudo a cargar las cajas y luego montamos el puesto. Mi parte es el 15% de cada venta. ¿Te sirve?"],"Sí, vamos arriba",_accept,"No, ahora no")
 	elif first_story!=null and first_story.active():
 		first_story.talk()
 	elif not ledger.carry.is_empty() and ledger.stage>=3:
@@ -1157,9 +1157,9 @@ func interact_albertico(at: Vector3) -> bool:
 			if ledger.stage==4: _request_auto_unload()
 			last_unloaded_id = ""
 	elif ledger.stage==3 and ledger.total(ledger.stock)>0:
-		open_story(albertico,"Albertico",["Albertico: Déjame la mercancía aquí. Yo la vendo y me quedo con el 15% de cada venta.","Albertico: ¿Hacemos el negocio?"],"Contratar a Albertico",_hire,"Ahora no")
+		open_story(albertico,"Dairon",["Dairon: Déjame la mercancía aquí. Yo la vendo y me quedo con el 15% de cada venta.","Dairon: ¿Hacemos el negocio?"],"Contratar a Dairon",_hire,"Ahora no")
 	else:
-		_open("Albertico","Trae las cajas de la MIPYME, cárgalas en el carro y déjamelas aquí.\n\n"+_stock_text())
+		_open("Dairon","Trae las cajas de la MIPYME, cárgalas en el carro y déjamelas aquí.\n\n"+_stock_text())
 		_button("Cerrar",close)
 	return true
 
@@ -1181,7 +1181,7 @@ func _open_shop() -> void:
 		_notify(first_story.objective())
 		return
 	if ledger.stage<2:
-		_open("MIPYME de alimentos","Primero habla con Albertico y llega aquí en taxi.")
+		_open("MIPYME de alimentos","Primero habla con Dairon y llega aquí en taxi.")
 		_button("Cerrar",close)
 		return
 	_open("MIPYME · Venta mayorista","Billetera: %d CUP. Cada caja contiene 10 unidades. Compra y recógelas en el mostrador de cajas." % ledger.cash)
@@ -1334,10 +1334,10 @@ func _phone_tile(root: Control,label_value: String,callback: Callable,key: Strin
 func open_mission_log() -> void:
 	phone_mode = true
 	_open("Misiones","Objetivos actuales y progreso")
-	_phone_metric("01 · Albertico",_objective())
+	_phone_metric("01 · Dairon",_objective())
 	var carlos_stage := int(ledger.life_data.get("carlos_paint",{}).get("stage",0))
 	var carlos_text := String(carlos_objective.call()) if carlos_objective.is_valid() else ""
-	_phone_metric("02 · Carlos",carlos_text if not carlos_text.is_empty() else ("Trabajo completado" if carlos_stage>=5 else "Disponible tras el negocio de Albertico"))
+	_phone_metric("02 · Carlos",carlos_text if not carlos_text.is_empty() else ("Trabajo completado" if carlos_stage>=5 else "Disponible tras el negocio de Dairon"))
 	var yordi_stage := int(ledger.life_data.get("yordi_ps5",{}).get("stage",0))
 	var yordi_text := String(yordi_objective.call()) if yordi_objective.is_valid() else ""
 	var daniel_text := String(daniel_objective.call()) if daniel_objective.is_valid() else ""
@@ -1480,7 +1480,7 @@ func _cancel_neighborhood_job() -> void:
 
 func open_reputation() -> void:
 	_open("Reputación","La confianza aumenta al cumplir los encargos y los acuerdos. Las misiones originales conservan sus premios.")
-	var names: Array = ["Albertico","Carlos","Marketplace"]
+	var names: Array = ["Dairon","Carlos","Marketplace"]
 	for site in _job_sites():
 		var label_value := String(site.contact)
 		if not names.has(label_value): names.append(label_value)
@@ -1693,8 +1693,8 @@ func _phone_thread(name_value: String) -> void:
 				_button("Preguntar qué tiene disponible",life._ask_stock.bind(String(id)))
 				_button("Ver contacto",life._contact_page.bind(String(id)))
 				break
-	if name_value=="Albertico" and ledger.stage==0 and bool(ledger.life_data.get("albertico_invited",false)) and not ledger.albertico_visible():
-		_button("Quedar con Albertico",_meet_albertico)
+	if name_value=="Dairon" and ledger.stage==0 and bool(ledger.life_data.get("albertico_invited",false)) and not ledger.albertico_visible():
+		_button("Quedar con Dairon",_meet_albertico)
 	if name_value=="Carlos" and carlos_call.is_valid(): _button("Llamar a Carlos",carlos_call)
 	if name_value=="Daniel" and daniel_call.is_valid(): _button("Llamar a Daniel",daniel_call)
 	if name_value=="Yordi" and yordi_call.is_valid(): _button("Llamar a Yordi",yordi_call)
@@ -1706,7 +1706,7 @@ func _meet_albertico() -> void:
 	if ledger.meet_albertico():
 		close()
 		_sync_visuals()
-		_notify("Albertico te espera afuera de tu casa.")
+		_notify("Dairon te espera afuera de tu casa.")
 		if first_story!=null: first_story.prepare_meeting()
 
 func open_phone_gps() -> void:
@@ -1750,7 +1750,7 @@ func _sync_visuals() -> void:
 	for i in range(stall_growth.size()): stall_growth[i].visible = tier>=i+1
 	if adaptation_mode and ledger.stage==4 and not daily_phase.is_empty(): _daily_apply_packing()
 	if is_instance_valid(stall_sign):
-		stall_sign.text = ("ALBERTICO · ABIERTO" if is_trading_hour() and (not adaptation_mode or daily_phase=="open") else "CERRADO · 07–18 H") if ledger.stage==4 else "ALIMENTOS · ALBERTICO"
+		stall_sign.text = ("EL MONARCA · ABIERTO" if is_trading_hour() and (not adaptation_mode or daily_phase=="open") else "CERRADO · 07–18 H") if ledger.stage==4 else "ALIMENTOS · EL MONARCA"
 	# Refresh only what changed; sales must not recreate paid boxes, cargo or hands.
 	var pending_key := JSON.stringify(ledger.pending)
 	if pending_visual_key!=pending_key:
@@ -1814,15 +1814,15 @@ func _objective() -> String:
 	if albertico==null: return "Misión no disponible: falta la MIPYME o el puesto."
 	match ledger.stage:
 		0:
-			if ledger.albertico_visible(): return "Habla con Albertico afuera de tu casa."
-			if bool(ledger.life_data.get("albertico_invited",false)): return "P · Mensajes · Responde a Albertico."
+			if ledger.albertico_visible(): return "Habla con Dairon afuera de tu casa."
+			if bool(ledger.life_data.get("albertico_invited",false)): return "P · Mensajes · Responde a Dairon."
 			return "Explora la ciudad. Pronto recibirás un mensaje."
 		1: return "Toma un taxi y selecciona MIPYME de alimentos."
 		2: return "Compra cajas y cárgalas en el carro con G."
 		3:
-			if ledger.total(ledger.stock)>0: return "Contrata a Albertico para vender."
+			if ledger.total(ledger.stock)>0: return "Contrata a Dairon para vender."
 			return "Vuelve al puesto, descarga con G y entrega con E."
-		4: return "Negocio activo · Repón mercancía cuando Albertico avise."
+		4: return "Negocio activo · Repón mercancía cuando Dairon avise."
 	return ""
 
 func _update_hud() -> void:
@@ -2193,7 +2193,7 @@ func _tick_buyer(delta: float) -> void:
 				_release_buyer()
 				return
 			buyer.set_bag(true)
-			_notify("Albertico vendió "+String(sale.product)+" · +%d CUP" % int(sale.net))
+			_notify("Dairon vendió "+String(sale.product)+" · +%d CUP" % int(sale.net))
 			if ledger.unread>before: phone_ring.play()
 			delivery_gesture = .65
 			_sync_visuals()
@@ -2213,9 +2213,9 @@ func tick(delta: float,in_vehicle: bool,editor: bool) -> void:
 	if life!=null: life.tick(delta,in_vehicle,editor)
 	if not adaptation_mode and ledger.stage==0 and not ledger.albertico_visible() and not bool(ledger.life_data.get("albertico_invited",false)) and not editor and not in_vehicle and not modal_open() and is_instance_valid(albertico):
 		albertico_intro_clock += delta
-		if albertico_intro_clock>=ALBERTICO_INVITE_DELAY and ledger.invite_albertico():
+		if albertico_intro_clock>=DAIRON_INVITE_DELAY and ledger.invite_albertico():
 			phone_ring.play()
-			_notify("Nuevo mensaje de Albertico · P para leerlo")
+			_notify("Nuevo mensaje de Dairon · P para leerlo")
 	phase += delta
 	# Only two stationary merchants; animate when near the camera.
 	if not editor and is_instance_valid(camera):
@@ -2276,7 +2276,7 @@ func _request_auto_unload() -> void:
 	auto_angle = first_story.original_angle if first_story!=null else albertico.rotation.y
 	auto_phase = "wait"
 	auto_retry = .45
-	_notify("Albertico: Deja el carro aquí, yo recojo las demás cajas.")
+	_notify("Dairon: Deja el carro aquí, yo recojo las demás cajas.")
 
 func _auto_route(from: Vector3,to: Vector3) -> PackedVector3Array:
 	if not to.is_finite(): return PackedVector3Array()
@@ -2362,10 +2362,10 @@ func _tick_auto_unload(delta: float) -> void:
 	if auto_phase=="wait":
 		if is_instance_valid(buyer) or auto_retry>0.0: return
 		if not _cargo_parked(auto_unload_id,auto_vehicle) or _cargo_vehicle(auto_unload_id)!=auto_vehicle or not _near(auto_vehicle.global_position,auto_home,AUTO_UNLOAD_RADIUS):
-			_auto_finish("Deja el vehículo cerca del puesto para que Albertico pueda descargarlo.")
+			_auto_finish("Deja el vehículo cerca del puesto para que Dairon pueda descargarlo.")
 			return
 		if ledger.total(ledger.cargo.get(auto_unload_id,{}))<=0:
-			_auto_finish("Albertico: Ya descargué todas las cajas.")
+			_auto_finish("Dairon: Ya descargué todas las cajas.")
 			return
 		_auto_set_route(_auto_find_pickup(actor))
 		if auto_path.is_empty():
@@ -2401,14 +2401,14 @@ func _tick_auto_unload(delta: float) -> void:
 			if auto_path.is_empty(): return
 		if not _auto_walk(actor,delta): return
 		if auto_phase=="return" and _cargo_vehicle(auto_unload_id)==auto_vehicle and ledger.deliver_vehicle_box(auto_unload_id,auto_box):
-			_notify("Albertico recogió una caja de "+_product_name(auto_box)+".")
+			_notify("Dairon recogió una caja de "+_product_name(auto_box)+".")
 			_sync_visuals()
 		_auto_drop_prop()
 		actor.rotation.y = auto_angle
 		if auto_phase=="cancel":
 			_auto_finish("Descarga pausada. Las cajas siguen en el vehículo.")
 		elif ledger.total(ledger.cargo.get(auto_unload_id,{}))<=0:
-			_auto_finish("Albertico: Ya descargué todas las cajas.")
+			_auto_finish("Dairon: Ya descargué todas las cajas.")
 		else:
 			auto_phase = "wait"
 			auto_retry = .5

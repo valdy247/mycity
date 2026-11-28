@@ -193,7 +193,7 @@ func _start_trip() -> bool:
 	if result.has("error"):
 		business._notify("No hay ruta segura. Pulsa R para recuperar el punto de control.")
 		return false
-	result.label = "MIPYME · con Albertico" if _phase()=="outbound" else "Mi casa · con Albertico"
+	result.label = "MIPYME · con Dairon" if _phase()=="outbound" else "Mi casa · con Dairon"
 	game.taxis.selected = cab
 	game.taxis.selected_route = result
 	game.taxis.trip_confirmed = true
@@ -245,16 +245,16 @@ func ride_ended(reached: bool) -> void:
 		actor.hide()
 		exit_retry = true
 	if not reached:
-		business._notify("Vuelve a subir al taxi para continuar con Albertico.")
+		business._notify("Vuelve a subir al taxi para continuar con Dairon.")
 		return
 	if _phase()=="outbound":
 		ledger.stage = 2
 		_set_phase("return" if ready_to_return(state.bought,state.taxi_boxes,ledger.carry) else "shopping")
-		business._notify("Tú cargas huevos y pollo. Albertico lleva perritos y picadillo. Una caja a la vez.")
+		business._notify("Tú cargas huevos y pollo. Dairon lleva perritos y picadillo. Una caja a la vez.")
 	elif _phase()=="return":
 		ledger.stage = 3
 		_set_phase("cold")
-		business._notify("Albertico: Guarda las cajas en el frío. G en el taxi, E en el refrigerador.")
+		business._notify("Dairon: Guarda las cajas en el frío. G en el taxi, E en el refrigerador.")
 
 func buy(key: String,supplier: String,paid: bool) -> void:
 	if _phase()!="shopping" or supplier!="primary" or paid or not key in REQUIRED:
@@ -281,7 +281,7 @@ func buy(key: String,supplier: String,paid: bool) -> void:
 		ledger.carry = key
 		business._notify("Lleva la caja de "+business._product_name(key)+" al taxi y pulsa G.")
 	else:
-		business._notify("Albertico: Yo llevo la caja de "+business._product_name(key)+".")
+		business._notify("Dairon: Yo llevo la caja de "+business._product_name(key)+".")
 	_save()
 	business.life.refresh_primary()
 	business._sync_visuals()
@@ -370,7 +370,7 @@ func _finish_load(assisted: bool = false) -> void:
 	loading = ""
 	_save()
 	business._sync_visuals()
-	business._notify(("Personal de la MIPYME ayudó a Albertico a cargar " if assisted else "Albertico cargó ")+business._product_name(key)+".")
+	business._notify(("Personal de la MIPYME ayudó a Dairon a cargar " if assisted else "Dairon cargó ")+business._product_name(key)+".")
 	helper_job = ""
 	helper_elapsed = 0.0
 	helper_recovered = false
@@ -585,14 +585,14 @@ func _store_cold() -> bool:
 		if ledger.deliver():
 			show_rental_stock(key)
 			business._sync_visuals()
-			business._notify("Mercancía guardada para Albertico.")
+			business._notify("Mercancía guardada para Dairon.")
 			return true
 		return false
 	if state.is_empty():
 		# Old completed saves retain the standard direct stock path.
 		if ledger.stage==4 and ledger.deliver():
 			business._sync_visuals()
-			business._notify("Caja guardada. Albertico ya dispone de ella.")
+			business._notify("Caja guardada. Dairon ya dispone de ella.")
 			return true
 		return false
 	var cold: Dictionary = state.cold
@@ -602,7 +602,7 @@ func _store_cold() -> bool:
 	business._sync_visuals()
 	if active() and all_four(cold):
 		_set_phase("table")
-		business._notify("Albertico: Vamos por una mesa que tengo en mi casa, justo enfrente.")
+		business._notify("Dairon: Vamos por una mesa que tengo en mi casa, justo enfrente.")
 	else: business._notify("Caja guardada en el refrigerador.")
 	return true
 
@@ -702,13 +702,13 @@ func _finish_handshake() -> void:
 	# Activate sales and downstream missions only after the handshake.
 	ledger.stage = 4
 	state.phase = "done"
-	ledger.add_message("Albertico","¡Ya estamos montados! Puedes darme mercancía afuera o dejarla en tu refrigerador. Mi comisión es el 15% de cada venta.")
+	ledger.add_message("Dairon","¡Ya estamos montados! Puedes darme mercancía afuera o dejarla en tu refrigerador. Mi comisión es el 15% de cada venta.")
 	_save()
 	business._sync_visuals()
 	banner.text = "MISIÓN CUMPLIDA\nTe tengo un bisne"
 	banner.show()
 	banner_clock = 4.5
-	business._notify("Ahora puedes comprar mercancía, entregarla a Albertico o guardarla en el frío.")
+	business._notify("Ahora puedes comprar mercancía, entregarla a Dairon o guardarla en el frío.")
 
 func _fetch_stock(delta: float) -> void:
 	if state.is_empty() or ledger.stage!=4 or home.is_empty(): return
@@ -773,10 +773,10 @@ func _fetch_stock(delta: float) -> void:
 	fetch_clock = 0.0
 	_save()
 	business._sync_visuals()
-	business._notify("Albertico recogió la mercancía del frío y ya puede venderla.")
+	business._notify("Dairon recogió la mercancía del frío y ya puede venderla.")
 
 func companion_action() -> String:
-	return "[E] Hablar con Albertico" if active() and not carrying_table() else ""
+	return "[E] Hablar con Dairon" if active() and not carrying_table() else ""
 
 func talk() -> void:
 	business._notify(objective())
@@ -787,10 +787,10 @@ func action_text() -> String:
 		if game.player.global_position.distance_to(at+Vector3.UP*.86)<1.85:
 			return "[E] Guardar caja en la cocina" if game.adaptation_mode and ledger.carry=="aceite" else "[E] Guardar caja en el frío"
 	if not active(): return ""
-	if carrying_table(): return "Lleva la mesa con Albertico"
+	if carrying_table(): return "Lleva la mesa con Dairon"
 	if _phase()=="room" and game.player.global_position.distance_to(ROOM+Vector3(0,.86,-.55))<2.0: return "[E] Levantar mesa entre los dos"
-	if _phase() in ["outbound","return"] and not cab.is_empty() and game.player.global_position.distance_to(cab.body.global_position+Vector3.UP*.8)<4.0: return "[E] Subir al taxi con Albertico"
-	if _phase()=="table" and not neighbor.is_empty() and not game.garage.inside and game.player.global_position.distance_to(neighbor.door+Vector3.UP*.86)<2.0: return "[E] Entrar a casa de Albertico"
+	if _phase() in ["outbound","return"] and not cab.is_empty() and game.player.global_position.distance_to(cab.body.global_position+Vector3.UP*.8)<4.0: return "[E] Subir al taxi con Dairon"
+	if _phase()=="table" and not neighbor.is_empty() and not game.garage.inside and game.player.global_position.distance_to(neighbor.door+Vector3.UP*.86)<2.0: return "[E] Entrar a casa de Dairon"
 	return ""
 
 func interact() -> bool:
@@ -799,7 +799,7 @@ func interact() -> bool:
 	if action.contains("Subir al taxi"):
 		_start_trip()
 		return true
-	if action.contains("Entrar a casa de Albertico"):
+	if action.contains("Entrar a casa de Dairon"):
 		if game.garage._free_hands(): _enter_room()
 		return true
 	if action.contains("Levantar mesa"):
@@ -809,36 +809,36 @@ func interact() -> bool:
 
 func objective() -> String:
 	match _phase():
-		"outbound": return "Viaja con Albertico. Baja con E al llegar a la MIPYME." if rider_trip else "Sube al taxi reservado con Albertico (E)."
+		"outbound": return "Viaja con Dairon. Baja con E al llegar a la MIPYME." if rider_trip else "Sube al taxi reservado con Dairon (E)."
 		"shopping":
 			var mine := 0
 			var his := 0
 			for key in PLAYER_BOXES: mine += int(state.taxi_boxes.get(key,0))
 			for key in HELPER_BOXES: his += int(state.taxi_boxes.get(key,0))
-			var progress := "Tú %d/2 · Albertico %d/2" % [mine,his]
+			var progress := "Tú %d/2 · Dairon %d/2" % [mine,his]
 			if not ledger.carry.is_empty(): return progress+" · G: cargar tu caja en el taxi."
 			var missing := PackedStringArray()
 			for key in REQUIRED:
 				if not state.bought.has(key): missing.append(business._product_name(key))
-			return progress+" · Compra: "+", ".join(missing) if not missing.is_empty() else progress+" · Espera a Albertico."
-		"return": return "Vuelve a casa en el taxi. Baja con E al llegar." if rider_trip else "Sube al taxi con Albertico (E) y vuelve a casa."
+			return progress+" · Compra: "+", ".join(missing) if not missing.is_empty() else progress+" · Espera a Dairon."
+		"return": return "Vuelve a casa en el taxi. Baja con E al llegar." if rider_trip else "Sube al taxi con Dairon (E) y vuelve a casa."
 		"cold":
 			var progress := " (%d/4)" % ledger.total(state.cold)
 			if ledger.carry.is_empty(): return "Acércate al taxi y descarga una caja (G)."+progress
 			if not game.garage.inside: return "Entra en tu casa (E) con la caja."+progress
 			return "Acércate al refrigerador y guarda la caja (E)."+progress
-		"table": return "Sal de tu casa y cruza la calle. Entra a casa de Albertico (E)."
-		"room": return "Acércate a la mesa y levántala con Albertico (E)."
+		"table": return "Sal de tu casa y cruza la calle. Entra a casa de Dairon (E)."
+		"room": return "Acércate a la mesa y levántala con Dairon (E)."
 		"room_carry": return "Caminen hasta la puerta."
 		"street_carry": return "Cruza la calle y lleva la mesa a la flecha."
-		"handshake": return "Cerrando el trato con Albertico."
+		"handshake": return "Cerrando el trato con Dairon."
 	return ""
 
 func destination() -> Dictionary:
 	if not active(): return {}
 	match _phase():
 		"outbound","return": 
-			if not cab.is_empty(): return {"p":cab.body.global_position,"label":"Taxi con Albertico"}
+			if not cab.is_empty(): return {"p":cab.body.global_position,"label":"Taxi con Dairon"}
 		"shopping":
 			if not ledger.carry.is_empty() and not cab.is_empty(): return {"p":cab.body.global_position,"label":"Taxi · cargar tu caja"}
 			return {"p":game.cuba_world.food_factory.counter,"label":"MIPYME"}
@@ -846,7 +846,7 @@ func destination() -> Dictionary:
 			if ledger.carry.is_empty() and not cab.is_empty(): return {"p":cab.body.global_position,"label":"Taxi · descargar cajas"}
 			return {"p":_home_door(),"label":"Mi casa · refrigerador"}
 		"table":
-			if not neighbor.is_empty(): return {"p":neighbor.door,"label":"Casa de Albertico"}
+			if not neighbor.is_empty(): return {"p":neighbor.door,"label":"Casa de Dairon"}
 		"street_carry": return {"p":business.stand.global_position,"label":"Colocar mesa"}
 	return {}
 

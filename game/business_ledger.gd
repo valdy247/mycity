@@ -113,10 +113,26 @@ func load_game() -> void:
 	var recovered := messages.duplicate()
 	messages = old_messages if old_messages is Array else []
 	messages.append_array(recovered)
+	_migrate_dairon_identity()
 	unread = maxi(0,int(value.get("unread",0)))+recovered.size()
 	var alerts: Variant = value.get("low_alert",{})
 	low_alert = alerts if alerts is Dictionary else {}
 	if not recovered.is_empty(): save_game()
+
+# Preserve legacy save keys, balances and mission progress; migrate display names only.
+func _migrate_dairon_identity() -> void:
+	var reputations: Variant = life_data.get("reputation",{})
+	if reputations is Dictionary and reputations.has("Albertico"):
+		if not reputations.has("Dairon"):
+			reputations["Dairon"] = reputations["Albertico"]
+		reputations.erase("Albertico")
+	for item in messages:
+		if item is Dictionary:
+			var sender := String(item.get("sender",""))
+			if sender=="Albertico" or sender=="Tú → Albertico":
+				item["sender"] = sender.replace("Albertico","Dairon")
+			if item.has("body"):
+				item["body"] = String(item["body"]).replace("Albertico","Dairon")
 
 func _counts(value: Variant) -> Dictionary:
 	var result: Dictionary = {}
@@ -189,21 +205,21 @@ func albertico_visible() -> bool:
 func invite_albertico() -> bool:
 	if stage!=0 or albertico_visible() or bool(life_data.get("albertico_invited",false)): return false
 	life_data["albertico_invited"] = true
-	add_message("Albertico","Asere, te tengo un bisne. Avísame por aquí y nos vemos afuera de tu casa.")
+	add_message("Dairon","Asere, te tengo un bisne. Avísame por aquí y nos vemos afuera de tu casa.")
 	save_game()
 	return true
 
 func meet_albertico() -> bool:
 	if stage!=0 or albertico_visible() or not bool(life_data.get("albertico_invited",false)): return false
 	life_data["albertico_meeting"] = true
-	add_message("Tú → Albertico","Dale, nos vemos afuera.")
+	add_message("Tú → Dairon","Dale, nos vemos afuera.")
 	save_game()
 	return true
 
 func accept() -> void:
 	if stage!=0: return
 	stage = 1
-	add_message("Albertico","Asere, vamos juntos a la MIPYME. Compramos una caja de huevos, perritos, pollo y picadillo. Yo te ayudo a cargarlas." if life_data.has("albertico_story") else "Asere, coge un taxi pa' la MIPYME. Allí venden pollo, picadillo y perrito por cajas.")
+	add_message("Dairon","Asere, vamos juntos a la MIPYME. Compramos una caja de huevos, perritos, pollo y picadillo. Yo te ayudo a cargarlas." if life_data.has("albertico_story") else "Asere, coge un taxi pa' la MIPYME. Allí venden pollo, picadillo y perrito por cajas.")
 	save_game()
 
 func factory_arrival() -> void:
@@ -279,7 +295,7 @@ func hire() -> bool:
 	if life_data.has("albertico_story"): return false
 	if stage!=3 or total(stock)<=0: return false
 	stage = 4
-	add_message("Albertico","¡Ya estamos montados! Yo vendo aquí afuera. Te aviso cuando quede poca mercancía. Mi parte es el 15% de cada venta.")
+	add_message("Dairon","¡Ya estamos montados! Yo vendo aquí afuera. Te aviso cuando quede poca mercancía. Mi parte es el 15% de cada venta.")
 	save_game()
 	return true
 
@@ -302,7 +318,7 @@ func sell_one(persist: bool = true) -> Dictionary:
 		sold += 1
 		if int(stock[key])<=maxi(2,floori(float(item.units)*.2)) and not bool(low_alert.get(key,false)):
 			low_alert[key] = true
-			add_message("Albertico","Oye, se está acabando el "+String(item.name).to_lower()+". Quedan "+str(stock[key])+" unidades. Trae otra caja cuando puedas.")
+			add_message("Dairon","Oye, se está acabando el "+String(item.name).to_lower()+". Quedan "+str(stock[key])+" unidades. Trae otra caja cuando puedas.")
 		if persist: save_game()
 		return {"product":item.name,"net":price-pay}
 	return {}
