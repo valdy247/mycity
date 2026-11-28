@@ -33,6 +33,8 @@ func prepare(world) -> void:
 		var key := profile(String(fp.id),label,_kind(tags))
 		if key.is_empty(): continue
 		if city._market_reserved(fp.poly): continue
+		if key=="van_troi" and Vector3(fp.center).distance_to(city.geography.project(23.12245,-82.37156))>110.0: continue
+		if key=="pedagogica" and Vector3(fp.center).distance_to(city.geography.project(23.12211,-82.37220))>110.0: continue
 		if key=="tejas" and Vector3(fp.center).distance_to(city.geography.project(23.11739,-82.37114))>180.0: continue
 		if key=="abel" and Vector3(fp.center).distance_to(city.geography.project(23.1195,-82.3690))>450.0: continue
 		selected[String(fp.id)] = key
@@ -190,6 +192,12 @@ func _prepare_schools(candidates: Dictionary) -> void:
 		if count+added>0: candidates[key] = true
 		print("Escuela ",NAMES[key]," · recinto OSM ",campus.id," · dimensiones orientadas ",snappedf(size.x,.1)," x ",snappedf(size.y,.1)," m · área recinto ",roundi(_area(poly))," m² · edificios OSM ",count," · alas estimadas ",added)
 		if count+added==0: push_warning("Escuela sin huellas utilizables: "+String(NAMES[key]))
+		for fp in city.geography.footprints:
+			if selected.get(String(fp.id),"")!=key: continue
+			var bounds := _campus_axes(fp.poly)
+			if bounds.is_empty(): continue
+			var dimensions: Vector2 = bounds.size
+			print("  Ala ",fp.id," · ",snappedf(dimensions.x,.1)," x ",snappedf(dimensions.y,.1)," m · ",roundi(_area(fp.poly))," m² · centro ",city.geography.coordinate_text(fp.center)," · ",("estimada" if bool(fp.tags.get("mycity_estimated",false)) else "huella OSM"))
 
 func _school_facade(fp: Dictionary,face: Dictionary,h: float,key: String) -> void:
 	var primary := key=="van_troi"
