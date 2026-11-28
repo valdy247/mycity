@@ -977,6 +977,9 @@ func _open_city_map() -> void:
 	city_navigation.open()
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(park_leisure) and park_leisure.active() and event is InputEventKey:
 		park_leisure.handle(event)
 		get_viewport().set_input_as_handled()
@@ -1928,6 +1931,8 @@ func _leave_taxi(emergency: bool = false) -> bool:
 	if business!=null and not emergency and not mission_ride and not first_trip:
 		business.taxi_arrival(player.global_position)
 	taxis.finish_trip()
+	if reached and not emergency and is_instance_valid(daniel_mission):
+		daniel_mission.night.on_taxi_arrival(player.global_position)
 	if first_trip:
 		business.first_story.ride_ended(reached and not emergency)
 		if emergency: business.first_story.reset_checkpoint()
@@ -2004,6 +2009,11 @@ func _physics_process(delta: float) -> void:
 		cargo_requested = false
 		context_requested = false
 		reset_requested = false
+		cuba_world.tick(delta)
+		if urban_buses!=null: urban_buses.tick(delta)
+		if monte_services!=null: monte_services.tick(delta)
+		if monte_pedestrians!=null: monte_pedestrians.tick(delta)
+		if taxis!=null: taxis.tick(delta,cuba_world.cuba_clock)
 		if business!=null: business.tick(delta,false,false)
 		return
 	if is_instance_valid(daniel_mission) and daniel_mission.inside and daniel_mission.play.active():
