@@ -1206,7 +1206,7 @@ func _enter_reception(processing: bool = false) -> void:
 	business._label(cell,"ATENCIÓN",Vector3(1.6,1.45,-1.03))
 	_place_indoor(cell.global_position+Vector3(0,.86,2.5))
 	_spawn(cell.global_position+Vector3(-1.5,0,.7))
-	business._notify("7:00 AM · Habla con el agente para salir." if processing else "Acércate al mostrador del agente.")
+	business._notify("Por la mañana · Habla con el agente para salir." if processing else "Acércate al mostrador del agente.")
 
 func _enter_cell() -> void:
 	_save_phase("cell")
@@ -1337,7 +1337,7 @@ func _release_scene() -> void:
 	_actor_near(at)
 	_mark(at,"Salida · Cuarta Unidad")
 	game._update_visual_lighting(true)
-	business._notify("7:00 AM · Los agentes los dejan salir.")
+	business._notify("Los agentes los dejan salir.")
 
 func _farewell() -> void:
 	_dialog("Daniel","¡Por fin, caballo! Tremenda noche. Coge un taxi y vete pa' tu casa a descansar. Cuídate, mi hermano.","Nos vemos, mano.",_go_home)
@@ -1423,7 +1423,7 @@ func tick(delta: float) -> void:
 		return
 	# Recover old saves and physics glitches without skipping the mission.
 	if phase() in ["cell","reception","processing"] and is_instance_valid(cell):
-		var local := game.player.global_position-cell.global_position
+		var local: Vector3 = game.player.global_position-cell.global_position
 		var limit_z := 2.70 if phase()=="cell" else 3.65
 		if absf(local.x)>3.75 or local.y<.35 or local.y>3.0 or local.z>limit_z or local.z<(-2.75 if phase()=="cell" else -3.65):
 			_place_indoor(cell.global_position+(CELL_SPAWN if phase()=="cell" else Vector3(0,.86,2.5)))
