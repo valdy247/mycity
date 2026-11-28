@@ -13,6 +13,13 @@ var actor: Person
 var officer: Person
 var cell: Node3D
 var kiko_cell: Person
+var cell_gate: Node3D
+var admission := false
+var admission_clock := 0.0
+var ride_fade: CanvasLayer
+var ride_cover: ColorRect
+var ride_line := -1
+var ride_finished := false
 var patrol: CharacterBody3D
 var patrol_trip: Dictionary = {}
 var ride_camera: Camera3D
@@ -69,7 +76,7 @@ func active() -> bool:
 	return int(state.stage)==2 and phase()!="party" and phase()!="done"
 
 func locked() -> bool:
-	return ride_locked or escort_active
+	return ride_locked or escort_active or admission
 
 func _save_phase(value: String) -> void:
 	state.night_phase = value
@@ -626,8 +633,10 @@ func action() -> String:
 		"patrol":
 			if not is_instance_valid(patrol) or _near(patrol.global_position,5.0): return "[E] Subir a la patrulla"
 		"station":
-			if _near(_point("night_station"),4.5): return "[E] Entrar a la Cuarta Unidad"
-		"reception": return "[E] Entrar al calabozo"
+			if _near(_point("night_station"),4.5): return "[E] Entrar con los agentes a la Cuarta Unidad"
+		"reception":
+			if is_instance_valid(officer) and _near(officer.global_position,2.8): return "[E] Seguir al agente al calabozo"
+			return "Acércate al agente."
 		"cell":
 			if not game.kiko_story.met() or _near(CELL+Vector3(-2.2,0,.65),1.55):
 				if _near(CELL+Vector3(-2.2,0,.65),2.0): return "[E] Hablar con Kiko"
@@ -654,7 +663,8 @@ func interact() -> bool:
 			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
 		"patrol": _begin_escort()
 		"station": _enter_reception()
-		"reception": _enter_cell()
+		"reception":
+			if action().begins_with("[E]"): _enter_cell(true)
 		"cell":
 			if action()=="[E] Hablar con Kiko":
 				game.kiko_story.cell_dialog(kiko_cell)
@@ -1064,6 +1074,8 @@ func _start_patrol() -> void:
 	patrol.add_to_group("autonomous_traffic")
 	ride_locked = true
 	ride_elapsed = 0.0
+	ride_line = -1
+	ride_finished = false
 	look_offset = Vector2.ZERO
 	business.close()
 	game.player_shape.set_deferred("disabled",true)
@@ -1099,7 +1111,15 @@ func _start_patrol() -> void:
 		_pose_daniel_cuffs()
 	if is_instance_valid(officer): officer.hide()
 	if is_instance_valid(arrest_second): arrest_second.hide()
-	business._notify("Daniel: Coño, mano... qué mala suerte tenemos. Mueve el ratón para mirar a Daniel.")
+	business._notify("Traslado a la Cuarta Unidad.")
+	ride_fade = CanvasLayer.new()
+	add_child(ride_fade)
+	ride_fade.layer = 55
+	ride_cover = ColorRect.new()
+	ride_fade.add_child(ride_cover)
+	ride_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ride_cover.color = Color(0,0,0,0)
+	ride_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 func _clear_patrol() -> void:
 	_end_escort_camera()
@@ -1140,6 +1160,14 @@ func _arrive_station() -> void:
 	_actor_near(at)
 	_mark(at,"Cuarta Unidad de Policía")
 	_show_cuffs()
+	_spawn_station_guard(at+Vector3(1.1,0,0))
+
+func _spawn_station_guard(at: Vector3) -> void:
+	if is_instance_valid(officer): officer.queue_free()
+	officer = game.incidents._officer(901)
+	officer.global_position = at
+	officer.remove_from_group("social_people")
+	officer.remove_from_group("pedestrian_spacing")
 
 func _solid(parent: Node3D,p: Vector3,size: Vector3,color: Color,layer: int=1) -> void:
 	var body := StaticBody3D.new()
@@ -1180,9 +1208,10 @@ func _enter_reception() -> void:
 	game._apply_camera_mode()
 	game._update_visual_lighting(true)
 	_spawn(cell.global_position+Vector3(-1.5,0,.7))
+	_spawn_station_guard(cell.global_position+Vector3(0,0,-.5))
 	business._notify("Agente: Dejen sus pertenencias aquí. Pasen al calabozo.")
 
-func _enter_cell() -> void:
+func _enter_cell(escorted: bool = false) -> void:
 	_save_phase("cell")
 	business.close()
 	party.marker.hide()
@@ -1200,9 +1229,20 @@ func _enter_cell() -> void:
 		_solid(cell,Vector3(float(x),1.5,0),Vector3(.2,3,6),wall)
 	_solid(cell,Vector3(0,1.5,-2.9),Vector3(8,3,.2),wall)
 	for i in range(26):
-		_solid(cell,Vector3(-3.8+float(i)*.30,1.5,2.85),Vector3(.055,3,.055),Color("#4b5151"))
+		var x := -3.8+float(i)*.30
+		if absf(x)<.8: continue
+		_solid(cell,Vector3(x,1.5,2.85),Vector3(.055,3,.055),Color("#4b5151"))
 	for y in [.20,1.2,2.75]:
-		_solid(cell,Vector3(0,float(y),2.85),Vector3(8,.06,.06),Color("#4b5151"))
+		for side in [-1.0,1.0]: _solid(cell,Vector3(float(side)*2.4,float(y),2.85),Vector3(3.2,.06,.06),Color("#4b5151"))
+	cell_gate = Node3D.new()
+	cell.add_child(cell_gate)
+	cell_gate.position = Vector3(-.8,0,2.85)
+	for i in range(6): _solid(cell_gate,Vector3(float(i)*.30+.05,1.45,0),Vector3(.065,2.9,.065),Color("#41494d"))
+	for y in [.15,1.25,2.75]: _solid(cell_gate,Vector3(.8,float(y),0),Vector3(1.6,.08,.08),Color("#41494d"))
+	_solid(cell,Vector3(0,-.1,4.55),Vector3(8,.2,3.2),Color("#777b76"),2)
+	_solid(cell,Vector3(0,3.1,4.55),Vector3(8,.2,3.2),wall)
+	_solid(cell,Vector3(0,1.5,6.05),Vector3(8,3,.2),wall)
+	for side in [-1.0,1.0]: _solid(cell,Vector3(float(side)*3.9,1.5,4.55),Vector3(.2,3,3.2),wall)
 	_solid(cell,Vector3(-1.7,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
 	_solid(cell,Vector3(1.8,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
 	var light := OmniLight3D.new()
@@ -1225,7 +1265,35 @@ func _enter_cell() -> void:
 	kiko_cell.position = Vector3(-2.2,0,.65)
 	kiko_cell.rotation.y = PI*.5
 	business._label(kiko_cell,"Kiko",Vector3(0,2.05,0))
-	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
+	if escorted:
+		admission = true
+		admission_clock = 0.0
+		game.player.global_position = CELL+Vector3(0,.86,4.9)
+		game.yaw = 0.0
+		game.pitch = -.06
+		game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+		_spawn(CELL+Vector3(.45,0,5.65))
+		_spawn_station_guard(CELL+Vector3(-1.4,0,3.8))
+		business._notify("Agente: Pasen al calabozo.")
+	else:
+		_spawn_station_guard(CELL+Vector3(-1.4,0,3.8))
+		business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
+
+func _admission_tick(delta: float) -> void:
+	admission_clock += delta
+	if admission_clock<1.2:
+		cell_gate.rotation.y = -PI*.5*clampf(admission_clock/1.2,0,1)
+	elif admission_clock<4.0:
+		var target := CELL+Vector3(0,.86,1.25)
+		game.player.global_position = game.player.global_position.move_toward(target,delta*1.5)
+		if is_instance_valid(actor): actor.walk_to(CELL+Vector3(.45,0,1.5),delta,1.65)
+	elif admission_clock<5.1:
+		cell_gate.rotation.y = -PI*.5*(1.0-clampf((admission_clock-4.0)/1.1,0,1))
+	else:
+		cell_gate.rotation.y = 0.0
+		admission = false
+		business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
+	game.player.velocity = Vector3.ZERO
 
 func _sleep() -> void:
 	if phase()!="cell" or not game.kiko_story.met(): return
@@ -1242,6 +1310,8 @@ func _sleep() -> void:
 	_release_scene()
 
 func _release_scene() -> void:
+	if is_instance_valid(officer): officer.queue_free()
+	officer = null
 	if is_instance_valid(cell): cell.queue_free()
 	cell = null
 	var at := _point("night_station")
@@ -1323,6 +1393,9 @@ func tick(delta: float) -> void:
 				game.player.velocity = Vector3.ZERO
 				_mark(Vector3(world.garage_home_site.get("door",world.home_spawn)),"Mi casa")
 	elapsed += delta
+	if admission:
+		_admission_tick(delta)
+		return
 	if escort_active:
 		_escort_tick(delta)
 		return
@@ -1331,8 +1404,20 @@ func tick(delta: float) -> void:
 		game.player.global_position = patrol.global_position+Vector3.UP*.8
 		_flash_patrol()
 		if is_instance_valid(actor): _pose_daniel_cuffs()
-		if game.incidents._drive_trip(patrol_trip,delta) or ride_elapsed>180.0:
+		if not ride_finished: ride_finished = game.incidents._drive_trip(patrol_trip,delta)
+		var lines := ["Daniel: Coño, mano, mira en lo que nos metimos.", "Tú: Tranquilo, mañana aclaramos todo.", "Daniel: Ojalá, asere."]
+		if ride_elapsed>=4.5 and ride_elapsed<14.5:
+			var next_line := mini(2,floori((ride_elapsed-4.5)/3.33))
+			if next_line!=ride_line:
+				ride_line = next_line
+				business._notify(lines[ride_line])
+		if ride_elapsed>=14.5 and is_instance_valid(ride_cover): ride_cover.color.a = clampf((ride_elapsed-14.5)/.8,0,1)
+		if ride_elapsed>=15.5:
 			_arrive_station()
+			if is_instance_valid(ride_cover):
+				var fade := create_tween()
+				fade.tween_property(ride_cover,"color:a",0.0,.8)
+				fade.tween_callback(ride_fade.queue_free)
 		return
 	if business.modal_open(): return
 	match phase():
