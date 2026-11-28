@@ -426,7 +426,7 @@ func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float) -> void:
 		_box(center+Vector3.UP*(h+1.10),normal,tw,2.2,tw,pale)
 		for out in [normal,-normal,tangent,-tangent]:
 			var axis := Vector3(-out.z,0,out.x)
-			var edge := center+out*(tw*.5)
+			var edge: Vector3 = center+out*(tw*.5)
 			_box(edge+Vector3.UP*(h+.32),out,tw,.16,.12,blue)
 			for offset in [-.25,.25]:
 				var p := edge+axis*float(offset)*tw
