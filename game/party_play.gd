@@ -2,8 +2,9 @@ extends Node
 const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const Person = preload("res://street_person.gd")
-const TABLE := Vector3(-3,.83,-1.9)
-const SEAT := Vector3(-1.93,.58,-1.9)
+const TABLE := Vector3(0,.83,-.7)
+const SEAT := Vector3(1.07,.58,-.7)
+var domino_camera: Camera3D
 var party
 var game
 var mode := ""
@@ -156,6 +157,15 @@ func begin_domino() -> void:
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 	game._apply_camera_mode()
 	game.pivot.position.y = .95
+	domino_camera = Camera3D.new()
+	party.room.add_child(domino_camera)
+	domino_camera.position = TABLE+Vector3.UP*2.10
+	domino_camera.rotation = Vector3(-PI*.5,PI*.5,0)
+	domino_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	domino_camera.size = 2.8
+	domino_camera.near = .04
+	domino_camera.far = 12.0
+	domino_camera.make_current()
 	selected = 0
 	turn_wait = .4
 	place_lock = 0.0
@@ -294,6 +304,11 @@ func _refresh() -> void:
 		status.text = "%s · Ficha %s · Extremos %d / %d\n%s" % ["Fin de la mano" if bool(g.done) else ("Tu turno" if int(g.turn)==0 else "Turno del jugador "+str(int(g.turn)+1)),chosen,int(g.left),int(g.right),feedback if feedback_time>0 else String(g.log)]
 		var match_score: Dictionary = party.state.domino_match
 		status.text += "\nParejas: %d – %d / 100 tantos" % [int(match_score.ours),int(match_score.theirs)]
+		var readable := PackedStringArray()
+		for i in range(hand.size()):
+			var value: String = "%d-%d" % hand[i]
+			readable.append("["+value+"]" if i==selected else value)
+		status.text += "\nTus fichas: "+"  ".join(readable)
 	elif mode=="dance":
 		var period: float = party._period()
 		var phase := fposmod(float(party._rhythm_clock()),period)
@@ -316,7 +331,7 @@ func handle(event: InputEvent) -> bool:
 			elif event.keycode==KEY_E: end_session(true)
 		return true
 	if mode=="domino" and event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
-		var camera: Camera3D = game.play_camera
+		var camera: Camera3D = domino_camera if is_instance_valid(domino_camera) else game.play_camera
 		var best := 38.0
 		var index := -1
 		for i in range(hand_nodes.size()):
@@ -376,6 +391,9 @@ func tick(delta: float) -> void:
 func end_session(reward: bool = true) -> void:
 	if not active(): return
 	var was := mode
+	if is_instance_valid(domino_camera): domino_camera.queue_free()
+	domino_camera = null
+	game.play_camera.make_current()
 	mode = ""
 	place_lock = 0.0
 	if is_instance_valid(overlay): overlay.queue_free()
