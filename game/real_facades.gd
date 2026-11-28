@@ -119,7 +119,7 @@ static func _campus_axes(poly: PackedVector2Array) -> Dictionary:
 		result = {"t":t,"n":n,"lo":lo,"hi":hi,"size":size}
 	return result
 
-func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Array:
+static func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Array:
 	var t: Vector2 = axes.t
 	var n: Vector2 = axes.n
 	var poly := PackedVector2Array()
@@ -127,21 +127,89 @@ func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Arra
 		poly.append(t*p.x+n*p.y)
 	return poly
 
-func _school_candidate(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
+func _school_can_place(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
 	var area := _area(poly)
 	if area<100.0: return false
 	var covered := 0.0
 	for piece in Geometry2D.intersect_polygons(poly,campus): covered += _area(piece)
 	if covered<area-.15: return false
 	if not city.build_allowed(poly).is_empty(): return false
+	return not city.map_edits.has("school_"+key+"_"+str(index))
+
+func _school_register(key: String,poly: PackedVector2Array,index: int) -> void:
 	var rect: Rect2 = city.street_geometry.bounds(poly)
 	var id := "school_"+key+"_"+str(index)
-	if city.map_edits.has(id): return false
 	var fp := {"id":id,"poly":poly,"center":Vector3(rect.get_center().x,0,rect.get_center().y),"low":Vector3(rect.position.x,0,rect.position.y),"high":Vector3(rect.end.x,0,rect.end.y),"tags":{"building":"school","name":NAMES[key],"mycity_estimated":true}}
 	city.geography.footprints.append(fp)
 	city.geography._index(city.geography.footprint_cells,fp.low,fp.high,fp)
 	selected[id] = key
+
+func _school_candidate(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
+	if not _school_can_place(key,poly,campus,index): return false
+	_school_register(key,poly,index)
 	return true
+
+# Four connected wings; the central courtyard is never extruded or roofed.
+static func _school_ring(axes: Dictionary,a: Vector2,b: Vector2) -> Array[PackedVector2Array]:
+	var size := b-a
+	var tx := clampf(size.x*.22,4.0,12.0)
+	var ty := clampf(size.y*.22,4.0,12.0)
+	var result: Array[PackedVector2Array] = []
+	if size.x<=tx*2.0+4.0 or size.y<=ty*2.0+4.0: return result
+	result.append(_school_rect(axes,a,Vector2(b.x,a.y+ty)))
+	result.append(_school_rect(axes,Vector2(a.x,b.y-ty),b))
+	result.append(_school_rect(axes,Vector2(a.x,a.y+ty),Vector2(a.x+tx,b.y-ty)))
+	result.append(_school_rect(axes,Vector2(b.x-tx,a.y+ty),Vector2(b.x,b.y-ty)))
+	return result
+
+func _van_troi_ring(axes: Dictionary,campus: PackedVector2Array) -> int:
+	var size: Vector2 = axes.size
+	var lo: Vector2 = axes.lo
+	var axis: Vector2 = axes.t
+	var across: Vector2 = axes.n
+	var center2 := axis*(lo.x+size.x*.5)+across*(lo.y+size.y*.5)
+	var center := Vector3(center2.x,0,center2.y)
+	var nearest := INF
+	var front_axis := -1
+	var front_low := false
+	# Leave more space on the side away from Amenidad for the schoolyard.
+	for road in city.geography.roads_near(center,100.0):
+		if not city._market_named(road,"amenidad"): continue
+		var q := Geometry3D.get_closest_point_to_segment(center,road.a,road.b)
+		var distance := q.distance_to(center)
+		if distance>=nearest: continue
+		nearest = distance
+		var direction := Vector2(q.x-center.x,q.z-center.z)
+		if absf(direction.dot(axis))>=absf(direction.dot(across)):
+			front_axis = 0
+			front_low = direction.dot(axis)<0.0
+		else:
+			front_axis = 1
+			front_low = direction.dot(across)<0.0
+	for inset_value in [0.0,.025,.05,.075]:
+		var inset: float = inset_value
+		var low := Vector2(.10+inset,.14+inset)
+		var high := Vector2(.90-inset,.84-inset)
+		if front_axis==0:
+			if front_low: high.x -= .08
+			else: low.x += .08
+		elif front_axis==1:
+			if front_low: high.y -= .06
+			else: low.y += .06
+		var pieces := _school_ring(axes,lo+size*low,lo+size*high)
+		if pieces.size()!=4: continue
+		var all_clear := true
+		for i in range(4):
+			if not _school_can_place("van_troi",pieces[i],campus,i):
+				all_clear = false
+				break
+		if not all_clear: continue
+		# Check the entire quadrangle before inserting any wing.
+		for i in range(4): _school_register("van_troi",pieces[i],i)
+		print("Van Troi: cuatro alas unidas alrededor de patio abierto.")
+		return 4
+	push_warning("Van Troi: cuadrángulo no cabe sin invadir geometría existente; revisar recinto OSM.")
+	return 0
 
 func _prepare_schools(candidates: Dictionary) -> void:
 	for key in SCHOOLS:
@@ -173,14 +241,14 @@ func _prepare_schools(candidates: Dictionary) -> void:
 		var size: Vector2 = axes.size
 		var lo: Vector2 = axes.lo
 		var added := 0
-		if mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0:
+		if mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0 and key=="van_troi":
+			added = _van_troi_ring(axes,poly)
+		elif mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0:
 			var plans := [
 				[Vector2(.12,.12),Vector2(.88,.32)],
 				[Vector2(.12,.32),Vector2(.32,.82)],
 				[Vector2(.68,.32),Vector2(.88,.82)]
 			]
-			if key=="van_troi":
-				plans = [[Vector2(.10,.14),Vector2(.90,.34)],[Vector2(.10,.64),Vector2(.90,.84)]]
 			for i in range(plans.size()):
 				var pair: Array = plans[i]
 				var a: Vector2 = lo+size*Vector2(pair[0])
