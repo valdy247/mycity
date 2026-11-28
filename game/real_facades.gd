@@ -670,7 +670,7 @@ func _cuarta_plan(fp: Dictionary,face: Dictionary) -> Dictionary:
 	for point in poly:
 		var v := Vector3(point.x,0,point.y)
 		var d := (front-v).dot(n)
-		if d>=1.15 and d<=6.5: depths.append(d)
+		if d>=1.15 and d<=minf(6.5,span*.95): depths.append(d)
 	depths.sort()
 	for d in depths:
 		var flank_left := front-n*(d+.18)-t*(span*.5+.45)
@@ -814,7 +814,7 @@ func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float,plan: Dictionary) -
 		var reach := right if float(side)>0.0 else -left
 		if reach<portal_w*.5+tw*.65: continue
 		var x := float(side)*maxf(portal_w*.5+tw*.55,reach-tw*.68)
-		var center := body_front+tangent*x-normal*(tw*.5-.18)
+		var center := body_front+tangent*x-normal*(tw*.5-.65)
 		var fit := false
 		for shift in [0.0,.45,.90,1.35]:
 			var candidate := center-normal*float(shift)
@@ -897,6 +897,8 @@ func _standard_landmark(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float,
 			if not city._extrude(poly,5.7,h,material,tile): return false
 		else:
 			if not city._extrude(plan.core,0.0,h,material,tile): return false
+		# The satellite reference shows a muted roof, distinct from blue walls.
+		city._extrude(plan.core,h,h+.10,_mat("cuarta_roof","#777d7e"),tile)
 		_cuarta_facade(fp,face,h,plan)
 		return true
 	var lower := poly
