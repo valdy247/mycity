@@ -3,9 +3,10 @@ extends RefCounted
 # No new renderer, high-resolution textures, terrain or animated objects.
 var city
 var selected: Dictionary = {}
-const NAMES := {"pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas"}
+const NAMES := {"pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas","cuarta":"4ta Estación PNR Infanta"}
 
 static func profile(id: String,label: String,kind: String) -> String:
+	if id=="362658318": return "cuarta"
 	if id=="437450994" or label.contains("iglesia del pilar") or label.contains("senora del pilar"): return "pilar"
 	if id=="194910494" or label.contains("museo del ferrocarril") or label.contains("estacion cristina"): return "cristina"
 	if id=="290017021" or label.contains("la dependiente"): return "dependiente"
@@ -87,6 +88,7 @@ func _front(fp: Dictionary,key: String) -> Dictionary:
 	var poly: PackedVector2Array = fp.poly
 	var fallback: Dictionary = city._front_edge(poly)
 	var wanted := "estevez" if key=="pilar" else ("monte" if key=="abel" else ("cristina" if key=="cristina" else ""))
+	if key=="cuarta": wanted = "infanta"
 	if not wanted.is_empty():
 		for face in city._street_facing_walls(poly):
 			if city._market_named(face.road,wanted): return face
@@ -364,6 +366,73 @@ func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> boo
 		_sign("Esquina de Tejas",sign_at+n*.075,n,minf(width*.60,7.7),Color("#f1dfc6"))
 	return true
 
+# Exterior-only interpretation of the reference photo supplied by the player.
+# Preserve the mapped footprint; height, ornament spacing and window size
+# are visual estimates, not survey measurements. No source photo texture.
+func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float) -> void:
+	var poly: PackedVector2Array = fp.poly
+	var blue := _mat("cuarta_blue","#438eae")
+	var pale := _mat("cuarta_pale","#c2d9d9")
+	var dark := _mat("cuarta_recess","#253c49")
+	var white := _mat("cuarta_louvers","#dedfd6")
+	var base := _mat("cuarta_base","#5ca4c1")
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		var width := a.distance_to(b)
+		if width<.5: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.15
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		_box(mid+n*.035+Vector3.UP*.8,n,width,1.6,.09,base)
+		_box(mid+n*.065+Vector3.UP*(h-.28),n,width,.22,.18,blue)
+		_box(mid-n*.11+Vector3.UP*(h+.16),n,width,.32,.32,pale)
+		var merlons := clampi(floori(width/.85),1,70)
+		for j in range(merlons):
+			var p := a+t*((float(j)+.5)*width/float(merlons))-n*.12
+			_box(p+Vector3.UP*(h+.46),n,minf(.42,width/float(merlons)*.55),.45,.32,pale)
+		var count := clampi(roundi(width/3.15),1,18)
+		var bay := width/float(count)
+		if width<2.3: continue
+		var is_front := n.dot(Vector3(face.normal))>.95 and mid.distance_to(Vector3(face.mid))<1.0
+		for j in range(count):
+			var p := a+t*((float(j)+.5)*bay)
+			var w := minf(1.35,bay*.55)
+			for sill in [1.95,h*.57]:
+				if is_front and int(j)==floori(float(count)/2.0) and float(sill)<2.0: continue
+				_arch(p+Vector3.UP*float(sill),n,t,w,2.15,blue,dark)
+				for k in range(6):
+					_box(p+n*.12+Vector3.UP*(float(sill)+.26+float(k)*.23),n,w*.68,.075,.045,white)
+	var normal: Vector3 = face.normal
+	var tangent := (Vector3(face.b)-Vector3(face.a)).normalized()
+	var front: Vector3 = face.mid
+	var span: float = Vector3(face.a).distance_to(Vector3(face.b))
+	if span<3.0: return
+	_arch(front+Vector3.UP*.08,normal,tangent,minf(2.7,span*.45),3.25,blue,dark)
+	_sign("4TA UNIDAD · PNR",front+normal*.13+Vector3.UP*3.65,normal,minf(span*.75,4.8),Color("#347b9f"))
+	# Square crenellated towers, set inside the original roof polygon.
+	# Omit a tower if the footprint cannot safely support it.
+	for side in [-1.0,1.0]:
+		var tw := clampf(span*.16,1.25,3.1)
+		var center := front+tangent*float(side)*span*.31-normal*(tw*.5+.22)
+		var fits := true
+		for x in [-.5,.5]:
+			for z in [-.5,.5]:
+				var q := center+tangent*float(x)*tw+normal*float(z)*tw
+				if not Geometry2D.is_point_in_polygon(Vector2(q.x,q.z),poly): fits = false
+		if not fits: continue
+		_box(center+Vector3.UP*(h+1.10),normal,tw,2.2,tw,pale)
+		for out in [normal,-normal,tangent,-tangent]:
+			var axis := Vector3(-out.z,0,out.x)
+			var edge := center+out*(tw*.5)
+			_box(edge+Vector3.UP*(h+.32),out,tw,.16,.12,blue)
+			for offset in [-.25,.25]:
+				var p := edge+axis*float(offset)*tw
+				_box(p+out*.055+Vector3.UP*(h+1.25),out,.13,1.05,.10,dark)
+				_box(p-out*.15+Vector3.UP*(h+2.42),out,tw*.25,.44,.30,pale)
+
 func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var key := String(selected.get(String(fp.id),""))
 	if key.is_empty(): return false
@@ -383,6 +452,9 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 		"dependiente":
 			h = 7.4
 			material = _mat("hospital_stone","#d3cdbd")
+		"cuarta":
+			h = 8.0
+			material = _mat("cuarta_pale","#c2d9d9")
 		"cafe_tejas":
 			h = 8.1
 			material = _mat("cafe_tejas_cream","#d1cbbb")
@@ -403,7 +475,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var mid: Vector3 = face.mid
 	var n: Vector3 = face.normal
 	var at := mid+n*.85
-	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key=="cafe_tejas" else "landmark"}
+	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta"] else "landmark"}
 	city.real_facade_sites.append({"name":name_value,"p":at})
 	for place in city.geographic_by_building.get(String(fp.id),[]): city._geo_mark(place,at)
 	if key=="dependiente": city.incident_services["hospital"] = at
@@ -423,6 +495,7 @@ func _standard_landmark(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float,
 	if recess: city._extrude(lower,0.0,portal_height,material,tile)
 	if not city._extrude(poly,portal_height if recess else 0.0,h,material,tile): return false
 	match key:
+		"cuarta": _cuarta_facade(fp,face,h)
 		"pilar": _church(fp,face,tile,h)
 		"abel": _clinic(face,h,recess)
 		"cristina": _station(face,h,recess)
