@@ -439,6 +439,21 @@ func _remember() -> void:
 	business._button("Volver a la fiesta",business.close)
 
 func _social_menu() -> void:
+	var nearest: Dictionary = {}
+	var best := 2.2
+	for entry in guests:
+		var person: Person = entry.node
+		if not is_instance_valid(person) or not person.visible: continue
+		var distance: float = person.global_position.distance_to(game.player.global_position-Vector3.UP*.86)
+		if distance<best:
+			best = distance
+			nearest = entry
+	if not nearest.is_empty():
+		var person: Person = nearest.node
+		var facing: Vector3 = game.player.global_position-person.global_position
+		person.rotation.y = atan2(facing.x,facing.z)
+		_guest_conversation(String(nearest.name))
+		return
 	business._open("Pista de baile","Comparte con los invitados o practica el ritmo.")
 	business._button("Bailar",play.begin_dance.bind(false))
 	business._button("Cantar siguiendo el ritmo",play.begin_dance.bind(true))
@@ -454,8 +469,7 @@ func _meet(name_value: String) -> void:
 		business.ledger.add_message(name_value,"¡Qué bueno conocerte en casa de Daniel! Nos vemos por el barrio.")
 		business.ledger.change_reputation(name_value,2)
 	_activity("social")
-	business._open(name_value,"¡Qué bolá! Qué bueno que viniste. Nos vemos en otra fiesta.")
-	business._button("Volver",_social_menu)
+	_guest_conversation(name_value)
 
 func _drink_menu() -> void:
 	business._open("Compartir","Puedes disfrutar sin beber alcohol ni fumar. Bebidas tomadas: %d" % int(state.drinks))
@@ -710,6 +724,7 @@ func _exit() -> void:
 	drink_time = 0.0
 	if is_instance_valid(cigarette): cigarette.queue_free()
 	if is_instance_valid(drink_prop): drink_prop.queue_free()
+	if DisplayServer.tts_is_speaking(): DisplayServer.tts_stop()
 	if is_instance_valid(food_prop): food_prop.queue_free()
 	food_time = 0.0
 	food_models.clear()
@@ -970,11 +985,11 @@ func _show_memory() -> void:
 func _resolve_event() -> void:
 	if party_event=="Apagón":
 		power_cut = false
-		if is_instance_valid(speaker): speaker.stream_paused = false
+		if is_instance_valid(speaker): speaker.stream_paused = music_paused
 		for light in party_lights: light.light_energy = 1.1
 	if party_event=="Vecino pide bajar el volumen":
 		quiet_music = true
-		if is_instance_valid(speaker): speaker.volume_db = -15.0
+		if is_instance_valid(speaker): speaker.volume_db = minf(-15.0,music_volume)
 	party_event = ""
 	_activity("evento")
 	business.close()
@@ -1053,3 +1068,30 @@ func _make_music_loop() -> AudioStreamWAV:
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_end = length
 	return wav
+
+func speak_guest(words: String) -> void:
+	# Temporary local Spanish voice for secondary characters only.
+	# Daniel remains subtitle-only until his own recordings are available.
+	var voices := DisplayServer.tts_get_voices_for_language("es")
+	if not voices.is_empty(): DisplayServer.tts_speak(words,voices[0],70,1.0,1.0,0,true)
+
+func _guest_conversation(name_value: String) -> void:
+	var known := bool(state.contacts.get(name_value,false))
+	var words := "¡Qué bolá! Me alegro de verte otra vez. ¿Cómo va todo?" if known else "Hola, Daniel me habló de ti. ¿Cómo te ha ido desde que llegaste?"
+	speak_guest(words)
+	business._open(name_value,words)
+	business._button("Estoy empezando de cero, poco a poco.",_guest_reply.bind(name_value,0))
+	business._button("Hoy prefiero disfrutar la fiesta.",_guest_reply.bind(name_value,1))
+	business._button("Invitar a bailar",_invite.bind(name_value))
+	business._button("Nos vemos",business.close)
+
+func _guest_reply(name_value: String,choice: int) -> void:
+	if not bool(state.contacts.get(name_value,false)):
+		state.contacts[name_value] = true
+		business.ledger.change_reputation(name_value,2)
+		business.ledger.add_message(name_value,"¡Qué bueno conocerte en casa de Daniel!")
+	_activity("social")
+	var words := "Tú tranquilo. Aquí todos vamos resolviendo. Si necesitas algo, pregunta." if choice==0 else "¡Así mismo! Vamos a disfrutar un rato, que hace falta."
+	speak_guest(words)
+	business._open(name_value,words)
+	business._button("Gracias, nos vemos.",business.close)
