@@ -796,7 +796,7 @@ func _show_cuffs() -> void:
 	# Visible hands and forearms, rather than floating rings.
 	for side in [-1.0,1.0]:
 		var x := float(side)
-		var arm := business._box(cuffs,Vector3(x*.15,-.075,.10),Vector3(.095,.10,.29),Color("#a97856"))
+		var arm: MeshInstance3D = business._box(cuffs,Vector3(x*.15,-.075,.10),Vector3(.095,.10,.29),Color("#a97856"))
 		arm.rotation.y = -x*.28
 		business._box(cuffs,Vector3(x*.10,0,-.095),Vector3(.095,.09,.125),Color("#b68862"))
 		var ring := _ring(cuffs,Vector3(x*.10,0,-.015),.047)
@@ -858,7 +858,7 @@ func _begin_escort() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	var at: Vector3 = game.player.global_position-Vector3.UP*.86
 	# Put the officer in front, using a verified free point.
-	var forward := -game.play_camera.global_basis.z
+	var forward: Vector3 = -game.play_camera.global_basis.z
 	forward.y = 0.0
 	if forward.length_squared()<.01: forward = Vector3.FORWARD
 	for angle in [0.0,.65,-.65,1.3,-1.3,PI]:
@@ -930,7 +930,14 @@ func _escort_tick(delta: float) -> void:
 	elif escort_stage=="walk":
 		_pose_daniel_cuffs()
 		if escort_path.is_empty() or escort_index>=escort_path.size():
-			_begin_boarding()
+			if at.distance_to(patrol.global_position)<2.8 or escort_clock>18.0:
+				_begin_boarding()
+			else:
+				escort_wait += delta
+				if escort_wait>=.6:
+					escort_wait = 0.0
+					escort_path = _escort_route(at)
+					escort_index = 0
 		else:
 			var next: Vector3 = escort_path[escort_index]
 			var step := at.move_toward(next,1.9*delta)
@@ -1071,11 +1078,15 @@ func _start_patrol() -> void:
 	if is_instance_valid(cuffs):
 		cuffs.reparent(ride_camera,false)
 		cuffs.position = Vector3(0,-.29,-.54)
+	if not is_instance_valid(actor):
+		_spawn(patrol.global_position)
 	if is_instance_valid(actor):
 		actor.reparent(patrol,false)
 		actor.position = Vector3(-.38,.16,-.72)
 		actor.rotation = Vector3.ZERO
 		actor.scale = Vector3.ONE*.74
+		for child in actor.get_children():
+			if child is Label3D: child.hide()
 		for leg in actor.limbs: leg.rotation.x = -1.4
 		for knee in actor.knees: knee.rotation.x = 1.35
 		_pose_daniel_cuffs()
@@ -1088,6 +1099,8 @@ func _clear_patrol() -> void:
 	if is_instance_valid(actor) and is_instance_valid(patrol) and actor.get_parent()==patrol:
 		actor.reparent(self,true)
 		actor.scale = Vector3.ONE
+		for child in actor.get_children():
+			if child is Label3D: child.show()
 		for leg in actor.limbs: leg.rotation.x = 0.0
 		for knee in actor.knees: knee.rotation.x = 0.0
 		actor.rotation.x = 0.0
@@ -1167,6 +1180,7 @@ func _enter_cell() -> void:
 	business.close()
 	party.marker.hide()
 	if is_instance_valid(cuffs): cuffs.queue_free()
+	cuffs = null
 	_clear_daniel_cuffs()
 	if is_instance_valid(cell): cell.queue_free()
 	cell = Node3D.new()
