@@ -3,10 +3,14 @@ extends RefCounted
 # No new renderer, high-resolution textures, terrain or animated objects.
 var city
 var selected: Dictionary = {}
-const NAMES := {"pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas","cuarta":"4ta Estación PNR Infanta"}
+var school_campuses: Dictionary = {}
+const SCHOOLS := ["van_troi","pedagogica"]
+const NAMES := {"pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas","cuarta":"4ta Estación PNR Infanta","van_troi":"Escuela Primaria Nguyen Van Troi","pedagogica":"Escuela Pedagógica Fulgencio Oroz Gómez"}
 
 static func profile(id: String,label: String,kind: String) -> String:
 	if id=="362658318": return "cuarta"
+	if id=="1408396834" or label.contains("nguyen van troi"): return "van_troi"
+	if id=="413030705" or label.contains("fulgencio oroz"): return "pedagogica"
 	if id=="437450994" or label.contains("iglesia del pilar") or label.contains("senora del pilar"): return "pilar"
 	if id=="194910494" or label.contains("museo del ferrocarril") or label.contains("estacion cristina"): return "cristina"
 	if id=="290017021" or label.contains("la dependiente"): return "dependiente"
@@ -21,6 +25,7 @@ func _kind(tags: Dictionary) -> String:
 func prepare(world) -> void:
 	city = world
 	selected.clear()
+	school_campuses.clear()
 	var candidates: Dictionary = {}
 	for fp in city.geography.footprints:
 		var tags: Dictionary = fp.tags
@@ -28,6 +33,8 @@ func prepare(world) -> void:
 		var key := profile(String(fp.id),label,_kind(tags))
 		if key.is_empty(): continue
 		if city._market_reserved(fp.poly): continue
+		if key=="van_troi" and Vector3(fp.center).distance_to(city.geography.project(23.12245,-82.37156))>110.0: continue
+		if key=="pedagogica" and Vector3(fp.center).distance_to(city.geography.project(23.12211,-82.37220))>110.0: continue
 		if key=="tejas" and Vector3(fp.center).distance_to(city.geography.project(23.11739,-82.37114))>180.0: continue
 		if key=="abel" and Vector3(fp.center).distance_to(city.geography.project(23.1195,-82.3690))>450.0: continue
 		selected[String(fp.id)] = key
@@ -67,16 +74,192 @@ func prepare(world) -> void:
 				print("Abel Santamaría: huella OSM ",id," identificada mediante GPS del editor.")
 		if not candidates.has("abel"):
 			push_warning("Abel Santamaría: GPS sin huella inequívoca; no se sustituye un edificio vecino.")
+	_prepare_schools(candidates)
 	for key in NAMES:
 		if not candidates.has(key): push_warning("Fachada real pendiente: "+String(NAMES[key])+" (sin huella identificada en OSM local)")
 
 func reserved(poly: PackedVector2Array) -> bool:
-	if city==null or selected.is_empty(): return false
+	if city==null: return false
+	for campus in school_campuses.values():
+		if not Geometry2D.intersect_polygons(poly,campus.poly).is_empty(): return true
+	if selected.is_empty(): return false
 	var rect: Rect2 = city.street_geometry.bounds(poly)
 	var center := rect.get_center()
 	for fp in city.geography.footprints_near(Vector3(center.x,0,center.y),rect.size.length()*.5+2.0):
 		if selected.has(String(fp.id)) and not Geometry2D.intersect_polygons(poly,fp.poly).is_empty(): return true
 	return false
+
+# Schools: measure the actual OSM campus and building polygons in metres.
+# Only fill missing wings inside the closed campus, never over other buildings.
+static func _area(poly: PackedVector2Array) -> float:
+	var sum := 0.0
+	for i in range(poly.size()):
+		var a := poly[i]
+		var b := poly[(i+1)%poly.size()]
+		sum += a.x*b.y-b.x*a.y
+	return absf(sum)*.5
+
+static func _campus_axes(poly: PackedVector2Array) -> Dictionary:
+	var best := INF
+	var result: Dictionary = {}
+	for i in range(poly.size()):
+		var edge := poly[(i+1)%poly.size()]-poly[i]
+		if edge.length()<1.0: continue
+		var t := edge.normalized()
+		var n := Vector2(-t.y,t.x)
+		var lo := Vector2(INF,INF)
+		var hi := Vector2(-INF,-INF)
+		for p in poly:
+			var q := Vector2(p.dot(t),p.dot(n))
+			lo = lo.min(q)
+			hi = hi.max(q)
+		var size := hi-lo
+		if size.x*size.y>=best: continue
+		best = size.x*size.y
+		result = {"t":t,"n":n,"lo":lo,"hi":hi,"size":size}
+	return result
+
+func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Array:
+	var t: Vector2 = axes.t
+	var n: Vector2 = axes.n
+	var poly := PackedVector2Array()
+	for p in [lo,Vector2(hi.x,lo.y),hi,Vector2(lo.x,hi.y)]:
+		poly.append(t*p.x+n*p.y)
+	return poly
+
+func _school_candidate(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
+	var area := _area(poly)
+	if area<100.0: return false
+	var covered := 0.0
+	for piece in Geometry2D.intersect_polygons(poly,campus): covered += _area(piece)
+	if covered<area-.15: return false
+	if not city.build_allowed(poly).is_empty(): return false
+	var rect: Rect2 = city.street_geometry.bounds(poly)
+	var id := "school_"+key+"_"+str(index)
+	if city.map_edits.has(id): return false
+	var fp := {"id":id,"poly":poly,"center":Vector3(rect.get_center().x,0,rect.get_center().y),"low":Vector3(rect.position.x,0,rect.position.y),"high":Vector3(rect.end.x,0,rect.end.y),"tags":{"building":"school","name":NAMES[key],"mycity_estimated":true}}
+	city.geography.footprints.append(fp)
+	city.geography._index(city.geography.footprint_cells,fp.low,fp.high,fp)
+	selected[id] = key
+	return true
+
+func _prepare_schools(candidates: Dictionary) -> void:
+	for key in SCHOOLS:
+		var campus: Dictionary = city.geography.school_areas.get(key,{})
+		if campus.is_empty(): continue
+		var poly: PackedVector2Array = campus.poly
+		if city._market_reserved(poly) or _area(poly)<300.0: continue
+		school_campuses[key] = campus
+		var axes := _campus_axes(poly)
+		if axes.is_empty(): continue
+		var count := 0
+		var mapped_area := 0.0
+		for fp in city.geography.footprints:
+			var id := String(fp.id)
+			if selected.has(id) and selected[id]!=key: continue
+			if city.map_edits.has(id): continue
+			var building: PackedVector2Array = fp.poly
+			var area := _area(building)
+			if area<60.0: continue
+			var contained := 0.0
+			for part in Geometry2D.intersect_polygons(building,poly): contained += _area(part)
+			if contained<area*.92: continue
+			selected[id] = key
+			count += 1
+			mapped_area += area
+		# Existing U-shaped buildings remain intact. Only when the local map
+		# lacks the majority of school mass, add a few conservative wings
+		# with clear open space between them (photo-derived approximation).
+		var size: Vector2 = axes.size
+		var lo: Vector2 = axes.lo
+		var added := 0
+		if mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0:
+			var plans := [
+				[Vector2(.12,.12),Vector2(.88,.32)],
+				[Vector2(.12,.32),Vector2(.32,.82)],
+				[Vector2(.68,.32),Vector2(.88,.82)]
+			]
+			if key=="van_troi":
+				plans = [[Vector2(.10,.14),Vector2(.90,.34)],[Vector2(.10,.64),Vector2(.90,.84)]]
+			for i in range(plans.size()):
+				var pair: Array = plans[i]
+				var a: Vector2 = lo+size*Vector2(pair[0])
+				var b: Vector2 = lo+size*Vector2(pair[1])
+				# A narrow gap between wings avoids overlapping collision shells.
+				a += Vector2(.35,.35)
+				b -= Vector2(.35,.35)
+				if _school_candidate(key,_school_rect(axes,a,b),poly,i): added += 1
+		if count+added>0: candidates[key] = true
+		print("Escuela ",NAMES[key]," · recinto OSM ",campus.id," · dimensiones orientadas ",snappedf(size.x,.1)," x ",snappedf(size.y,.1)," m · área recinto ",roundi(_area(poly))," m² · edificios OSM ",count," · alas estimadas ",added)
+		if count+added==0: push_warning("Escuela sin huellas utilizables: "+String(NAMES[key]))
+		for fp in city.geography.footprints:
+			if selected.get(String(fp.id),"")!=key: continue
+			var bounds := _campus_axes(fp.poly)
+			if bounds.is_empty(): continue
+			var dimensions: Vector2 = bounds.size
+			print("  Ala ",fp.id," · ",snappedf(dimensions.x,.1)," x ",snappedf(dimensions.y,.1)," m · ",roundi(_area(fp.poly))," m² · centro ",city.geography.coordinate_text(fp.center)," · ",("estimada" if bool(fp.tags.get("mycity_estimated",false)) else "huella OSM"))
+
+func _school_facade(fp: Dictionary,face: Dictionary,h: float,key: String) -> void:
+	var primary := key=="van_troi"
+	var wall := _mat("school_blue" if primary else "school_ped_wall","#4694c4" if primary else "#c3c8bd")
+	var frame := _mat("school_frame","#d3dbd6")
+	var dark := _mat("school_windows","#273e48")
+	var stripe := _mat("school_pillar" if primary else "school_ped_pillar","#91b8ce" if primary else "#a8ada5")
+	var base := _mat("school_base","#7d827d")
+	var roof := _mat("school_roof" if primary else "school_ped_roof","#7e959c" if primary else "#827e75")
+	var poly: PackedVector2Array = fp.poly
+	var levels := maxi(1,roundi(h/3.4))
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		var length := a.distance_to(b)
+		if length<1.0: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.12
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		_box(mid+n*.08+Vector3.UP*.38,n,length,.76,.18,base)
+		_box(mid+n*.12+Vector3.UP*(h-.09),n,length,.20,.35,roof)
+		var bays := clampi(roundi(length/3.25),1,42)
+		var bay := length/float(bays)
+		if length<2.0: continue
+		var entrance_wall := n.dot(Vector3(face.normal))>.95 and mid.distance_to(Vector3(face.mid))<1.0
+		for j in range(bays):
+			var p := a+t*(float(j)+.5)*bay
+			var panel := minf(bay*.78,2.6)
+			for floor in range(levels):
+				var y := (float(floor)+.50)*h/float(levels)+.20
+				var entry := entrance_wall and absf(p.distance_to(mid))<bay*.60 and floor==0
+				_box(p+n*.08+Vector3.UP*y,n,panel+.18,2.02,.20,frame)
+				_box(p+n*.20+Vector3.UP*y,n,panel,1.78,.07,dark)
+				if not entry:
+					for k in range(3):
+						_box(p+n*.25+t*(float(k)-1.0)*panel*.25+Vector3.UP*y,n,.085,1.76,.08,frame)
+					for k in range(3):
+						_box(p+n*.26+Vector3.UP*(y+(float(k)-1.0)*.44),n,panel,.055,.06,frame)
+				else:
+					_box(p+n*.25+Vector3.UP*.92,n,panel,1.84,.08,dark)
+			if j%2==0:
+				_box(p+t*bay*.48+n*.12+Vector3.UP*h*.5,n,.34,h,.28,stripe)
+		for floor in range(1,levels):
+			_box(mid+n*.09+Vector3.UP*(float(floor)*h/float(levels)),n,length,.17,.19,wall)
+	# The real Van Troi photo has a projecting flat entry canopy on posts.
+	# Use a checked strip so it never blocks the street or adjacent school.
+	var front: Vector3 = face.mid
+	var n: Vector3 = face.normal
+	var t := (Vector3(face.b)-Vector3(face.a)).normalized()
+	var span: float = Vector3(face.a).distance_to(Vector3(face.b))
+	var w := minf(7.8,span*.68)
+	if w<2.2: return
+	var d := 2.3 if primary else 1.7
+	var porch := _cuarta_rect(front+n*d*.5,t,n,w,d)
+	if city.build_allowed(porch,String(fp.id)).is_empty():
+		_box(front+n*d*.5+Vector3.UP*2.85,n,w,.20,d,frame,true)
+		for side in [-1.0,1.0]:
+			for offset in [-.13,.13]:
+				_box(front+n*(d-.25)+t*(float(side)*(w*.5-.38)+float(offset))+Vector3.UP*1.36,n,.15,2.72,.15,frame,true)
+	_sign(String(NAMES[key]).to_upper(),front+n*.26+Vector3.UP*3.20,n,w,Color("#e3e6df"))
 
 func _mat(name: String,color: String) -> StandardMaterial3D:
 	return city._mat("landmark_"+name,Color(color))
@@ -88,6 +271,7 @@ func _front(fp: Dictionary,key: String) -> Dictionary:
 	var poly: PackedVector2Array = fp.poly
 	var fallback: Dictionary = city._front_edge(poly)
 	var wanted := "estevez" if key=="pilar" else ("monte" if key=="abel" else ("cristina" if key=="cristina" else ""))
+	if key in SCHOOLS: wanted = "amenidad" if key=="van_troi" else "san joaquin"
 	if key=="cuarta":
 		var entrance := _cuarta_front(fp)
 		if not entrance.is_empty(): return entrance
@@ -600,6 +784,11 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 		"dependiente":
 			h = 7.4
 			material = _mat("hospital_stone","#d3cdbd")
+		"van_troi","pedagogica":
+			h = 10.8 if key=="van_troi" else 9.6
+			var levels := String(tags.get("building:levels",""))
+			if levels.is_valid_int() and int(levels) in [1,2,3,4,5]: h = float(levels)*3.4
+			material = _mat("school_blue" if key=="van_troi" else "school_ped_wall","#4694c4" if key=="van_troi" else "#c3c8bd")
 		"cuarta":
 			h = 9.2
 			material = _mat("cuarta_pale","#b8d5df")
@@ -612,6 +801,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 			if levels.is_valid_float() and float(levels)>=12.0: h = float(levels)*3.1
 			material = _mat("tejas_concrete","#c6c5b9")
 	var raw := String(tags.get("height","")).trim_suffix("m").strip_edges()
+	if raw.is_valid_float() and key in SCHOOLS and float(raw)>=3.0 and float(raw)<=25.0: h = float(raw)
 	if raw.is_valid_float() and key=="tejas" and float(raw)>35.0: h = clampf(float(raw),35.0,85.0)
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if key=="cafe_tejas":
@@ -628,7 +818,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 		if not bool(entrance_plan.inward) and float(entrance_plan.depth)>0.0:
 			var candidate := mid+n*(float(entrance_plan.depth)+.75)
 			if city._street_clear(candidate,.25): at = candidate
-	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta"] else "landmark"}
+	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta","van_troi","pedagogica"] else "landmark"}
 	city.real_facade_sites.append({"name":name_value,"p":at})
 	for place in city.geographic_by_building.get(String(fp.id),[]): city._geo_mark(place,at)
 	if key=="cuarta": city.incident_services["police"] = at
@@ -658,6 +848,7 @@ func _standard_landmark(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float,
 	if recess: city._extrude(lower,0.0,portal_height,material,tile)
 	if not city._extrude(poly,portal_height if recess else 0.0,h,material,tile): return false
 	match key:
+		"van_troi","pedagogica": _school_facade(fp,face,h,key)
 		"pilar": _church(fp,face,tile,h)
 		"abel": _clinic(face,h,recess)
 		"cristina": _station(face,h,recess)

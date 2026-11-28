@@ -64,7 +64,7 @@ static func _write(key: String,geo: MapData,streets: Streets,market: Dictionary,
 		"points":geo.points,"roads":geo.roads,"graph":geo.graph,"names":geo.names,
 		"signals":geo.signal_nodes,"building_count":geo.building_count,"footprints":geo.footprints,
 		"junction_keys":geo.junctions.keys(),
-		"stadium":geo.stadium_boundary,"parks":geo.park_areas,"poi":geo.poi,
+		"stadium":geo.stadium_boundary,"parks":geo.park_areas,"schools":geo.school_areas,"poi":geo.poi,
 		"street_roads":streets.roads,"sidewalks":streets.sidewalks,"road_index":streets.road_index,
 		"protected_index":streets.protected_index,"intersections":streets.intersection_cells,
 		"signal_sites":streets.signal_sites,"serial":streets._serial,
@@ -96,7 +96,7 @@ static func _read(key: String,path: String = CACHE) -> Dictionary:
 	var raw: Variant = bytes_to_var(bytes)
 	if not raw is Dictionary: return {}
 	var data: Dictionary = raw
-	for field in ["points","graph","names","signals","road_index","protected_index","intersections","market","surfaces"]:
+	for field in ["points","graph","names","signals","schools","road_index","protected_index","intersections","market","surfaces"]:
 		if not data.get(field) is Dictionary: return {}
 	for field in ["roads","footprints","parks","poi","street_roads","sidewalks","signal_sites","junction_keys"]:
 		if not data.get(field) is Array: return {}
@@ -114,6 +114,7 @@ static func _read(key: String,path: String = CACHE) -> Dictionary:
 	geo.footprints = data.footprints
 	geo.stadium_boundary = data.stadium
 	geo.park_areas = data.parks
+	geo.school_areas = data.schools
 	geo.poi = data.poi
 	# Rebuild spatial indexes from the canonical dictionaries so edits and
 	# callers see the same edge/footprint objects, not deserialized copies.

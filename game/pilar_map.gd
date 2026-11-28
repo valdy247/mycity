@@ -18,6 +18,8 @@ var building_count := 0
 var footprints: Array = []
 var stadium_boundary := PackedVector2Array()
 var park_areas: Array = []
+# Closed educational campus boundaries are not building footprints.
+var school_areas: Dictionary = {}
 var poi: Array = []
 var junctions: Dictionary = {}
 var road_cells: Dictionary = {}
@@ -177,6 +179,25 @@ func _register_park(id: String,ids: Array,t: Dictionary) -> void:
 	if label.is_empty(): label = "Parque público"
 	park_areas.append({"id":id,"name":label,"poly":polygon,"tags":t})
 
+static func school_key(id: String,label: String) -> String:
+	if id=="1408396834" or label.contains("nguyen van troi"): return "van_troi"
+	if id=="413030705" or label.contains("fulgencio oroz"): return "pedagogica"
+	return ""
+
+func _register_school_area(id: String,ids: Array,tags: Dictionary) -> void:
+	var key := school_key(id,normalized(String(tags.get("name",""))))
+	if key.is_empty() or ids.size()<4 or ids[0]!=ids.back(): return
+	if not String(tags.get("amenity","")) in ["school","university","college"]: return
+	var poly := PackedVector2Array()
+	for i in range(ids.size()-1):
+		if not points.has(ids[i]): return
+		var p: Vector3 = points[ids[i]]
+		if maxf(absf(p.x),absf(p.z))>LIMIT: return
+		var q := Vector2(p.x,p.z)
+		if poly.is_empty() or poly[poly.size()-1].distance_to(q)>.05: poly.append(q)
+	if poly.size()<3 or Geometry2D.triangulate_polygon(poly).is_empty(): return
+	school_areas[key] = {"id":id,"poly":poly,"tags":tags}
+
 func load_map() -> bool:
 	var parser := XMLParser.new()
 	source_path = PATH
@@ -245,6 +266,7 @@ func load_map() -> bool:
 			if outline.size()>=3: stadium_boundary = outline
 		if String(t.get("leisure",""))=="park" or String(way.id) in ["373927999","23917140","23918119"]:
 			_register_park(String(way.id),way.refs,t)
+		_register_school_area(String(way.id),way.refs,t)
 		if t.has("building"):
 			building_count += 1
 			_register_footprint(String(way.id),way.refs,t)
