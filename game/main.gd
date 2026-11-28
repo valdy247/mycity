@@ -1482,6 +1482,12 @@ func _make_cartoon_avatar() -> void:
 		footwear.material_override = Shoe.material(shoes)
 	_sphere(avatar,"Nose",Vector3(0,.548,.152),Vector3(.046,.069,.058),skin)
 	_sphere(avatar,"Mouth",Vector3(0,.479,.151),Vector3(.065,.012,.012),_material(Color("#996e5c")))
+	# Cosmetic details only; keep the articulated rig and existing mesh resolution.
+	var trim := _material(Color("#435f70"))
+	_sphere(avatar,"Collar",Vector3(0,.327,.045),Vector3(.171,.041,.183),trim)
+	for side in [-1,1]:
+		var seam := _sphere(avatar,"ShirtSeam",Vector3(side*.195,.035,.085),Vector3(.021,.23,.035),trim)
+		seam.rotation.z = float(side)*.12
 
 func _animate_avatar(delta: float, speed: float) -> void:
 	var moving := speed > 0.1 and player.is_on_floor()

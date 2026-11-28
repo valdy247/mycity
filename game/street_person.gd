@@ -18,8 +18,9 @@ var leisure_prop: Node3D
 var phone_idle := false
 var knees: Array[Node3D] = []
 # Story detail is limited to the main cast, not every city pedestrian.
-const STORY_STYLES := [414,806,807,810,813,933,945]
+const STORY_STYLES := [414,806,807,810,813,915,933,945]
 var story_character := false
+var featured_detail := false
 var idle_phase := 0.0
 var stride_weight := 0.0
 var facial_eyes: Array[MeshInstance3D] = []
@@ -37,12 +38,12 @@ func _material(color: Color) -> StandardMaterial3D:
 
 func _mesh(kind: String) -> Mesh:
 	if not meshes.has(kind):
-		if kind=="head" or kind=="portrait":
+		if kind in ["head","portrait","featured"]:
 			var sphere := SphereMesh.new()
 			sphere.radius = .5
 			sphere.height = 1.0
-			sphere.radial_segments = 14 if kind=="portrait" else 10
-			sphere.rings = 7 if kind=="portrait" else 5
+			sphere.radial_segments = 18 if kind=="featured" else (14 if kind=="portrait" else 10)
+			sphere.rings = 9 if kind=="featured" else (7 if kind=="portrait" else 5)
 			meshes[kind] = sphere
 		elif kind=="limb":
 			var cylinder := CylinderMesh.new()
@@ -73,6 +74,7 @@ func _part(root: Node3D,kind: String,p: Vector3,dims: Vector3,color: Color,detai
 func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 	style_id = style
 	story_character = not worker and not ambient and style in STORY_STYLES
+	featured_detail = story_character and style in [806,810,915]
 	female = not worker and posmod(style,3)==1 and not story_character
 	blink_clock = 2.2+float(posmod(style,7))*.23
 	add_to_group("social_people")
@@ -114,12 +116,15 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 				skin = Color("#e5b99b")
 				shirt = Color("#983c3e")
 				pants = Color("#373b42")
-			810: # Albertico: green polo, dark blue trousers.
+			810: # Dairon (Albertico internally): young adult, approximately 23.
+				skin = Color("#e9c3a6")
 				shirt = Color("#638e77")
 				pants = Color("#384b5c")
 			813:
 				shirt = Color("#8196b0")
 				pants = Color("#414950")
+			915: # Daniel: preserve the existing palette, now with featured details.
+				pass
 			933:
 				shirt = Color("#d2ae79")
 				pants = Color("#474e54")
@@ -134,6 +139,10 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		torso_width = .46
 		hip_width = .37
 		depth = .31
+	if featured_detail and style==810:
+		torso_width = .405
+		hip_width = .335
+		depth = .265
 	var height := 0.94+float(posmod(style,5))*.035
 	if ambient and posmod(variant,13)==0:
 		age_group = "menor"
@@ -145,13 +154,15 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		gait = .76
 	scale = Vector3(height,height,height)
 	# A rounded chest instead of a hard cylinder only on featured characters.
-	_part(self,"portrait" if story_character else "limb",Vector3(0,1.18,0),Vector3(torso_width,.58,depth),shirt)
+	_part(self,"featured" if featured_detail else ("portrait" if story_character else "limb"),Vector3(0,1.18,0),Vector3(torso_width,.58,depth),shirt)
 	_part(self,"head",Vector3(0,.88,0),Vector3(hip_width,.23,depth),pants)
 	_part(self,"limb",Vector3(0,1.48,0),Vector3(.14,.16,.13),skin)
-	_part(self,"portrait" if story_character else "head",Vector3(0,1.66,.015),Vector3(.28,.34,.29),skin)
+	var head := _part(self,"featured" if featured_detail else ("portrait" if story_character else "head"),Vector3(0,1.66,.015),Vector3(.28,.34,.29),skin)
+	if featured_detail: head.name = "FeaturedHead"
 	var hair_colors: Array[Color] = [Color("#231e1b"),Color("#302b28"),Color("#4b3428"),Color("#3c3531")]
 	var hair: Color = Color("#d5c14b") if worker else hair_colors[posmod(variant,hair_colors.size())]
 	if age_group=="mayor" or (story_character and style==414): hair = Color("#72716b")
+	if featured_detail and style==810: hair = Color("#49362c")
 	if story_character and style==807:
 		var cap := Color("#303b43")
 		_part(self,"portrait",Vector3(0,1.795,-.012),Vector3(.316,.155,.314),cap).name = "YordiCap"
@@ -160,6 +171,10 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		for side in [-1.0,1.0]:
 			_part(self,"head",Vector3(float(side)*.106,1.60,.045),Vector3(.055,.125,.14),Color("#514036"),true)
 		_part(self,"head",Vector3(0,1.612,.145),Vector3(.108,.026,.028),Color("#514036"),true)
+	elif featured_detail and style==810:
+		_part(self,"portrait",Vector3(0,1.777,-.028),Vector3(.288,.133,.283),hair).name = "DaironShortHair"
+		var fringe := _part(self,"portrait",Vector3(.032,1.798,.063),Vector3(.212,.075,.168),hair,true)
+		fringe.rotation.z = -.15
 	elif everyday and not female:
 		_ambient_hair(variant,hair)
 	else:
@@ -170,14 +185,20 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		nose_size.y += float(posmod(style,3)-1)*.007
 	_part(self,"head",Vector3(0,1.65,.155),nose_size,skin,true)
 	for side in [-1.0,1.0]:
-		var eye := _part(self,"box",Vector3(float(side)*.060,1.69,.146),Vector3(.045,.022,.014),Color("#d9d3c9"),true)
-		var pupil := _part(self,"box",Vector3(float(side)*.060,1.69,.156),Vector3(.017,.019,.008),Color("#302823"),true)
+		var eye := _part(self,"head" if featured_detail else "box",Vector3(float(side)*.060,1.69,.146),Vector3(.045,.022,.014),Color("#e9e1d8") if featured_detail else Color("#d9d3c9"),true)
+		var pupil := _part(self,"head" if featured_detail else "box",Vector3(float(side)*.060,1.69,.156),Vector3(.017,.019,.008),Color("#302823"),true)
 		if story_character:
 			facial_eyes.append(eye)
 			facial_eyes.append(pupil)
 			_part(self,"head",Vector3(float(side)*.141,1.655,.005),Vector3(.054,.095,.053),skin,true)
 			_part(self,"box",Vector3(float(side)*.060,1.723,.143),Vector3(.050,.012,.012),hair,true)
-	_part(self,"box",Vector3(0,1.59,.149),Vector3(.062,.012,.009),Color("#805345"),true)
+	_part(self,"head" if featured_detail else "box",Vector3(0,1.59,.149),Vector3(.062,.012,.009),Color("#805345"),true)
+	if featured_detail:
+		_part(self,"portrait",Vector3(0,1.57,.043),Vector3(.218,.137,.207),skin,true).name = "FeaturedJaw"
+		for side in [-1.0,1.0]:
+			var collar := _part(self,"box",Vector3(float(side)*.048,1.407,depth*.34),Vector3(.079,.035,.065),shirt.lightened(.09),true)
+			collar.rotation.z = float(side)*.35
+			_part(self,"box",Vector3(float(side)*hip_width*.27,.87,depth*.49),Vector3(.055,.025,.008),pants.darkened(.14),true)
 	if story_character:
 		# A few tiny accessories, culled beyond the existing detail distance.
 		_part(self,"limb",Vector3(0,.974,0),Vector3(hip_width*.98,.045,depth*.99),Color("#40372d"),true)

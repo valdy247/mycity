@@ -3,7 +3,7 @@ const Person = preload("res://street_person.gd")
 
 func _initialize() -> void:
 	var actors: Array[Node3D] = []
-	for style in [806,807,810,813,933,945]:
+	for style in [806,807,810,813,915,933,945]:
 		var actor := Person.new()
 		root.add_child(actor)
 		actors.append(actor)
@@ -12,6 +12,18 @@ func _initialize() -> void:
 			printerr("FAIL: story identity or articulated limbs ",style)
 			quit(1)
 			return
+		if style in [806,810,915]:
+			if not actor.featured_detail or actor.get_node_or_null("FeaturedHead")==null:
+				printerr("FAIL: missing featured details ",style)
+				quit(1)
+				return
+		if style==810:
+			var face := actor.get_node("FeaturedHead") as MeshInstance3D
+			var mat := face.material_override as StandardMaterial3D
+			if mat.albedo_color!=Color("#e9c3a6") or actor.get_node_or_null("DaironShortHair")==null:
+				printerr("FAIL: Dairon identity")
+				quit(1)
+				return
 		for i in range(2):
 			# The motorcycle rider solver depends on these exact mesh orders.
 			if actor.arms[i].get_child_count()!=3 or actor.knees[i].get_child_count()!=2:
