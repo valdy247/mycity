@@ -6,6 +6,14 @@ const KIKO_SPOT := Vector3(-2.65,0,1.55)
 var kiko: KikoStory
 var kiko_cell: Person
 var cell_admission := false
+var sequence_busy := false
+var sequence_layer: CanvasLayer
+var sequence_cover: ColorRect
+var ride_finished := false
+var ride_line := -1
+var cell_gate: Node3D
+var cell_guard: Person
+var replay_full := false
 var replay_pending := false
 const CELL := Vector3(65,175,0)
 const CELL_SPAWN := Vector3(0,.86,1.0)
@@ -80,9 +88,10 @@ func setup(host) -> void:
 	kiko.setup(game)
 	business.kiko_call = kiko.open_call
 	business.kiko_objective = kiko.objective
-	if OS.get_cmdline_user_args().has("--replay-daniel") and not bool(get_tree().get_meta("daniel_replay_initialized",false)):
+	if (OS.get_cmdline_user_args().has("--replay-daniel") or OS.get_cmdline_user_args().has("--replay-daniel-full")) and not bool(get_tree().get_meta("daniel_replay_initialized",false)):
 		get_tree().set_meta("daniel_replay_initialized",true)
 		replay_pending = true
+		replay_full = OS.get_cmdline_user_args().has("--replay-daniel-full")
 
 func phase() -> String:
 	return String(state.get("night_phase","party"))
@@ -91,7 +100,7 @@ func active() -> bool:
 	return replay_pending or (int(state.stage)==2 and phase()!="party" and phase()!="done")
 
 func locked() -> bool:
-	return ride_locked or escort_active or return_taxi_busy or cell_admission
+	return ride_locked or escort_active or return_taxi_busy or cell_admission or sequence_busy
 
 func _save_phase(value: String) -> void:
 	state.night_phase = value
@@ -128,7 +137,6 @@ func _spawn(p: Vector3) -> void:
 		actor.remove_from_group("social_people")
 		actor.remove_from_group("pedestrian_spacing")
 		actor.set_meta("citizen_name","Daniel")
-		business._label(actor,"Daniel",Vector3(0,2.05,0))
 	actor.global_position = p
 	actor.show()
 	lead_path = PackedVector3Array()
@@ -610,7 +618,6 @@ func _depart() -> void:
 	if is_instance_valid(party.daniel_actor):
 		actor = party.daniel_actor
 		actor.reparent(self,true)
-		business._label(actor,"Daniel",Vector3(0,2.05,0))
 	_save_phase("cafe")
 	party._exit()
 	_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
@@ -629,7 +636,7 @@ func objective() -> String:
 		"return": return "Regresa a casa de Daniel con la botella."
 		"police": return "Habla con el policía."
 		"patrol": return "Traslado a la Cuarta Unidad · mueve el ratón para mirar."
-		"station": return "Entra en la Cuarta Unidad de Policía."
+		"station": return "Sigue al agente."
 		"reception": return "Sigue al agente hasta el calabozo."
 		"cell": return "Descansa en la litera izquierda hasta las 7:00 AM. Puedes usar el baño." if kiko.met() else "Habla con Kiko antes de descansar."
 		"processing": return "Habla con el agente y recupera tus pertenencias."
@@ -648,8 +655,7 @@ func action() -> String:
 		"police": return "[E] Hablar con el policía"
 		"patrol":
 			if not is_instance_valid(patrol) or _near(patrol.global_position,5.0): return "[E] Subir a la patrulla"
-		"station":
-			if _near(_point("night_station"),4.5): return "[E] Entrar a la Cuarta Unidad"
+		"station": return ""
 		"reception":
 			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Hablar con el agente"
 			return "[E] Acércate al mostrador"
@@ -684,7 +690,6 @@ func interact() -> bool:
 			party.speak_guest("Buenas noches. Carnés de identidad, por favor.")
 			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
 		"patrol": _begin_escort()
-		"station": _enter_reception()
 		"reception":
 			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0):
 				_dialog("Recepción","Agente: Vamos a comprobar sus datos. Por ahora tendrán que esperar en el calabozo. Sus pertenencias quedan aquí.","Ir al calabozo",_enter_cell.bind(true))
@@ -756,13 +761,77 @@ func _stop() -> void:
 	_police_scene()
 	business._notify("Policía: Buenas noches, un momento por favor.")
 
+func _uniform(parent: Node3D,style: int) -> Person:
+	var person := Person.new()
+	parent.add_child(person)
+	person.setup(style)
+	person.remove_from_group("social_people")
+	person.remove_from_group("pedestrian_spacing")
+	person.social_context = "police"
+	var shirt := Color("#3c5a76")
+	var trousers := Color("#344656")
+	for child in person.get_children():
+		if child is MeshInstance3D:
+			if absf(child.position.y-1.18)<.02: child.material_override = person._material(shirt)
+			elif absf(child.position.y-.88)<.02: child.material_override = person._material(trousers)
+	for leg in person.limbs:
+		for part in leg.get_children():
+			if part is MeshInstance3D: part.material_override = person._material(trousers)
+			elif part is Node3D:
+				for lower in part.get_children():
+					if lower is MeshInstance3D and lower.position.y>-.3: lower.material_override = person._material(trousers)
+	for arm in person.arms:
+		for part in arm.get_children():
+			if part is MeshInstance3D and part.position.y>-.2: part.material_override = person._material(shirt)
+	person._part(person,"head",Vector3(0,1.81,-.005),Vector3(.32,.115,.32),Color("#304455"))
+	person._part(person,"head",Vector3(0,1.765,.14),Vector3(.28,.035,.21),Color("#263746"))
+	person._part(person,"box",Vector3(-.09,1.28,.13),Vector3(.045,.048,.012),Color("#d5c68d"))
+	return person
+
+func _fade_to(alpha: float,duration: float) -> void:
+	if not is_instance_valid(sequence_layer):
+		sequence_layer = CanvasLayer.new()
+		add_child(sequence_layer)
+		sequence_layer.layer = 54
+		sequence_cover = ColorRect.new()
+		sequence_layer.add_child(sequence_cover)
+		sequence_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		sequence_cover.color = Color(0,0,0,0)
+		sequence_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tween := create_tween()
+	tween.tween_property(sequence_cover,"color:a",alpha,duration)
+	await tween.finished
+	if alpha<=0.0:
+		sequence_layer.queue_free()
+		sequence_layer = null
+
+func _walk_scene(person: Person,destination: Vector3,duration: float) -> void:
+	if not is_instance_valid(person): return
+	var origin := person.global_position
+	var direction := destination-origin
+	person.rotation.y = atan2(direction.x,direction.z)
+	var t := 0.0
+	while t<duration and is_instance_valid(person):
+		await get_tree().process_frame
+		if not is_instance_valid(person): return
+		var dt := get_process_delta_time()
+		t += dt
+		person.global_position = origin.lerp(destination,clampf(t/duration,0,1))
+		person.animate(dt,true)
+	if is_instance_valid(person): person.animate(.1,false)
+
+func _look_at_point(at: Vector3) -> void:
+	var direction: Vector3 = at-game.player.global_position
+	game.yaw = atan2(-direction.x,-direction.z)
+	game.pitch = -.06
+	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+
 func _police_scene() -> void:
 	if not is_instance_valid(actor): _actor_near(_point("night_stop"))
 	if not is_instance_valid(officer):
-		officer = game.incidents._officer(900)
+		officer = _uniform(self,900)
 		var p := _ground(_point("night_stop")+Vector3(-1.4,0,1.4))
 		officer.global_position = p if p.is_finite() else _point("night_stop")+Vector3(-1.4,0,1.4)
-		business._label(officer,"PNR",Vector3(0,2.05,0))
 	_prepare_patrol()
 
 func _prepare_patrol() -> bool:
@@ -792,9 +861,7 @@ func _prepare_patrol() -> bool:
 			story.lid = old_lid
 			story.door = old_door
 			story.opposite_door = old_other
-			var driver: Person = Person.new()
-			body.add_child(driver)
-			driver.setup(901)
+			var driver: Person = _uniform(body,906)
 			driver.remove_from_group("social_people")
 			driver.remove_from_group("pedestrian_spacing")
 			driver.position = Vector3(.39,.17,.19)
@@ -802,8 +869,6 @@ func _prepare_patrol() -> bool:
 			for leg in driver.limbs: leg.rotation.x = -1.45
 			for knee in driver.knees: knee.rotation.x = 1.35
 			for arm in driver.arms: arm.rotation.x = -1.15
-			driver._part(driver,"box",Vector3(0,1.18,0),Vector3(.44,.55,.28),Color("#3c5a76"))
-			driver._part(driver,"box",Vector3(0,1.77,0),Vector3(.32,.09,.31),Color("#304455"))
 		business._box(body,Vector3(0,1.77,-.2),Vector3(.72,.10,.21),Color("#252e37"))
 		police_lights.clear()
 		police_lights.append(business._box(body,Vector3(-.20,1.87,-.2),Vector3(.29,.17,.20),Color("#377cc5")))
@@ -933,7 +998,7 @@ func _begin_escort() -> void:
 		_actor_near(at)
 	if is_instance_valid(actor):
 		actor.remove_meta("conversation_until")
-		arrest_second = game.incidents._officer(902)
+		arrest_second = _uniform(self,903)
 		var side: Vector3 = actor.global_position-at
 		side.y = 0.0
 		if side.length_squared()<.01: side = Vector3.RIGHT
@@ -1109,6 +1174,8 @@ func _start_patrol() -> void:
 	patrol.add_to_group("autonomous_traffic")
 	ride_locked = true
 	ride_elapsed = 0.0
+	ride_finished = false
+	ride_line = -1
 	look_offset = Vector2.ZERO
 	business.close()
 	game.player_shape.set_deferred("disabled",true)
@@ -1144,7 +1211,7 @@ func _start_patrol() -> void:
 		_pose_daniel_cuffs()
 	if is_instance_valid(officer): officer.hide()
 	if is_instance_valid(arrest_second): arrest_second.hide()
-	business._notify("Daniel: Coño, mano... qué mala suerte tenemos. Mueve el ratón para mirar a Daniel.")
+	business._notify("Traslado a la Cuarta Unidad.")
 
 func _clear_patrol() -> void:
 	_end_escort_camera()
@@ -1152,7 +1219,7 @@ func _clear_patrol() -> void:
 		actor.reparent(self,true)
 		actor.scale = Vector3.ONE
 		for child in actor.get_children():
-			if child is Label3D: child.show()
+			if child is Label3D: child.hide()
 		for leg in actor.limbs: leg.rotation.x = 0.0
 		for knee in actor.knees: knee.rotation.x = 0.0
 		actor.rotation.x = 0.0
@@ -1174,6 +1241,12 @@ func _clear_patrol() -> void:
 	game.play_camera.make_current()
 	game._apply_camera_mode()
 
+func _finish_patrol_scene() -> void:
+	await _fade_to(1.0,.8)
+	_arrive_station()
+	await _fade_to(0.0,.65)
+	sequence_busy = false
+
 func _arrive_station() -> void:
 	business.close()
 	_clear_patrol()
@@ -1185,6 +1258,9 @@ func _arrive_station() -> void:
 	_actor_near(at)
 	_mark(at,"Cuarta Unidad de Policía")
 	_show_cuffs()
+	if not is_instance_valid(officer): officer = _uniform(self,900)
+	var officer_at := _ground(at+Vector3(1.2,0,1.5))
+	officer.global_position = officer_at if officer_at.is_finite() else at+Vector3(1.2,0,0)
 
 func _solid(parent: Node3D,p: Vector3,size: Vector3,color: Color,layer: int=1) -> void:
 	var body := StaticBody3D.new()
@@ -1197,6 +1273,37 @@ func _solid(parent: Node3D,p: Vector3,size: Vector3,color: Color,layer: int=1) -
 	shape.size = size
 	collision.shape = shape
 	body.add_child(collision)
+
+func _station_escort() -> void:
+	if sequence_busy: return
+	sequence_busy = true
+	party.marker.hide()
+	var at := _point("night_station")
+	var origin: Vector3 = game.player.global_position-Vector3.UP*.86
+	var direction := at-origin
+	if direction.length()<.6:
+		var front := _ground(at+Vector3(0,0,-2.6))
+		if front.is_finite(): direction = front-at
+	if direction.length()<.1: direction = Vector3.FORWARD
+	var target := _ground(origin+direction.normalized()*2.2)
+	if not target.is_finite() or not _lead_clear(origin,target): target = origin
+	if is_instance_valid(officer):
+		_look_at_point(officer.global_position)
+		business._notify("Agente: Por aquí. Síganme.")
+		var guard_goal := _ground(target+direction.normalized()*1.1)
+		if guard_goal.is_finite() and _lead_clear(officer.global_position,guard_goal): _walk_scene(officer,guard_goal,1.9)
+	if is_instance_valid(actor):
+		var daniel_goal := _ground(target+Vector3(.7,0,.7))
+		if daniel_goal.is_finite() and _lead_clear(actor.global_position,daniel_goal): _walk_scene(actor,daniel_goal,1.9)
+	var walk := create_tween()
+	walk.tween_property(game.player,"global_position",target+Vector3.UP*.86,1.9)
+	await walk.finished
+	await _fade_to(1.0,.45)
+	if is_instance_valid(officer): officer.queue_free()
+	officer = null
+	_enter_reception()
+	await _fade_to(0.0,.55)
+	sequence_busy = false
 
 func _enter_reception(processing: bool = false) -> void:
 	_save_phase("processing" if processing else "reception")
@@ -1212,6 +1319,15 @@ func _enter_reception(processing: bool = false) -> void:
 	for x in [-3.9,3.9]: _solid(cell,Vector3(float(x),1.5,0),Vector3(.2,3,8),wall)
 	for z in [-3.9,3.9]: _solid(cell,Vector3(0,1.5,float(z)),Vector3(8,3,.2),wall)
 	_solid(cell,Vector3(1.6,.55,-1.5),Vector3(2.5,1.10,.8),Color("#6c6f65"))
+	_solid(cell,Vector3(-3.2,1.1,-2.8),Vector3(.75,2.2,.65),Color("#77796f"))
+	for y in [.5,1.0,1.5,2.0]:
+		business._box(cell,Vector3(-3.2,float(y),-2.46),Vector3(.64,.025,.025),Color("#444b48"))
+		business._box(cell,Vector3(-3.2,float(y)+.15,-2.44),Vector3(.14,.035,.04),Color("#b2b4ab"))
+	for x in [1.15,1.55,1.95]:
+		business._box(cell,Vector3(float(x),1.12,-1.45),Vector3(.24,.025,.32),Color("#d4cfb8"))
+	business._box(cell,Vector3(2.45,1.17,-1.55),Vector3(.27,.13,.20),Color("#343b39"))
+	business._box(cell,Vector3(2.45,1.26,-1.55),Vector3(.29,.06,.08),Color("#222a28"))
+	business._box(cell,Vector3(0,2.93,0),Vector3(1.7,.08,.19),Color("#dddccc"))
 	_solid(cell,Vector3(-2.1,1.05,-3.72),Vector3(1.1,2.1,.12),Color("#4b555c"))
 	business._label(cell,"CUARTA UNIDAD · RECEPCIÓN",Vector3(0,2.5,-3.7))
 	var light := OmniLight3D.new()
@@ -1219,16 +1335,11 @@ func _enter_reception(processing: bool = false) -> void:
 	light.position = Vector3(0,2.7,0)
 	light.omni_range = 10.0
 	light.light_energy = 1.0
-	var guard := Person.new()
-	cell.add_child(guard)
-	guard.setup(901)
+	var guard := _uniform(cell,900)
 	guard.remove_from_group("social_people")
 	guard.remove_from_group("pedestrian_spacing")
 	guard.position = Vector3(1.6,0,-2.2)
 	guard.rotation.y = 0.0
-	guard._part(guard,"box",Vector3(0,1.18,0),Vector3(.44,.55,.28),Color("#3c5a76"))
-	guard._part(guard,"box",Vector3(0,1.77,0),Vector3(.32,.09,.31),Color("#304455"))
-	business._label(guard,"Agente",Vector3(0,2.05,0))
 	business._label(cell,"ATENCIÓN",Vector3(1.6,1.45,-1.03))
 	_place_indoor(cell.global_position+Vector3(0,.86,2.5))
 	_spawn(cell.global_position+Vector3(-1.5,0,.7))
@@ -1273,6 +1384,7 @@ func _enter_cell(escorted: bool = false) -> void:
 		block.shape = shape
 		barrier.add_child(block)
 	var gate := Node3D.new()
+	cell_gate = gate
 	cell.add_child(gate)
 	gate.position = Vector3(-.85,0,2.85)
 	for i in range(7):
@@ -1310,34 +1422,31 @@ func _enter_cell(escorted: bool = false) -> void:
 	kiko_cell.remove_from_group("pedestrian_spacing")
 	kiko_cell.position = KIKO_SPOT
 	kiko_cell.rotation.y = PI*.5
-	business._label(kiko_cell,"Kiko",Vector3(0,2.05,0))
-	var guard := Person.new()
-	cell.add_child(guard)
-	guard.setup(901)
+	var guard := _uniform(cell,900)
 	guard.remove_from_group("social_people")
 	guard.remove_from_group("pedestrian_spacing")
 	guard.position = Vector3(-1.55,0,4.1)
-	guard._part(guard,"box",Vector3(0,1.18,0),Vector3(.44,.55,.28),Color("#3c5a76"))
-	guard._part(guard,"box",Vector3(0,1.77,0),Vector3(.32,.09,.31),Color("#304455"))
-	business._label(guard,"Agente",Vector3(0,2.05,0))
+	cell_guard = guard
 	if escorted:
 		cell_admission = true
 		game.player.global_position = CELL+Vector3(0,.86,4.25)
 		actor.global_position = CELL+Vector3(.65,0,4.6)
 		business._notify("Agente: Pasen al calabozo.")
+		_look_at_point(CELL+Vector3(0,1,1))
+		for arm in guard.arms: arm.rotation.x = -.9
 		var opening := create_tween()
 		opening.tween_property(gate,"rotation:y",-PI*.5,.75)
 		await opening.finished
+		for arm in guard.arms: arm.rotation.x = 0.0
 		var entry := create_tween().set_parallel(true)
 		entry.tween_property(game.player,"global_position",CELL+CELL_SPAWN,1.6)
-		entry.tween_property(actor,"global_position",CELL+Vector3(.25,0,1.0),1.6)
+		_walk_scene(actor,CELL+Vector3(.4,0,1.0),1.6)
 		await entry.finished
-		var daniel_walk := create_tween()
-		daniel_walk.tween_property(actor,"global_position",CELL+Vector3(1.8,0,-.85),1.1)
+		_walk_scene(actor,CELL+Vector3(1.8,0,-.85),1.1)
 		var closing := create_tween()
 		closing.tween_property(gate,"rotation:y",0.0,.8)
 		await closing.finished
-		if daniel_walk.is_running(): await daniel_walk.finished
+		await get_tree().create_timer(.35).timeout
 		cell_admission = false
 	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
 
@@ -1392,7 +1501,11 @@ func _finish_processing() -> void:
 	if phase()!="processing": return
 	_save_phase("release")
 	business.close()
+	sequence_busy = true
+	await _fade_to(1.0,.45)
 	_release_scene()
+	await _fade_to(0.0,.65)
+	sequence_busy = false
 
 func _sleep() -> void:
 	if phase()!="cell" or not kiko.met(): return
@@ -1406,7 +1519,25 @@ func _sleep() -> void:
 	life.state.fatigue = maxf(0.0,float(life.state.fatigue)-minf(55.0,duration*.12))
 	life.state.party_alcohol = maxf(0.0,float(life.state.get("party_alcohol",0.0))-duration*.45)
 	life._update_hud()
+	sequence_busy = true
+	business.close()
+	await _fade_to(1.0,.85)
+	await get_tree().create_timer(1.0).timeout
+	if is_instance_valid(cell_guard):
+		business._notify("7:00 AM · Agente: Levántense, pueden salir.")
+	if is_instance_valid(cell_gate): cell_gate.rotation.y = -PI*.5
+	game.player.global_position = CELL+CELL_SPAWN
+	_look_at_point(CELL+Vector3(0,1,4.5))
+	await _fade_to(0.0,.7)
+	business._notify("Kiko: No se olviden de llamarme, asere.")
+	var exit_walk := create_tween()
+	exit_walk.tween_property(game.player,"global_position",CELL+Vector3(0,.86,4.2),2.0)
+	if is_instance_valid(actor): _walk_scene(actor,CELL+Vector3(.6,0,4.4),2.0)
+	await exit_walk.finished
+	await _fade_to(1.0,.45)
 	_enter_reception(true)
+	await _fade_to(0.0,.55)
+	sequence_busy = false
 
 func _release_scene() -> void:
 	if is_instance_valid(cell): cell.queue_free()
@@ -1548,7 +1679,14 @@ func _prepare_replay() -> bool:
 	kiko.state.released = false
 	state.stage = 2
 	_remember("night_station",station)
-	_save_phase("station")
+	if replay_full:
+		var stop := _point("night_stop")
+		if not stop.is_finite(): stop = party._house()
+		if stop.is_finite():
+			_remember("night_stop",stop)
+			_save_phase("police")
+		else: _save_phase("station")
+	else: _save_phase("station")
 	replay_pending = false
 	return true
 
@@ -1597,7 +1735,7 @@ func tick(delta: float) -> void:
 					return
 				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi.global_position,"Taxi a casa")
 	elapsed += delta
-	if return_taxi_busy or cell_admission: return
+	if return_taxi_busy or cell_admission or sequence_busy: return
 	if escort_active:
 		_escort_tick(delta)
 		return
@@ -1606,8 +1744,16 @@ func tick(delta: float) -> void:
 		game.player.global_position = patrol.global_position+Vector3.UP*.8
 		_flash_patrol()
 		if is_instance_valid(actor): _pose_daniel_cuffs()
-		if game.incidents._drive_trip(patrol_trip,delta) or ride_elapsed>180.0:
-			_arrive_station()
+		if not ride_finished: ride_finished = game.incidents._drive_trip(patrol_trip,delta)
+		var lines := ["Daniel: Coño, asere, mira en lo que nos metimos.","Tú: Tranquilo, mano, nosotros no hemos hecho nada.","Daniel: Tú no sabes cómo funcionan las cosas aquí."]
+		if ride_elapsed>=4.5 and ride_elapsed<14.5:
+			var index := mini(2,floori((ride_elapsed-4.5)/3.33))
+			if index!=ride_line:
+				ride_line = index
+				business._notify(lines[index])
+		if ride_elapsed>=14.5 and not sequence_busy:
+			sequence_busy = true
+			_finish_patrol_scene()
 		return
 	# Recover old saves and physics glitches without skipping the mission.
 	if phase() in ["cell","reception","processing"] and is_instance_valid(cell):
@@ -1627,6 +1773,8 @@ func tick(delta: float) -> void:
 			if retry<=0.0 and not game.taxi_riding and not game.driving and not game.bus_riding and _near(party._house(),10.0):
 				retry = 2.0
 				_stop()
+		"station":
+			_station_escort()
 		"police","patrol":
 			_flash_patrol()
 			if is_instance_valid(officer): officer.animate(delta,false)
