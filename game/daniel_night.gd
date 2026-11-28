@@ -26,6 +26,22 @@ var arrival_seen := false
 var goodbye_clock := 0.0
 var goodbye_target := Vector3.INF
 var patrol_door: Node3D
+var patrol_other_door: Node3D
+var escort_active := false
+var escort_clock := 0.0
+var escort_stage := ""
+var escort_camera: Camera3D
+var escort_path := PackedVector3Array()
+var escort_index := 0
+var escort_wait := 0.0
+var escort_base_yaw := 0.0
+var look_offset := Vector2.ZERO
+var escort_fade: CanvasLayer
+var fade_rect: ColorRect
+var daniel_cuffs: Node3D
+var daniel_chain: MeshInstance3D
+var arrest_second: Person
+var police_lights: Array[MeshInstance3D] = []
 var lead_retry := 0.0
 var lead_still := 0.0
 var lead_notice := false
@@ -52,7 +68,7 @@ func active() -> bool:
 	return int(state.stage)==2 and phase()!="party" and phase()!="done"
 
 func locked() -> bool:
-	return ride_locked
+	return ride_locked or escort_active
 
 func _save_phase(value: String) -> void:
 	state.night_phase = value
@@ -589,7 +605,7 @@ func objective() -> String:
 		"shop": return "Compra una botella de ron en casa de Marta."
 		"return": return "Regresa a casa de Daniel con la botella."
 		"police": return "Habla con el policía."
-		"patrol": return "Sube a la patrulla · traslado a la Cuarta Unidad."
+		"patrol": return "Traslado a la Cuarta Unidad · mueve el ratón para mirar."
 		"station": return "Entra en la Cuarta Unidad de Policía."
 		"reception": return "Sigue al agente hasta el calabozo."
 		"cell": return "Pasa la noche en el calabozo."
@@ -632,7 +648,7 @@ func interact() -> bool:
 		"police":
 			party.speak_guest("Buenas noches. Carnés de identidad, por favor.")
 			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
-		"patrol": _start_patrol()
+		"patrol": _begin_escort()
 		"station": _enter_reception()
 		"reception": _enter_cell()
 		"cell":
@@ -718,8 +734,9 @@ func _prepare_patrol() -> bool:
 			var old_lid: Node3D = story.lid
 			var old_door: Node3D = story.door
 			var old_other: Node3D = story.opposite_door
-			story._car_shell(visual,Color("#e5e6e4"),true)
+			story._car_shell(visual,Color("#e5e6e4"),true,true)
 			patrol_door = story.door
+			patrol_other_door = story.opposite_door
 			story.lid = old_lid
 			story.door = old_door
 			story.opposite_door = old_other
@@ -733,12 +750,17 @@ func _prepare_patrol() -> bool:
 			for leg in driver.limbs: leg.rotation.x = -1.45
 			for knee in driver.knees: knee.rotation.x = 1.35
 			for arm in driver.arms: arm.rotation.x = -1.15
+			driver._part(driver,"box",Vector3(0,1.18,0),Vector3(.44,.55,.28),Color("#3c5a76"))
+			driver._part(driver,"box",Vector3(0,1.77,0),Vector3(.32,.09,.31),Color("#304455"))
 		business._box(body,Vector3(0,1.77,-.2),Vector3(.72,.10,.21),Color("#252e37"))
-		business._box(body,Vector3(-.20,1.87,-.2),Vector3(.29,.17,.20),Color("#377cc5"))
-		business._box(body,Vector3(.20,1.87,-.2),Vector3(.29,.17,.20),Color("#b03c39"))
+		police_lights.clear()
+		police_lights.append(business._box(body,Vector3(-.20,1.87,-.2),Vector3(.29,.17,.20),Color("#377cc5")))
+		police_lights.append(business._box(body,Vector3(.20,1.87,-.2),Vector3(.29,.17,.20),Color("#b03c39")))
 		for side in [-1.0,1.0]:
 			var label: Label3D = business._label(body,"PNR",Vector3(float(side)*.94,.77,.15),Color.WHITE)
+			label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
 			label.rotation.y = float(side)*PI*.5
+			business._box(body,Vector3(float(side)*.89,.80,.26),Vector3(.045,.16,.88),Color("#315b78"))
 		patrol = body
 		return true
 	body.queue_free()
@@ -749,28 +771,270 @@ func _arrest() -> void:
 	if is_instance_valid(bottle): bottle.queue_free()
 	_save_phase("patrol")
 	business.close()
-	_show_cuffs()
-	if is_instance_valid(patrol): _mark(patrol.global_position,"Patrulla PNR")
-	business._notify("Los agentes les colocan las esposas. Suban a la patrulla.")
+	_begin_escort()
+
+func _ring(parent: Node3D,at: Vector3,radius: float) -> MeshInstance3D:
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = radius
+	mesh.outer_radius = radius+.013
+	var ring := MeshInstance3D.new()
+	ring.mesh = mesh
+	parent.add_child(ring)
+	ring.position = at
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#aab5bf")
+	mat.metallic = .75
+	mat.roughness = .32
+	ring.material_override = mat
+	return ring
 
 func _show_cuffs() -> void:
 	if is_instance_valid(cuffs): return
 	cuffs = Node3D.new()
 	game.play_camera.add_child(cuffs)
-	cuffs.position = Vector3(0,-.29,-.54)
+	cuffs.position = Vector3(0,-.27,-.52)
+	# Visible hands and forearms, rather than floating rings.
 	for side in [-1.0,1.0]:
-		var mesh := TorusMesh.new()
-		mesh.inner_radius = .045
-		mesh.outer_radius = .060
-		var ring := MeshInstance3D.new()
-		ring.mesh = mesh
-		cuffs.add_child(ring)
-		ring.position.x = float(side)*.09
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("#9da5ae")
-		mat.metallic = .8
-		ring.material_override = mat
-	business._box(cuffs,Vector3.ZERO,Vector3(.075,.018,.018),Color("#9da5ae"))
+		var x := float(side)
+		var arm := business._box(cuffs,Vector3(x*.15,-.075,.10),Vector3(.095,.10,.29),Color("#a97856"))
+		arm.rotation.y = -x*.28
+		business._box(cuffs,Vector3(x*.10,0,-.095),Vector3(.095,.09,.125),Color("#b68862"))
+		var ring := _ring(cuffs,Vector3(x*.10,0,-.015),.047)
+		ring.rotation.x = PI*.5
+	business._box(cuffs,Vector3(0,0,-.015),Vector3(.09,.018,.025),Color("#aab5bf"))
+
+func _pose_daniel_cuffs() -> void:
+	if not is_instance_valid(actor) or actor.arms.size()<2: return
+	for arm in actor.arms:
+		var side := signf(arm.position.x)
+		arm.rotation = Vector3(-1.13,0,-side*.33)
+	if not is_instance_valid(daniel_cuffs):
+		daniel_cuffs = Node3D.new()
+		actor.add_child(daniel_cuffs)
+		for arm in actor.arms:
+			_ring(daniel_cuffs,Vector3.ZERO,.054)
+		daniel_chain = business._box(daniel_cuffs,Vector3.ZERO,Vector3(.035,.025,.1),Color("#aab5bf"))
+	var left: Vector3 = actor.to_local(actor.arms[0].to_global(Vector3(0,-.43,0)))
+	var right: Vector3 = actor.to_local(actor.arms[1].to_global(Vector3(0,-.43,0)))
+	for i in range(2):
+		var ring: MeshInstance3D = daniel_cuffs.get_child(i)
+		ring.position = left if i==0 else right
+		ring.rotation = actor.arms[i].rotation
+	var diff := right-left
+	daniel_chain.position = (left+right)*.5
+	if diff.length()>.01:
+		daniel_chain.basis = Basis.looking_at(diff.normalized(),Vector3.UP)
+		daniel_chain.scale = Vector3(.025,.025,diff.length())
+
+func _clear_daniel_cuffs() -> void:
+	if is_instance_valid(daniel_cuffs): daniel_cuffs.queue_free()
+	daniel_cuffs = null
+	daniel_chain = null
+	if is_instance_valid(actor):
+		for arm in actor.arms: arm.rotation = Vector3.ZERO
+
+func _flash_patrol() -> void:
+	if police_lights.size()!=2: return
+	var flash := fmod(elapsed,.64)<.32
+	if is_instance_valid(police_lights[0]): police_lights[0].visible = flash
+	if is_instance_valid(police_lights[1]): police_lights[1].visible = not flash
+
+func _begin_escort() -> void:
+	if locked(): return
+	business.close()
+	_police_scene()
+	if not is_instance_valid(patrol):
+		_dialog("Traslado","La patrulla no encuentra dónde detenerse.","Continuar a la unidad",_arrive_station)
+		return
+	escort_active = true
+	escort_stage = "cuff"
+	escort_clock = 0.0
+	escort_wait = 0.0
+	escort_index = 0
+	look_offset = Vector2.ZERO
+	game.player.velocity = Vector3.ZERO
+	game.avatar.hide()
+	party.marker.hide()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var at: Vector3 = game.player.global_position-Vector3.UP*.86
+	# Put the officer in front, using a verified free point.
+	var forward := -game.play_camera.global_basis.z
+	forward.y = 0.0
+	if forward.length_squared()<.01: forward = Vector3.FORWARD
+	for angle in [0.0,.65,-.65,1.3,-1.3,PI]:
+		var p := _lead_ground(at+forward.normalized().rotated(Vector3.UP,float(angle))*1.05,false)
+		if not p.is_finite() or not _lead_clear(at,p): continue
+		officer.global_position = p
+		break
+	var face: Vector3 = officer.global_position-at
+	escort_base_yaw = atan2(-face.x,-face.z)
+	escort_camera = Camera3D.new()
+	add_child(escort_camera)
+	escort_camera.global_position = at+Vector3.UP*1.54
+	escort_camera.rotation = Vector3(-.13,escort_base_yaw,0)
+	escort_camera.near = .035
+	escort_camera.fov = 80
+	escort_camera.make_current()
+	if is_instance_valid(cuffs): cuffs.queue_free()
+	cuffs = null
+	if not is_instance_valid(actor) or actor.global_position.distance_to(at)>4.0:
+		_actor_near(at)
+	if is_instance_valid(actor):
+		actor.remove_meta("conversation_until")
+		arrest_second = game.incidents._officer(902)
+		var side: Vector3 = actor.global_position-at
+		side.y = 0.0
+		if side.length_squared()<.01: side = Vector3.RIGHT
+		var guard_at := _lead_ground(actor.global_position+side.normalized()*.85,false)
+		if not guard_at.is_finite(): guard_at = _lead_ground(actor.global_position+Vector3(0,0,.9),false)
+		if guard_at.is_finite(): arrest_second.global_position = guard_at
+		else:
+			arrest_second.queue_free()
+			arrest_second = null
+	business._notify("Agente: Pongan las manos al frente.")
+
+func _face_person(person: Person,target: Vector3,delta: float) -> void:
+	if not is_instance_valid(person): return
+	var dir := target-person.global_position
+	person.rotation.y = lerp_angle(person.rotation.y,atan2(dir.x,dir.z),minf(1.0,delta*9.0))
+
+func _escort_tick(delta: float) -> void:
+	if not is_instance_valid(patrol):
+		_end_escort_camera()
+		_arrive_station()
+		return
+	escort_clock += delta
+	_flash_patrol()
+	var at: Vector3 = game.player.global_position-Vector3.UP*.86
+	if escort_stage=="cuff":
+		_face_person(officer,at,delta)
+		if is_instance_valid(officer):
+			officer.animate(delta,false)
+			for arm in officer.arms:
+				arm.rotation.x = lerpf(arm.rotation.x,-1.05,minf(1.0,delta*4.0))
+		if is_instance_valid(arrest_second) and is_instance_valid(actor):
+			_face_person(arrest_second,actor.global_position,delta)
+			for arm in arrest_second.arms: arm.rotation.x = -1.05
+		if escort_clock>=.65:
+			_show_cuffs()
+			if cuffs.get_parent()!=escort_camera:
+				cuffs.reparent(escort_camera,false)
+				cuffs.position = Vector3(0,-.27,-.52)
+			_pose_daniel_cuffs()
+		if escort_clock>=2.6:
+			escort_stage = "walk"
+			escort_clock = 0.0
+			escort_path = _escort_route(at)
+			escort_index = 0
+			business._notify("Agente: Caminen hacia la patrulla.")
+	elif escort_stage=="walk":
+		_pose_daniel_cuffs()
+		if escort_path.is_empty() or escort_index>=escort_path.size():
+			_begin_boarding()
+		else:
+			var next: Vector3 = escort_path[escort_index]
+			var step := at.move_toward(next,1.9*delta)
+			if _lead_clear(at,step):
+				game.player.global_position = step+Vector3.UP*.86
+				var dir := next-at
+				if dir.length_squared()>.001:
+					escort_base_yaw = lerp_angle(escort_base_yaw,atan2(-dir.x,-dir.z),minf(1.0,delta*3.0))
+				if step.distance_to(next)<.10: escort_index += 1
+				escort_wait = 0.0
+			else:
+				escort_wait += delta
+				if escort_wait>=1.5:
+					escort_path = _escort_route(at)
+					escort_index = 0
+					escort_wait = 0.0
+			# Escort walks alongside, Daniel follows on the other side.
+			var forward := next-at
+			forward.y = 0.0
+			if forward.length_squared()>.01:
+				forward = forward.normalized()
+				var side := Vector3(-forward.z,0,forward.x)
+				_escort_person(officer,at+forward*.5+side*.75,delta)
+				_escort_person(actor,at-forward*.45-side*.95,delta)
+				if is_instance_valid(arrest_second): _escort_person(arrest_second,at-forward*1.2-side*.95,delta)
+			_pose_daniel_cuffs()
+			if escort_clock>18.0: _begin_boarding()
+	elif escort_stage=="board":
+		# Fade only for the seated transition, not for the street escort.
+		if is_instance_valid(fade_rect):
+			fade_rect.color = Color(0,0,0,clampf((escort_clock-.7)/.55,0.0,1.0))
+		if escort_clock>=1.35:
+			_end_escort_camera()
+			_start_patrol()
+			return
+	if is_instance_valid(escort_camera):
+		escort_camera.global_position = game.player.global_position+Vector3.UP*.68
+		if escort_stage=="walk":
+			escort_camera.global_position.y += sin(escort_clock*12.0)*.025
+		escort_camera.rotation = Vector3(clampf(-.13+look_offset.y,-.9,.45),escort_base_yaw+look_offset.x,0)
+
+func _escort_person(person: Person,target: Vector3,delta: float) -> void:
+	if not is_instance_valid(person): return
+	var ground := _lead_ground(target,false)
+	if not ground.is_finite():
+		person.animate(delta,false)
+		return
+	var start := person.global_position
+	var step := start.move_toward(ground,2.2*delta)
+	if _lead_clear(start,step):
+		person.remove_meta("conversation_until")
+		person.walk_to(ground,delta,2.2)
+	else: person.animate(delta,false)
+
+func _escort_route(at: Vector3) -> PackedVector3Array:
+	var side: Vector3 = patrol.global_basis.x
+	if (at-patrol.global_position).dot(side)<0.0: side = -side
+	var target: Vector3 = patrol.global_position+side*1.45-patrol.global_basis.z*.72
+	var ground := _lead_ground(target,false)
+	if ground.is_finite() and _lead_clear(at,ground): return PackedVector3Array([ground])
+	for shift in [1.0,-1.0,2.0,-2.0]:
+		var near := _lead_ground(target+patrol.global_basis.z*float(shift),false)
+		if near.is_finite() and _lead_clear(at,near): return PackedVector3Array([near])
+	if ground.is_finite(): return _plan_lead(at,ground,at)
+	return PackedVector3Array()
+
+func _begin_boarding() -> void:
+	escort_stage = "board"
+	escort_clock = 0.0
+	var side: Vector3 = patrol.global_basis.x
+	var at: Vector3 = game.player.global_position
+	var rear: Node3D = patrol_other_door if (at-patrol.global_position).dot(side)>0.0 else patrol_door
+	if is_instance_valid(rear):
+		var tween := create_tween().bind_node(rear)
+		tween.tween_property(rear,"rotation:y",-signf(rear.position.x)*1.05,.45)
+	escort_fade = CanvasLayer.new()
+	add_child(escort_fade)
+	escort_fade.layer = 50
+	fade_rect = ColorRect.new()
+	escort_fade.add_child(fade_rect)
+	fade_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fade_rect.color = Color(0,0,0,0)
+	fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	business._notify("Agente: Suban a la patrulla.")
+
+func _end_escort_camera() -> void:
+	escort_active = false
+	if is_instance_valid(cuffs) and is_instance_valid(escort_camera) and cuffs.get_parent()==escort_camera:
+		cuffs.reparent(game.play_camera,false)
+	if is_instance_valid(escort_camera): escort_camera.queue_free()
+	escort_camera = null
+	if is_instance_valid(escort_fade): escort_fade.queue_free()
+	escort_fade = null
+	fade_rect = null
+	game.play_camera.make_current()
+	if is_instance_valid(patrol_door): patrol_door.rotation.y = 0.0
+	if is_instance_valid(patrol_other_door): patrol_other_door.rotation.y = 0.0
+
+func handle_look(relative: Vector2) -> void:
+	if not locked(): return
+	look_offset.x = clampf(look_offset.x-relative.x*.003,-1.72,1.72)
+	look_offset.y = clampf(look_offset.y-relative.y*.003,-.72,.45)
+	if ride_locked and is_instance_valid(ride_camera):
+		ride_camera.rotation = Vector3(look_offset.y-.06,PI+look_offset.x,0)
 
 func _start_patrol() -> void:
 	if locked(): return
@@ -786,14 +1050,23 @@ func _start_patrol() -> void:
 	patrol.add_to_group("autonomous_traffic")
 	ride_locked = true
 	ride_elapsed = 0.0
+	look_offset = Vector2.ZERO
 	business.close()
 	game.player_shape.set_deferred("disabled",true)
 	game.player.velocity = Vector3.ZERO
 	game.avatar.hide()
 	ride_camera = Camera3D.new()
 	patrol.add_child(ride_camera)
-	ride_camera.position = Vector3(.32,1.35,-.65)
-	ride_camera.rotation.y = PI
+	ride_camera.position = Vector3(.34,1.38,-.78)
+	ride_camera.near = .035
+	ride_camera.fov = 82
+	ride_camera.rotation = Vector3(-.06,PI,0)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var cabin_light := OmniLight3D.new()
+	patrol.add_child(cabin_light)
+	cabin_light.position = Vector3(0,1.48,-.45)
+	cabin_light.omni_range = 2.0
+	cabin_light.light_energy = .45
 	ride_camera.make_current()
 	if is_instance_valid(cuffs):
 		cuffs.reparent(ride_camera,false)
@@ -801,23 +1074,33 @@ func _start_patrol() -> void:
 	if is_instance_valid(actor):
 		actor.reparent(patrol,false)
 		actor.position = Vector3(-.38,.16,-.72)
+		actor.rotation = Vector3.ZERO
 		actor.scale = Vector3.ONE*.74
 		for leg in actor.limbs: leg.rotation.x = -1.4
 		for knee in actor.knees: knee.rotation.x = 1.35
-	business._notify("Daniel: Coño, mano... qué mala suerte tenemos.")
+		_pose_daniel_cuffs()
+	if is_instance_valid(officer): officer.hide()
+	if is_instance_valid(arrest_second): arrest_second.hide()
+	business._notify("Daniel: Coño, mano... qué mala suerte tenemos. Mueve el ratón para mirar a Daniel.")
 
 func _clear_patrol() -> void:
+	_end_escort_camera()
 	if is_instance_valid(actor) and is_instance_valid(patrol) and actor.get_parent()==patrol:
 		actor.reparent(self,true)
 		actor.scale = Vector3.ONE
 		for leg in actor.limbs: leg.rotation.x = 0.0
 		for knee in actor.knees: knee.rotation.x = 0.0
+		actor.rotation.x = 0.0
+		actor.rotation.z = 0.0
 	if is_instance_valid(cuffs):
 		cuffs.reparent(game.play_camera,false)
 		cuffs.position = Vector3(0,-.29,-.54)
 	if is_instance_valid(ride_camera): ride_camera.queue_free()
 	if is_instance_valid(patrol): patrol.queue_free()
 	if is_instance_valid(officer): officer.queue_free()
+	if is_instance_valid(arrest_second): arrest_second.queue_free()
+	arrest_second = null
+	police_lights.clear()
 	patrol = null
 	officer = null
 	patrol_trip = {}
@@ -884,6 +1167,7 @@ func _enter_cell() -> void:
 	business.close()
 	party.marker.hide()
 	if is_instance_valid(cuffs): cuffs.queue_free()
+	_clear_daniel_cuffs()
 	if is_instance_valid(cell): cell.queue_free()
 	cell = Node3D.new()
 	add_child(cell)
@@ -998,7 +1282,7 @@ func tick(delta: float) -> void:
 				var stop := _point("night_stop")
 				if stop.is_finite(): game.player.global_position = stop+Vector3.UP*.86
 				_police_scene()
-				if phase()=="patrol": _show_cuffs()
+				if phase()=="patrol": _begin_escort()
 			"station": _arrive_station()
 			"reception": _enter_reception()
 			"cell": _enter_cell()
@@ -1009,9 +1293,14 @@ func tick(delta: float) -> void:
 				game.player.velocity = Vector3.ZERO
 				_mark(Vector3(world.garage_home_site.get("door",world.home_spawn)),"Mi casa")
 	elapsed += delta
-	if locked():
+	if escort_active:
+		_escort_tick(delta)
+		return
+	if ride_locked:
 		ride_elapsed += delta
 		game.player.global_position = patrol.global_position+Vector3.UP*.8
+		_flash_patrol()
+		if is_instance_valid(actor): _pose_daniel_cuffs()
 		if game.incidents._drive_trip(patrol_trip,delta) or ride_elapsed>180.0:
 			_arrive_station()
 		return
@@ -1028,6 +1317,7 @@ func tick(delta: float) -> void:
 				retry = 2.0
 				_stop()
 		"police","patrol":
+			_flash_patrol()
 			if is_instance_valid(officer): officer.animate(delta,false)
 		"cell":
 			if is_instance_valid(actor): actor.animate(delta,false)
