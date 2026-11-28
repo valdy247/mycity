@@ -28,6 +28,10 @@ var restored := false
 var ride_elapsed := 0.0
 var ride_locked := false
 var arrival_seen := false
+var return_taxi: CharacterBody3D
+var return_taxi_busy := false
+var return_taxi_cover: CanvasLayer
+var return_taxi_exit := Vector3.INF
 var goodbye_clock := 0.0
 var goodbye_target := Vector3.INF
 var patrol_door: Node3D
@@ -73,7 +77,7 @@ func active() -> bool:
 	return int(state.stage)==2 and phase()!="party" and phase()!="done"
 
 func locked() -> bool:
-	return ride_locked or escort_active
+	return ride_locked or escort_active or return_taxi_busy
 
 func _save_phase(value: String) -> void:
 	state.night_phase = value
@@ -616,7 +620,7 @@ func objective() -> String:
 		"cell": return "Descansa en la litera izquierda hasta las 7:00 AM. Puedes usar el baño."
 		"processing": return "Habla con el agente y recupera tus pertenencias."
 		"release": return "Despídete de Daniel."
-		"taxi": return "Consigue un taxi y regresa a tu casa."
+		"taxi": return "Sube al taxi que Daniel preparó para ti."
 	return ""
 
 func action() -> String:
@@ -645,7 +649,9 @@ func action() -> String:
 			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Recuperar pertenencias y salir"
 			return "[E] Acércate al mostrador"
 		"release":
-			if _near(_point("night_station"),6.0): return "[E] Despedirte de Daniel"
+			if _near(_point("night_station"),6.0): return "[E] Hablar con Daniel"
+		"taxi":
+			if is_instance_valid(return_taxi) and _near(return_taxi.global_position,4.0): return "[E] Subir al taxi"
 	return ""
 
 func interact() -> bool:
@@ -682,6 +688,7 @@ func interact() -> bool:
 				_dialog("Recepción","Agente: Ya comprobamos sus datos. Pueden retirarse. Aquí tienen sus pertenencias. Procuren llevar sus documentos.","Salir de la unidad",_finish_processing)
 			else: business._notify("Acércate al mostrador del agente.")
 		"release": _farewell()
+		"taxi": _return_taxi_trip()
 	return true
 
 func _buy(cost: int) -> void:
@@ -1335,28 +1342,102 @@ func _release_scene() -> void:
 	game.player.global_position = at+Vector3.UP*.86
 	game.player.velocity = Vector3.ZERO
 	_actor_near(at)
+	_prepare_return_taxi(at)
 	_mark(at,"Salida · Cuarta Unidad")
 	game._update_visual_lighting(true)
 	business._notify("Los agentes los dejan salir.")
 
 func _farewell() -> void:
-	_dialog("Daniel","¡Por fin, caballo! Tremenda noche. Coge un taxi y vete pa' tu casa a descansar. Cuídate, mi hermano.","Nos vemos, mano.",_go_home)
+	if not _prepare_return_taxi(_point("night_station")):
+		business._notify("Daniel está esperando que se libere una parada para el taxi.")
+		return
+	_dialog("Daniel","Mira, mano, vete en este taxi, que te va a llevar a tu casa.","Gracias, mano.",_go_home)
 
 func _go_home() -> void:
 	if phase()!="release": return
-	# Daniel covers the return fare if necessary; paid only once.
-	if not bool(state.get("night_taxi_help",false)):
-		var help := maxi(0,TAXI_ALLOWANCE-int(business.ledger.cash))
-		business.ledger.cash += help
-		state.night_taxi_help = true
-		if help>0: business.ledger.add_message("Daniel","Te dejé %d CUP para el taxi." % help)
 	_save_phase("taxi")
 	business.close()
-	var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
-	_mark(home,"Mi casa")
+	_mark(return_taxi.global_position,"Taxi a casa")
 	goodbye_clock = 0.0
 	if is_instance_valid(actor): goodbye_target = _ground(actor.global_position+Vector3(5,0,3))
-	business._notify("Busca un taxi y selecciona tu casa como destino.")
+	business._notify("Sube al taxi. Daniel se encargó del viaje.")
+
+func _park_return_taxi(at: Vector3, radius: float) -> bool:
+	for option in game.incidents._berths(at,radius):
+		if not game.incidents._clear_pose(return_taxi,option): continue
+		var p: Vector3 = option.p
+		var d: Vector3 = option.d
+		var side: Vector3 = option.right
+		var exit := _ground(p+side*2.4)
+		if not exit.is_finite() or exit.distance_to(p)<1.45 or exit.distance_to(p)>5.0: continue
+		return_taxi.global_position = p+Vector3.UP*.065
+		return_taxi.rotation.y = atan2(d.x,d.z)
+		return_taxi_exit = exit
+		return true
+	return false
+
+func _prepare_return_taxi(at: Vector3) -> bool:
+	if is_instance_valid(return_taxi): return true
+	if not at.is_finite(): return false
+	return_taxi = game.taxis._make_taxi(0)
+	return_taxi.name = "TaxiRegresoDaniel"
+	return_taxi.add_to_group("traffic_parked")
+	if _park_return_taxi(at,28.0): return true
+	return_taxi.queue_free()
+	return_taxi = null
+	return false
+
+func _return_taxi_trip() -> void:
+	if return_taxi_busy or not is_instance_valid(return_taxi): return
+	return_taxi_busy = true
+	business.close()
+	game.player.velocity = Vector3.ZERO
+	return_taxi_cover = CanvasLayer.new()
+	add_child(return_taxi_cover)
+	return_taxi_cover.layer = 55
+	var cover := ColorRect.new()
+	return_taxi_cover.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cover.color = Color(0,0,0,0)
+	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fade := create_tween()
+	fade.tween_property(cover,"color:a",1.0,.55)
+	await fade.finished
+	await get_tree().create_timer(1.5).timeout
+	var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
+	var old_pos: Vector3 = return_taxi.global_position
+	return_taxi.global_position = Vector3(0,-100,0)
+	if not _park_return_taxi(home,28.0):
+		return_taxi.global_position = old_pos
+		var retry_fade := create_tween()
+		retry_fade.tween_property(cover,"color:a",0.0,.55)
+		await retry_fade.finished
+		return_taxi_cover.queue_free()
+		return_taxi_busy = false
+		business._notify("No hay una parada libre junto a casa. Intenta subir otra vez.")
+		return
+	var exit := return_taxi_exit
+	var side := (exit-return_taxi.global_position)
+	side.y = 0.0
+	var start: Vector3 = exit-side.normalized()*.45+Vector3.UP*.86
+	game.player.global_position = start
+	game.player.velocity = Vector3.ZERO
+	var reveal := create_tween()
+	reveal.tween_property(cover,"color:a",0.0,.65)
+	await reveal.finished
+	var step := create_tween()
+	step.tween_property(game.player,"global_position",exit+Vector3.UP*.86,.45)
+	await step.finished
+	return_taxi_cover.queue_free()
+	return_taxi_busy = false
+	state.night_taxi_taken = true
+	state.night_taxi_arrived = true
+	_remember("night_taxi_dropoff",exit)
+	_complete()
+	var parked: CharacterBody3D = return_taxi
+	return_taxi = null
+	await get_tree().create_timer(10.0).timeout
+	if is_instance_valid(parked): parked.queue_free()
 
 func _complete() -> void:
 	if phase()!="taxi" or int(state.stage)!=2: return
@@ -1368,7 +1449,7 @@ func _complete() -> void:
 	party.marker.hide()
 	if is_instance_valid(actor): actor.queue_free()
 	party._save()
-	business.show_mission_reward("Una noche que no olvidarás","Amistad recuperada")
+	business.show_mission_reward("MISIÓN CUMPLIDA","Una noche que no olvidarás · Amistad recuperada")
 
 func tick(delta: float) -> void:
 	if not active(): return
@@ -1408,8 +1489,12 @@ func tick(delta: float) -> void:
 				var resume_at := _point("night_taxi_dropoff") if bool(state.get("night_taxi_arrived",false)) else _point("night_station")
 				if resume_at.is_finite(): game.player.global_position = resume_at+Vector3.UP*.86
 				game.player.velocity = Vector3.ZERO
-				_mark(Vector3(world.garage_home_site.get("door",world.home_spawn)),"Mi casa")
+				if bool(state.get("night_taxi_arrived",false)):
+					_complete()
+					return
+				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi.global_position,"Taxi a casa")
 	elapsed += delta
+	if return_taxi_busy: return
 	if escort_active:
 		_escort_tick(delta)
 		return
@@ -1445,6 +1530,10 @@ func tick(delta: float) -> void:
 		"cell":
 			if is_instance_valid(actor): actor.animate(delta,false)
 		"taxi":
+			if not is_instance_valid(return_taxi) and not bool(state.get("night_taxi_arrived",false)) and retry<=0.0:
+				retry = 3.0
+				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi.global_position,"Taxi a casa")
+			retry = maxf(0.0,retry-delta)
 			if is_instance_valid(actor):
 				goodbye_clock += delta
 				if goodbye_target.is_finite(): game.yordi_mission._walk(actor,goodbye_target,delta,1.6,.8)
