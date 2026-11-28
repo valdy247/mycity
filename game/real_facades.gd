@@ -119,7 +119,7 @@ static func _campus_axes(poly: PackedVector2Array) -> Dictionary:
 		result = {"t":t,"n":n,"lo":lo,"hi":hi,"size":size}
 	return result
 
-func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Array:
+static func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Array:
 	var t: Vector2 = axes.t
 	var n: Vector2 = axes.n
 	var poly := PackedVector2Array()
@@ -127,21 +127,89 @@ func _school_rect(axes: Dictionary,lo: Vector2,hi: Vector2) -> PackedVector2Arra
 		poly.append(t*p.x+n*p.y)
 	return poly
 
-func _school_candidate(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
+func _school_can_place(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
 	var area := _area(poly)
 	if area<100.0: return false
 	var covered := 0.0
 	for piece in Geometry2D.intersect_polygons(poly,campus): covered += _area(piece)
 	if covered<area-.15: return false
 	if not city.build_allowed(poly).is_empty(): return false
+	return not city.map_edits.has("school_"+key+"_"+str(index))
+
+func _school_register(key: String,poly: PackedVector2Array,index: int) -> void:
 	var rect: Rect2 = city.street_geometry.bounds(poly)
 	var id := "school_"+key+"_"+str(index)
-	if city.map_edits.has(id): return false
 	var fp := {"id":id,"poly":poly,"center":Vector3(rect.get_center().x,0,rect.get_center().y),"low":Vector3(rect.position.x,0,rect.position.y),"high":Vector3(rect.end.x,0,rect.end.y),"tags":{"building":"school","name":NAMES[key],"mycity_estimated":true}}
 	city.geography.footprints.append(fp)
 	city.geography._index(city.geography.footprint_cells,fp.low,fp.high,fp)
 	selected[id] = key
+
+func _school_candidate(key: String,poly: PackedVector2Array,campus: PackedVector2Array,index: int) -> bool:
+	if not _school_can_place(key,poly,campus,index): return false
+	_school_register(key,poly,index)
 	return true
+
+# Four connected wings; the central courtyard is never extruded or roofed.
+static func _school_ring(axes: Dictionary,a: Vector2,b: Vector2) -> Array[PackedVector2Array]:
+	var size := b-a
+	var tx := clampf(size.x*.22,4.0,12.0)
+	var ty := clampf(size.y*.22,4.0,12.0)
+	var result: Array[PackedVector2Array] = []
+	if size.x<=tx*2.0+4.0 or size.y<=ty*2.0+4.0: return result
+	result.append(_school_rect(axes,a,Vector2(b.x,a.y+ty)))
+	result.append(_school_rect(axes,Vector2(a.x,b.y-ty),b))
+	result.append(_school_rect(axes,Vector2(a.x,a.y+ty),Vector2(a.x+tx,b.y-ty)))
+	result.append(_school_rect(axes,Vector2(b.x-tx,a.y+ty),Vector2(b.x,b.y-ty)))
+	return result
+
+func _van_troi_ring(axes: Dictionary,campus: PackedVector2Array) -> int:
+	var size: Vector2 = axes.size
+	var lo: Vector2 = axes.lo
+	var axis: Vector2 = axes.t
+	var across: Vector2 = axes.n
+	var center2 := axis*(lo.x+size.x*.5)+across*(lo.y+size.y*.5)
+	var center := Vector3(center2.x,0,center2.y)
+	var nearest := INF
+	var front_axis := -1
+	var front_low := false
+	# Leave more space on the side away from Amenidad for the schoolyard.
+	for road in city.geography.roads_near(center,100.0):
+		if not city._market_named(road,"amenidad"): continue
+		var q := Geometry3D.get_closest_point_to_segment(center,road.a,road.b)
+		var distance := q.distance_to(center)
+		if distance>=nearest: continue
+		nearest = distance
+		var direction := Vector2(q.x-center.x,q.z-center.z)
+		if absf(direction.dot(axis))>=absf(direction.dot(across)):
+			front_axis = 0
+			front_low = direction.dot(axis)<0.0
+		else:
+			front_axis = 1
+			front_low = direction.dot(across)<0.0
+	for inset_value in [0.0,.025,.05,.075]:
+		var inset: float = inset_value
+		var low := Vector2(.10+inset,.14+inset)
+		var high := Vector2(.90-inset,.84-inset)
+		if front_axis==0:
+			if front_low: high.x -= .08
+			else: low.x += .08
+		elif front_axis==1:
+			if front_low: high.y -= .06
+			else: low.y += .06
+		var pieces := _school_ring(axes,lo+size*low,lo+size*high)
+		if pieces.size()!=4: continue
+		var all_clear := true
+		for i in range(4):
+			if not _school_can_place("van_troi",pieces[i],campus,i):
+				all_clear = false
+				break
+		if not all_clear: continue
+		# Check the entire quadrangle before inserting any wing.
+		for i in range(4): _school_register("van_troi",pieces[i],i)
+		print("Van Troi: cuatro alas unidas alrededor de patio abierto.")
+		return 4
+	push_warning("Van Troi: cuadrángulo no cabe sin invadir geometría existente; revisar recinto OSM.")
+	return 0
 
 func _prepare_schools(candidates: Dictionary) -> void:
 	for key in SCHOOLS:
@@ -173,14 +241,14 @@ func _prepare_schools(candidates: Dictionary) -> void:
 		var size: Vector2 = axes.size
 		var lo: Vector2 = axes.lo
 		var added := 0
-		if mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0:
+		if mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0 and key=="van_troi":
+			added = _van_troi_ring(axes,poly)
+		elif mapped_area<_area(poly)*.20 and minf(size.x,size.y)>=24.0:
 			var plans := [
 				[Vector2(.12,.12),Vector2(.88,.32)],
 				[Vector2(.12,.32),Vector2(.32,.82)],
 				[Vector2(.68,.32),Vector2(.88,.82)]
 			]
-			if key=="van_troi":
-				plans = [[Vector2(.10,.14),Vector2(.90,.34)],[Vector2(.10,.64),Vector2(.90,.84)]]
 			for i in range(plans.size()):
 				var pair: Array = plans[i]
 				var a: Vector2 = lo+size*Vector2(pair[0])
@@ -588,6 +656,26 @@ func _cuarta_front(fp: Dictionary) -> Dictionary:
 			if score>=best: continue
 			best = score
 			result = {"a":a,"b":b,"mid":mid,"normal":n,"road":road,"gap":gap}
+	if result.is_empty(): return result
+	var chosen_normal: Vector3 = result.normal
+	var chosen_mid: Vector3 = result.mid
+	var chosen_axis := (Vector3(result.b)-Vector3(result.a)).normalized()
+	var chosen_span: float = Vector3(result.a).distance_to(Vector3(result.b))
+	var outermost := .45
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		var span := a.distance_to(b)
+		if span<2.8 or span>12.0: continue
+		if absf((b-a).normalized().dot(chosen_axis))<.95: continue
+		var mid := (a+b)*.5
+		var advance := (mid-chosen_mid).dot(chosen_normal)
+		if advance<=outermost or advance>6.5: continue
+		if absf((mid-chosen_mid).dot(chosen_axis))>chosen_span*.65+span*.5: continue
+		var probe := mid+chosen_normal*.15
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): continue
+		outermost = advance
+		result = {"a":a,"b":b,"mid":mid,"normal":chosen_normal,"road":result.road,"gap":maxf(0.0,float(result.gap)-advance)}
 	return result
 
 func _cuarta_rect(p: Vector3,t: Vector3,n: Vector3,w: float,d: float) -> PackedVector2Array:
@@ -599,15 +687,15 @@ func _cuarta_rect(p: Vector3,t: Vector3,n: Vector3,w: float,d: float) -> PackedV
 
 # The street-facing extension is an original model, not a measured footprint.
 # Reject any geometry that would occupy a protected street or another lot.
-func _cuarta_projection(fp: Dictionary,face: Dictionary,w: float) -> float:
+func _cuarta_stair_run(fp: Dictionary,face: Dictionary,w: float) -> float:
 	var front: Vector3 = face.mid
 	var n: Vector3 = face.normal
 	var t := (Vector3(face.b)-Vector3(face.a)).normalized()
-	var limit := minf(12.0,maxf(0.0,float(face.get("gap",5.0))-2.0))
-	for i in range(floori(limit*2.0),3,-1):
-		var d := float(i)*.5
-		var poly := _cuarta_rect(front+n*d*.5,t,n,w,d)
-		if city.build_allowed(poly,String(fp.id)).is_empty(): return d
+	# At most a compact stair flight, never an extended corridor.
+	for d in [1.8,1.5,1.2,.9]:
+		var run: float = d
+		var poly := _cuarta_rect(front+n*run*.5,t,n,w,run)
+		if city.build_allowed(poly,String(fp.id)).is_empty(): return run
 	return 0.0
 
 func _cuarta_window(p: Vector3,n: Vector3,t: Vector3,w: float,h: float,blue: StandardMaterial3D,dark: StandardMaterial3D,white: StandardMaterial3D) -> void:
@@ -637,38 +725,112 @@ func _cuarta_tower(center: Vector3,n: Vector3,t: Vector3,w: float,h: float,pale:
 # Where the street setback is occupied, carve an actual recessed porch
 # into the existing footprint rather than placing a fake arch on a wall.
 func _cuarta_plan(fp: Dictionary,face: Dictionary) -> Dictionary:
+	var poly: PackedVector2Array = fp.poly
 	var front: Vector3 = face.mid
 	var n: Vector3 = face.normal
 	var t := (Vector3(face.b)-Vector3(face.a)).normalized()
 	var span: float = Vector3(face.a).distance_to(Vector3(face.b))
-	var width := clampf(span*.66,3.0,7.2)
-	var depth := _cuarta_projection(fp,face,width+.40)
-	var poly: PackedVector2Array = fp.poly
-	if depth>=2.0: return {"width":width,"depth":depth,"inward":false,"lower":poly}
-	if span>=4.0:
-		for d in [3.4,2.8,2.4]:
+	var width := minf(8.0,maxf(2.4,span-.32))
+	# The user's overhead image shows a short central projection already
+	# included in the source polygon. Separate that lower entrance volume
+	# from the taller body using the original parallel flank edges.
+	var depths: Array[float] = []
+	for point in poly:
+		var v := Vector3(point.x,0,point.y)
+		var d := (front-v).dot(n)
+		if d>=1.15 and d<=minf(6.5,span*.95): depths.append(d)
+	depths.sort()
+	for d in depths:
+		var flank_left := front-n*(d+.18)-t*(span*.5+.45)
+		var flank_right := front-n*(d+.18)+t*(span*.5+.45)
+		var fits := true
+		for point in [flank_left,flank_right]:
+			var v: Vector3 = point
+			var outside := v+n*.36
+			if not Geometry2D.is_point_in_polygon(Vector2(v.x,v.z),poly) or Geometry2D.is_point_in_polygon(Vector2(outside.x,outside.z),poly): fits = false
+		if not fits: continue
+		var core: PackedVector2Array = city._clip_inward(poly,face,d)
+		if core.size()<3 or Geometry2D.triangulate_polygon(core).is_empty(): continue
+		if _area(core)<_area(poly)*.68: continue
+		var stair := _cuarta_stair_run(fp,face,width)
+		return {"width":width,"depth":d,"stair":stair,"core":core,"lower":core,"projection":true,"recess":false}
+	# If the OSM outline does not include a usable projection, carve the
+	# porch into the front itself. Do not extend the building into the road.
+	width = minf(6.4,span*.65)
+	if width>=2.4:
+		for d in [2.5,2.0,1.5]:
 			var run: float = d
-			var notch := _cuarta_rect(front-n*(run-.16)*.5,t,n,width+.30,run+.16)
+			var notch := _cuarta_rect(front-n*(run-.12)*.5,t,n,width+.18,run+.12)
 			var cut := Geometry2D.clip_polygons(poly,notch)
 			if cut.size()!=1: continue
 			var lower: PackedVector2Array = cut[0]
 			if lower.size()<3 or Geometry2D.triangulate_polygon(lower).is_empty(): continue
-			# Require both inner corners to be inside the original building.
 			var fits := true
 			for side in [-1.0,1.0]:
-				var q := front-n*(run-.08)+t*float(side)*width*.5
-				if not Geometry2D.is_point_in_polygon(Vector2(q.x,q.z),poly): fits = false
-			if fits: return {"width":width,"depth":run,"inward":true,"lower":lower}
-	return {"width":width,"depth":0.0,"inward":false,"lower":poly}
+				var v := front-n*(run+.04)+t*float(side)*width*.5
+				if not Geometry2D.is_point_in_polygon(Vector2(v.x,v.z),poly): fits = false
+			if fits: return {"width":width,"depth":run,"stair":_cuarta_stair_run(fp,face,width),"core":poly,"lower":lower,"projection":false,"recess":true}
+	return {"width":width,"depth":0.0,"stair":0.0,"core":poly,"lower":poly,"projection":false,"recess":false}
+
+func _cuarta_arch_portal(front: Vector3,n: Vector3,t: Vector3,w: float,depth: float,stairs: float,pale: StandardMaterial3D,stone: StandardMaterial3D,dark: StandardMaterial3D) -> void:
+	var floor_y := .96 if stairs>=1.2 else (.60 if stairs>.0 else .12)
+	var entry_h := 4.05
+	var total_h := floor_y+entry_h+.55
+	var opening := minf(3.4,w*.62)
+	var jamb := (w-opening)*.5
+	var porch := front-n*depth*.5
+	# Ground-level plinth and entrance platform. The arch is open, and
+	# there is no extra horizontal strip beyond the compact stair flight.
+	_box(porch+Vector3.UP*floor_y*.5,n,w,floor_y,depth,stone,true)
+	if stairs>.0:
+		var count := maxi(3,roundi(floor_y/.16))
+		var run := stairs/float(count)
+		for j in range(count):
+			var y := floor_y*float(count-j)/float(count)
+			_box(front+n*((float(j)+.5)*run)+Vector3.UP*y*.5,n,w*.90,y,run+.01,stone,true)
+			for side in [-1.0,1.0]:
+				_box(front+n*((float(j)+.5)*run)+t*float(side)*w*.46+Vector3.UP*(y+.18)*.5,n,.16,y+.18,run+.01,stone,true)
+	for side in [-1.0,1.0]:
+		var x := float(side)*(opening*.5+jamb*.5)
+		# Front jambs are deep stone piers, not two long opaque walls.
+		_box(front-n*.25+t*x+Vector3.UP*(floor_y+entry_h*.5),n,jamb,entry_h,.50,pale,true)
+		_box(front+n*.025+t*float(side)*(opening*.5+.10)+Vector3.UP*(floor_y+(entry_h-opening*.5)*.5),n,.20,entry_h-opening*.5,.24,stone)
+		# A rear support gives the open porch depth without enclosing it.
+		if depth>1.4:
+			_box(front-n*(depth-.24)+t*x+Vector3.UP*(floor_y+entry_h*.5),n,jamb,entry_h,.48,pale,true)
+	var spring := entry_h-opening*.5
+	var slices := 16
+	for j in range(slices):
+		var dy := opening*.5/float(slices)
+		var y := (float(j)+.5)*dy
+		var half_gap := sqrt(maxf(0.0,pow(opening*.5,2)-pow(y,2)))
+		var side_w := opening*.5-half_gap
+		for side in [-1.0,1.0]:
+			if side_w>.004:
+				_box(front-n*.25+t*float(side)*(half_gap+side_w*.5)+Vector3.UP*(floor_y+spring+y),n,side_w+.012,dy+.012,.50,pale,true)
+			_box(front+n*.045+t*float(side)*(half_gap+.075)+Vector3.UP*(floor_y+spring+y),n,.18,dy+.025,.16,stone)
+	_box(porch+Vector3.UP*(total_h-.275),n,w,.55,depth,pale,true)
+	_box(porch+Vector3.UP*total_h,n,w+.13,.18,depth+.10,stone,true)
+	var merlons := maxi(3,roundi(w/.64))
+	for j in range(merlons):
+		_box(front-n*.12+t*((float(j)+.5)*w/float(merlons)-w*.5)+Vector3.UP*(total_h+.23),n,w/float(merlons)*.48,.40,.32,pale)
+	_arch(front-n*(depth-.035)+Vector3.UP*floor_y,n,t,minf(2.8,opening*.90),3.15,stone,dark)
+	_sign("4TA UNIDAD",front+n*.10+Vector3.UP*(total_h-.27),n,w*.75,Color("#347b9f"))
 
 func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float,plan: Dictionary) -> void:
-	var poly: PackedVector2Array = fp.poly
-	var blue := _mat("cuarta_blue","#3286ad")
-	var pale := _mat("cuarta_pale","#b8d5df")
-	var stone := _mat("cuarta_stone","#cbd5d2")
-	var dark := _mat("cuarta_recess","#263b47")
-	var white := _mat("cuarta_louvers","#dedfd6")
-	var base := _mat("cuarta_base","#4b97ba")
+	var poly: PackedVector2Array = plan.core
+	var blue := _mat("cuarta_blue","#4386ad")
+	var pale := _mat("cuarta_pale","#a9d0df")
+	var stone := _mat("cuarta_stone","#c8ccc4")
+	var dark := _mat("cuarta_recess","#273c49")
+	var white := _mat("cuarta_louvers","#dddcd2")
+	var base := _mat("cuarta_base","#4d92b9")
+	var normal: Vector3 = face.normal
+	var tangent := (Vector3(face.b)-Vector3(face.a)).normalized()
+	var front: Vector3 = face.mid
+	var depth: float = plan.depth
+	var portal_w: float = plan.width
+	var body_front := front-normal*depth if bool(plan.projection) else front
 	for i in range(poly.size()):
 		var a := Vector3(poly[i].x,0,poly[i].y)
 		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
@@ -679,91 +841,60 @@ func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float,plan: Dictionary) -
 		var mid := (a+b)*.5
 		var probe := mid+n*.15
 		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
-		var main_wall := n.dot(Vector3(face.normal))>.95 and mid.distance_to(Vector3(face.mid))<1.0
-		if main_wall and bool(plan.inward):
-			var flank := maxf(0.0,(width-float(plan.width)-.30)*.5)
-			if flank>.05:
-				for side in [-1.0,1.0]:
-					_box(mid+t*float(side)*(width-flank)*.5+n*.07+Vector3.UP*.8,n,flank,1.6,.18,base)
+		var entrance_wall := n.dot(normal)>.95 and absf((mid-body_front).dot(normal))<.30
+		# Base trim split around the opening so it cannot hide the porch.
+		if entrance_wall and depth>0.0:
+			var offset := (body_front-mid).dot(t)
+			var left := clampf(offset-portal_w*.5,-width*.5,width*.5)
+			var right := clampf(offset+portal_w*.5,-width*.5,width*.5)
+			if left+width*.5>.05: _box(mid+t*((left-width*.5)*.5)+n*.07+Vector3.UP*.80,n,left+width*.5,1.6,.18,base)
+			if width*.5-right>.05: _box(mid+t*((right+width*.5)*.5)+n*.07+Vector3.UP*.80,n,width*.5-right,1.6,.18,base)
 		else: _box(mid+n*.07+Vector3.UP*.8,n,width,1.6,.18,base)
-		_box(mid+n*.10+Vector3.UP*(h-.28),n,width,.24,.25,blue)
-		_box(mid-n*.10+Vector3.UP*(h+.14),n,width,.32,.35,pale)
-		var merlons := clampi(floori(width/.85),1,70)
-		for j in range(merlons):
-			var p := a+t*((float(j)+.5)*width/float(merlons))-n*.12
-			_box(p+Vector3.UP*(h+.46),n,minf(.43,width/float(merlons)*.55),.48,.34,pale)
-		if width<2.3: continue
-		var count := clampi(roundi(width/3.15),1,18)
-		var bay := width/float(count)
-		var is_front := n.dot(Vector3(face.normal))>.95 and mid.distance_to(Vector3(face.mid))<1.0
+		_box(mid+n*.11+Vector3.UP*(h-.28),n,width,.25,.28,blue)
+		_box(mid-n*.11+Vector3.UP*(h+.14),n,width,.32,.35,pale)
+		var count := maxi(1,roundi(width/.86))
 		for j in range(count):
-			var p := a+t*((float(j)+.5)*bay)
-			for sill in [1.85,h*.57]:
-				if is_front and p.distance_to(mid)<maxf(bay*.56,float(plan.width)*.5) and float(sill)<2.0: continue
-				_cuarta_window(p+Vector3.UP*float(sill),n,t,minf(1.50,bay*.58),2.35,blue,dark,white)
-	var n: Vector3 = face.normal
-	var t := (Vector3(face.b)-Vector3(face.a)).normalized()
-	var front: Vector3 = face.mid
-	var span: float = Vector3(face.a).distance_to(Vector3(face.b))
-	if span<3.0: return
-	var portal_w: float = plan.width
-	var depth: float = plan.depth
-	var inward: bool = plan.inward
-	var entry_back := front-n*depth if inward else front
-	# Distinct raised entrance, extending towards the road only on clear land.
-	var stair_depth := minf(2.5,depth*.43)
-	var porch_depth := maxf(0.0,depth-stair_depth)
-	var floor_y := .82
-	var opening := minf(3.5,portal_w*.57)
-	var arch_h := 3.8
-	var portal_h := 5.2
-	if porch_depth>=.9:
-		var porch := entry_back+n*porch_depth*.5
-		var facade := entry_back+n*(porch_depth-.16)
-		_box(porch+Vector3.UP*floor_y*.5,n,portal_w,floor_y,porch_depth,stone,true)
-		# Six traversable steps, side retaining walls and a real open porch.
-		for j in range(6):
-			var step_h := floor_y*float(6-j)/6.0
-			var run := stair_depth/6.0
-			_box(entry_back+n*(porch_depth+(float(j)+.5)*run)+Vector3.UP*step_h*.5,n,portal_w*.90,step_h,run+.02,stone,true)
-		for side in [-1.0,1.0]:
-			var x := float(side)*(portal_w+opening)*.25
-			_box(porch+t*x+Vector3.UP*(floor_y+arch_h*.5),n,(portal_w-opening)*.5,arch_h,porch_depth,pale,true)
-			_box(facade+t*float(side)*(opening*.5+.12)+Vector3.UP*(floor_y+arch_h*.32),n,.22,arch_h*.64,.45,stone)
-		# Rectangular header with a curved opening formed by wedge-like
-		# horizontal pairs. The opening is empty geometry, not a decal.
-		var spring := arch_h-opening*.5
-		var slices := 10
-		for j in range(slices):
-			var dy := opening*.5/float(slices)
-			var y := (float(j)+.5)*dy
-			var half_gap := sqrt(maxf(0.0,pow(opening*.5,2)-pow(y,2)))
-			var side_w := opening*.5-half_gap
-			if side_w>.005:
-				for side in [-1.0,1.0]:
-					_box(facade+t*float(side)*(half_gap+side_w*.5)+Vector3.UP*(floor_y+spring+y),n,side_w+.008,dy+.015,.60,stone,true)
-		var header_h := portal_h-floor_y-arch_h
-		_box(porch+Vector3.UP*(floor_y+arch_h+header_h*.5),n,portal_w,header_h,porch_depth,pale,true)
-		_box(porch+Vector3.UP*(portal_h+.10),n,portal_w+.15,.20,porch_depth,stone,true)
-		for j in range(maxi(3,floori(portal_w/.62))):
-			var count := maxi(3,floori(portal_w/.62))
-			_box(facade+t*((float(j)+.5)*portal_w/float(count)-portal_w*.5)+Vector3.UP*(portal_h+.34),n,.28,.44,.35,pale)
-		_sign("4TA UNIDAD",facade+n*.34+Vector3.UP*(portal_h-.28),n,portal_w*.80,Color("#347b9f"))
+			var v := a+t*((float(j)+.5)*width/float(count))-n*.12
+			_box(v+Vector3.UP*(h+.45),n,minf(.44,width/float(count)*.55),.46,.34,pale)
+		if width<2.5: continue
+		var bays := clampi(roundi(width/3.1),1,20)
+		var bay := width/float(bays)
+		for j in range(bays):
+			var v := a+t*((float(j)+.5)*bay)
+			var near_entry := entrance_wall and absf((v-body_front).dot(t))<portal_w*.5+bay*.15
+			for sill in [1.75,h*.58]:
+				if near_entry and float(sill)<2.0: continue
+				_cuarta_window(v+Vector3.UP*float(sill),n,t,minf(1.55,bay*.58),2.25,blue,dark,white)
+	if depth>.0:
+		_cuarta_arch_portal(front,normal,tangent,portal_w,depth,float(plan.stair),pale,stone,dark)
 	else:
-		# No safe extension: retain a deep-looking raised entrance at the wall.
-		_sign("4TA UNIDAD",front+n*.20+Vector3.UP*4.05,n,portal_w*.80,Color("#347b9f"))
-	_arch(entry_back+Vector3.UP*(floor_y if porch_depth>=.9 else .08),n,t,opening,3.45,stone,dark)
-	# Towers extend from the facade to above the parapet. Keep their bases
-	# on the mapped building, or on a checked clear strip adjoining it.
+		_arch(front+Vector3.UP*.08,normal,tangent,minf(3.0,portal_w),3.45,stone,dark)
+		_sign("4TA UNIDAD",front+normal*.16+Vector3.UP*4.05,normal,portal_w,Color("#347b9f"))
+	# Towers frame the main mass, not the small entrance projection.
+	var left := INF
+	var right := -INF
+	for v in poly:
+		var lateral := (Vector3(v.x,0,v.y)-body_front).dot(tangent)
+		left = minf(left,lateral)
+		right = maxf(right,lateral)
+	var tw := clampf((right-left)*.15,2.2,4.3)
 	for side in [-1.0,1.0]:
-		var tw := clampf(span*.19,1.65,4.1)
-		var center := front+t*float(side)*span*.34-n*(tw*.5-.28)
-		var tower_poly := _cuarta_rect(center,t,n,tw,tw)
-		if not city.build_allowed(tower_poly,String(fp.id)).is_empty():
-			center -= n*.60
-			tower_poly = _cuarta_rect(center,t,n,tw,tw)
-		if not city.build_allowed(tower_poly,String(fp.id)).is_empty(): continue
-		_cuarta_tower(center,n,t,tw,h+2.8,pale,blue,dark)
+		var reach := right if float(side)>0.0 else -left
+		if reach<portal_w*.5+tw*.65: continue
+		var x := float(side)*maxf(portal_w*.5+tw*.55,reach-tw*.68)
+		var center := body_front+tangent*x-normal*(tw*.5-.65)
+		var fit := false
+		for shift in [0.0,.45,.90,1.35]:
+			var candidate := center-normal*float(shift)
+			var rect := _cuarta_rect(candidate,tangent,normal,tw,tw)
+			var inside := true
+			for v in rect:
+				if not Geometry2D.is_point_in_polygon(v,poly): inside = false
+			if inside or city.build_allowed(rect,String(fp.id)).is_empty():
+				center = candidate
+				fit = true
+				break
+		if fit: _cuarta_tower(center,normal,tangent,tw,h+2.9,pale,blue,dark)
 
 func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var key := String(selected.get(String(fp.id),""))
@@ -791,7 +922,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 			material = _mat("school_blue" if key=="van_troi" else "school_ped_wall","#4694c4" if key=="van_troi" else "#c3c8bd")
 		"cuarta":
 			h = 9.2
-			material = _mat("cuarta_pale","#b8d5df")
+			material = _mat("cuarta_pale","#a9d0df")
 		"cafe_tejas":
 			h = 8.1
 			material = _mat("cafe_tejas_cream","#d1cbbb")
@@ -815,9 +946,8 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var at := mid+n*.85
 	if key=="cuarta":
 		var entrance_plan := _cuarta_plan(fp,face)
-		if not bool(entrance_plan.inward) and float(entrance_plan.depth)>0.0:
-			var candidate := mid+n*(float(entrance_plan.depth)+.75)
-			if city._street_clear(candidate,.25): at = candidate
+		var candidate := mid+n*(float(entrance_plan.stair)+.75)
+		if city._street_clear(candidate,.25): at = candidate
 	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta","van_troi","pedagogica"] else "landmark"}
 	city.real_facade_sites.append({"name":name_value,"p":at})
 	for place in city.geographic_by_building.get(String(fp.id),[]): city._geo_mark(place,at)
@@ -830,11 +960,13 @@ func _standard_landmark(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float,
 	var poly: PackedVector2Array = fp.poly
 	if key=="cuarta":
 		var plan := _cuarta_plan(fp,face)
-		if bool(plan.inward):
-			if not city._extrude(plan.lower,0.0,5.2,material,tile): return false
-			if not city._extrude(poly,5.2,h,material,tile): return false
+		if bool(plan.recess):
+			if not city._extrude(plan.lower,0.0,5.7,material,tile): return false
+			if not city._extrude(poly,5.7,h,material,tile): return false
 		else:
-			if not city._extrude(poly,0.0,h,material,tile): return false
+			if not city._extrude(plan.core,0.0,h,material,tile): return false
+		# The satellite reference shows a muted roof, distinct from blue walls.
+		city._extrude(plan.core,h,h+.10,_mat("cuarta_roof","#777d7e"),tile)
 		_cuarta_facade(fp,face,h,plan)
 		return true
 	var lower := poly
