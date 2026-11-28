@@ -88,7 +88,10 @@ func _front(fp: Dictionary,key: String) -> Dictionary:
 	var poly: PackedVector2Array = fp.poly
 	var fallback: Dictionary = city._front_edge(poly)
 	var wanted := "estevez" if key=="pilar" else ("monte" if key=="abel" else ("cristina" if key=="cristina" else ""))
-	if key=="cuarta": wanted = "infanta"
+	if key=="cuarta":
+		var entrance := _cuarta_front(fp)
+		if not entrance.is_empty(): return entrance
+		wanted = "infanta"
 	if not wanted.is_empty():
 		for face in city._street_facing_walls(poly):
 			if city._market_named(face.road,wanted): return face
@@ -369,13 +372,92 @@ func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> boo
 # Exterior-only interpretation of the reference photo supplied by the player.
 # Preserve the mapped footprint; height, ornament spacing and window size
 # are visual estimates, not survey measurements. No source photo texture.
+# Select a long outward-facing wall even when the original footprint is
+# farther from the street than the normal frontage search radius.
+func _cuarta_front(fp: Dictionary) -> Dictionary:
+	var poly: PackedVector2Array = fp.poly
+	var best := INF
+	var result: Dictionary = {}
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		var span := a.distance_to(b)
+		if span<4.0: continue
+		var t := (b-a).normalized()
+		var mid := (a+b)*.5
+		var n := Vector3(-t.z,0,t.x)
+		var probe := mid+n*.15
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		for road in city.geography.roads_near(mid,45.0):
+			if not bool(road.driveable): continue
+			var ra: Vector3 = road.a
+			var rb: Vector3 = road.b
+			if absf(t.dot((rb-ra).normalized()))<.72: continue
+			var q := Geometry3D.get_closest_point_to_segment(mid,ra,rb)
+			var delta := q-mid
+			if delta.length()<.2 or n.dot(delta.normalized())<.80: continue
+			var gap := delta.length()-float(road.width)*.5
+			if gap<0.0 or gap>35.0: continue
+			var score: float = gap - minf(span,25.0)*.22
+			# The existing geographic catalog identifies the Infanta station.
+			if city._market_named(road,"infanta"): score -= 10.0
+			if score>=best: continue
+			best = score
+			result = {"a":a,"b":b,"mid":mid,"normal":n,"road":road,"gap":gap}
+	return result
+
+func _cuarta_rect(p: Vector3,t: Vector3,n: Vector3,w: float,d: float) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	for pair in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+		var q: Vector3 = p+t*pair.x*w*.5+n*pair.y*d*.5
+		result.append(Vector2(q.x,q.z))
+	return result
+
+# The street-facing extension is an original model, not a measured footprint.
+# Reject any geometry that would occupy a protected street or another lot.
+func _cuarta_projection(fp: Dictionary,face: Dictionary,w: float) -> float:
+	var front: Vector3 = face.mid
+	var n: Vector3 = face.normal
+	var t := (Vector3(face.b)-Vector3(face.a)).normalized()
+	var limit := minf(12.0,maxf(0.0,float(face.get("gap",5.0))-2.0))
+	for i in range(floori(limit*2.0),3,-1):
+		var d := float(i)*.5
+		var poly := _cuarta_rect(front+n*d*.5,t,n,w,d)
+		if city.build_allowed(poly,String(fp.id)).is_empty(): return d
+	return 0.0
+
+func _cuarta_window(p: Vector3,n: Vector3,t: Vector3,w: float,h: float,blue: StandardMaterial3D,dark: StandardMaterial3D,white: StandardMaterial3D) -> void:
+	# Projected jambs, sill and voussoirs remain visible beyond detail LOD.
+	_arch(p+n*.15,n,t,w,h,blue,dark)
+	for side in [-1.0,1.0]:
+		_box(p+t*float(side)*w*.46+n*.11+Vector3.UP*h*.34,n,.18,h*.68,.26,blue)
+	_box(p+n*.17+Vector3.UP*.04,n,w+.16,.18,.36,blue)
+	for k in range(7):
+		_box(p+n*.24+Vector3.UP*(.19+float(k)*h*.085),n,w*.70,.08,.06,white)
+
+func _cuarta_tower(center: Vector3,n: Vector3,t: Vector3,w: float,h: float,pale: StandardMaterial3D,blue: StandardMaterial3D,dark: StandardMaterial3D) -> void:
+	# A full-height tower, not an ornament attached to a flat roof.
+	_box(center+Vector3.UP*h*.5,n,w,h,w,pale,true)
+	for out_value in [n,-n,t,-t]:
+		var out: Vector3 = out_value
+		var axis := Vector3(-out.z,0,out.x)
+		var edge := center+out*w*.5
+		_box(edge+Vector3.UP*(h-2.4),out,w,.22,.22,blue)
+		_box(edge+Vector3.UP*(h-.1),out,w,.26,.30,pale)
+		for j in range(3):
+			var p := edge+axis*(float(j)-1.0)*w*.32
+			_box(p-out*.10+Vector3.UP*(h+.25),out,w*.20,.50,.32,pale)
+		for side in [-1.0,1.0]:
+			_box(edge+axis*float(side)*w*.21+out*.06+Vector3.UP*(h-1.35),out,.19,1.18,.14,dark)
+
 func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float) -> void:
 	var poly: PackedVector2Array = fp.poly
-	var blue := _mat("cuarta_blue","#438eae")
-	var pale := _mat("cuarta_pale","#c2d9d9")
-	var dark := _mat("cuarta_recess","#253c49")
+	var blue := _mat("cuarta_blue","#3286ad")
+	var pale := _mat("cuarta_pale","#b8d5df")
+	var stone := _mat("cuarta_stone","#cbd5d2")
+	var dark := _mat("cuarta_recess","#263b47")
 	var white := _mat("cuarta_louvers","#dedfd6")
-	var base := _mat("cuarta_base","#5ca4c1")
+	var base := _mat("cuarta_base","#4b97ba")
 	for i in range(poly.size()):
 		var a := Vector3(poly[i].x,0,poly[i].y)
 		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
@@ -386,52 +468,83 @@ func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float) -> void:
 		var mid := (a+b)*.5
 		var probe := mid+n*.15
 		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
-		_box(mid+n*.035+Vector3.UP*.8,n,width,1.6,.09,base)
-		_box(mid+n*.065+Vector3.UP*(h-.28),n,width,.22,.18,blue)
-		_box(mid-n*.11+Vector3.UP*(h+.16),n,width,.32,.32,pale)
+		_box(mid+n*.07+Vector3.UP*.8,n,width,1.6,.18,base)
+		_box(mid+n*.10+Vector3.UP*(h-.28),n,width,.24,.25,blue)
+		_box(mid-n*.10+Vector3.UP*(h+.14),n,width,.32,.35,pale)
 		var merlons := clampi(floori(width/.85),1,70)
 		for j in range(merlons):
 			var p := a+t*((float(j)+.5)*width/float(merlons))-n*.12
-			_box(p+Vector3.UP*(h+.46),n,minf(.42,width/float(merlons)*.55),.45,.32,pale)
+			_box(p+Vector3.UP*(h+.46),n,minf(.43,width/float(merlons)*.55),.48,.34,pale)
+		if width<2.3: continue
 		var count := clampi(roundi(width/3.15),1,18)
 		var bay := width/float(count)
-		if width<2.3: continue
 		var is_front := n.dot(Vector3(face.normal))>.95 and mid.distance_to(Vector3(face.mid))<1.0
 		for j in range(count):
 			var p := a+t*((float(j)+.5)*bay)
-			var w := minf(1.35,bay*.55)
-			for sill in [1.95,h*.57]:
-				if is_front and int(j)==floori(float(count)/2.0) and float(sill)<2.0: continue
-				_arch(p+Vector3.UP*float(sill),n,t,w,2.15,blue,dark)
-				for k in range(6):
-					_box(p+n*.12+Vector3.UP*(float(sill)+.26+float(k)*.23),n,w*.68,.075,.045,white)
-	var normal: Vector3 = face.normal
-	var tangent := (Vector3(face.b)-Vector3(face.a)).normalized()
+			for sill in [1.85,h*.57]:
+				if is_front and absf(p.distance_to(mid))<bay*.56 and float(sill)<2.0: continue
+				_cuarta_window(p+Vector3.UP*float(sill),n,t,minf(1.50,bay*.58),2.35,blue,dark,white)
+	var n: Vector3 = face.normal
+	var t := (Vector3(face.b)-Vector3(face.a)).normalized()
 	var front: Vector3 = face.mid
 	var span: float = Vector3(face.a).distance_to(Vector3(face.b))
 	if span<3.0: return
-	_arch(front+Vector3.UP*.08,normal,tangent,minf(2.7,span*.45),3.25,blue,dark)
-	_sign("4TA UNIDAD · PNR",front+normal*.13+Vector3.UP*3.65,normal,minf(span*.75,4.8),Color("#347b9f"))
-	# Square crenellated towers, set inside the original roof polygon.
-	# Omit a tower if the footprint cannot safely support it.
+	var portal_w := clampf(span*.66,3.0,7.2)
+	var depth := _cuarta_projection(fp,face,portal_w+.40)
+	# Distinct raised entrance, extending towards the road only on clear land.
+	var stair_depth := minf(2.5,depth*.43)
+	var porch_depth := maxf(0.0,depth-stair_depth)
+	var floor_y := .82
+	var opening := minf(3.5,portal_w*.57)
+	var arch_h := 3.8
+	var portal_h := 5.2
+	if porch_depth>=.9:
+		var porch := front+n*porch_depth*.5
+		var facade := front+n*(porch_depth-.16)
+		_box(porch+Vector3.UP*floor_y*.5,n,portal_w,floor_y,porch_depth,stone,true)
+		# Six traversable steps, side retaining walls and a real open porch.
+		for j in range(6):
+			var step_h := floor_y*float(6-j)/6.0
+			var run := stair_depth/6.0
+			_box(front+n*(porch_depth+(float(j)+.5)*run)+Vector3.UP*step_h*.5,n,portal_w*.90,step_h,run+.02,stone,true)
+		for side in [-1.0,1.0]:
+			var x := float(side)*(portal_w+opening)*.25
+			_box(porch+t*x+Vector3.UP*(floor_y+arch_h*.5),n,(portal_w-opening)*.5,arch_h,porch_depth,pale,true)
+			_box(facade+t*float(side)*(opening*.5+.12)+Vector3.UP*(floor_y+arch_h*.32),n,.22,arch_h*.64,.45,stone)
+		# Rectangular header with a curved opening formed by wedge-like
+		# horizontal pairs. The opening is empty geometry, not a decal.
+		var spring := arch_h-opening*.5
+		var slices := 10
+		for j in range(slices):
+			var dy := opening*.5/float(slices)
+			var y := (float(j)+.5)*dy
+			var half_gap := sqrt(maxf(0.0,pow(opening*.5,2)-pow(y,2)))
+			var side_w := opening*.5-half_gap
+			if side_w>.005:
+				for side in [-1.0,1.0]:
+					_box(facade+t*float(side)*(half_gap+side_w*.5)+Vector3.UP*(floor_y+spring+y),n,side_w+.008,dy+.015,.60,stone,true)
+		var header_h := portal_h-floor_y-arch_h
+		_box(porch+Vector3.UP*(floor_y+arch_h+header_h*.5),n,portal_w,header_h,porch_depth,pale,true)
+		_box(porch+Vector3.UP*(portal_h+.10),n,portal_w+.15,.20,porch_depth,stone,true)
+		for j in range(maxi(3,floori(portal_w/.62))):
+			var count := maxi(3,floori(portal_w/.62))
+			_box(facade+t*((float(j)+.5)*portal_w/float(count)-portal_w*.5)+Vector3.UP*(portal_h+.34),n,.28,.44,.35,pale)
+		_sign("4TA UNIDAD",facade+n*.34+Vector3.UP*(portal_h-.28),n,portal_w*.80,Color("#347b9f"))
+	else:
+		# No safe extension: retain a deep-looking raised entrance at the wall.
+		_sign("4TA UNIDAD",front+n*.20+Vector3.UP*4.05,n,portal_w*.80,Color("#347b9f"))
+	_arch(front+Vector3.UP*(floor_y if porch_depth>=.9 else .08),n,t,opening,3.45,stone,dark)
+	# Towers extend from the facade to above the parapet. Keep their bases
+	# on the mapped building, or on a checked clear strip adjoining it.
 	for side in [-1.0,1.0]:
-		var tw := clampf(span*.16,1.25,3.1)
-		var center := front+tangent*float(side)*span*.31-normal*(tw*.5+.22)
-		var fits := true
-		for x in [-.5,.5]:
-			for z in [-.5,.5]:
-				var q := center+tangent*float(x)*tw+normal*float(z)*tw
-				if not Geometry2D.is_point_in_polygon(Vector2(q.x,q.z),poly): fits = false
-		if not fits: continue
-		_box(center+Vector3.UP*(h+1.10),normal,tw,2.2,tw,pale)
-		for out in [normal,-normal,tangent,-tangent]:
-			var axis := Vector3(-out.z,0,out.x)
-			var edge: Vector3 = center+out*(tw*.5)
-			_box(edge+Vector3.UP*(h+.32),out,tw,.16,.12,blue)
-			for offset in [-.25,.25]:
-				var p := edge+axis*float(offset)*tw
-				_box(p+out*.055+Vector3.UP*(h+1.25),out,.13,1.05,.10,dark)
-				_box(p-out*.15+Vector3.UP*(h+2.42),out,tw*.25,.44,.30,pale)
+		var tw := clampf(span*.19,1.65,4.1)
+		var center := front+t*float(side)*span*.34-n*(tw*.5-.28)
+		var tower_poly := _cuarta_rect(center,t,n,tw,tw)
+		if not city.build_allowed(tower_poly,String(fp.id)).is_empty():
+			center -= n*.60
+			tower_poly = _cuarta_rect(center,t,n,tw,tw)
+		if not city.build_allowed(tower_poly,String(fp.id)).is_empty(): continue
+		_cuarta_tower(center,n,t,tw,h+2.8,pale,blue,dark)
 
 func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var key := String(selected.get(String(fp.id),""))
@@ -453,8 +566,8 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 			h = 7.4
 			material = _mat("hospital_stone","#d3cdbd")
 		"cuarta":
-			h = 8.0
-			material = _mat("cuarta_pale","#c2d9d9")
+			h = 9.2
+			material = _mat("cuarta_pale","#b8d5df")
 		"cafe_tejas":
 			h = 8.1
 			material = _mat("cafe_tejas_cream","#d1cbbb")
@@ -478,6 +591,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta"] else "landmark"}
 	city.real_facade_sites.append({"name":name_value,"p":at})
 	for place in city.geographic_by_building.get(String(fp.id),[]): city._geo_mark(place,at)
+	if key=="cuarta": city.incident_services["police"] = at
 	if key=="dependiente": city.incident_services["hospital"] = at
 	print("Fachada real: ",name_value," · OSM ",fp.id)
 	return true
