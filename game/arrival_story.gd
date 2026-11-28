@@ -963,10 +963,10 @@ func _make_rear_door(root: Node3D,side: float,paint: Color,chrome: Color) -> Nod
 	_box(panel,Vector3(side*.06,.13,-.79),Vector3(.025,.04,.15),chrome)
 	return panel
 
-func _make_taxi_interior(root: Node3D,rear_door: Node3D) -> void:
-	var red := Color("#ad282b")
-	var vinyl := Color("#712728")
-	var cream := Color("#d9c1ac")
+func _make_taxi_interior(root: Node3D,rear_door: Node3D,police: bool = false) -> void:
+	var red := Color("#374956") if police else Color("#ad282b")
+	var vinyl := Color("#343b40") if police else Color("#712728")
+	var cream := Color("#a8afb3") if police else Color("#d9c1ac")
 	var metal := Color("#bfc3bd")
 	var black := Color("#252627")
 	# Classic red painted dashboard and cream roof liner, based on the reference.
@@ -1034,10 +1034,14 @@ func _make_taxi_interior(root: Node3D,rear_door: Node3D) -> void:
 	_box(root,Vector3(0,1.46,.72),Vector3(.30,.10,.042),black)
 	_box(root,Vector3(0,1.46,.693),Vector3(.27,.077,.008),Color("#738c95"))
 	_box(root,Vector3(0,1.58,.895),Vector3(1.45,.09,.03),Color("#315b78"))
-	_box(root,Vector3(-.04,1.185,.76),Vector3(.20,.075,.11),Color("#dfb43e"))
-	_label3(root,"TAXI",Vector3(-.04,1.185,.70),.0017,black).rotation.y = PI
+	if not police:
+		_box(root,Vector3(-.04,1.185,.76),Vector3(.20,.075,.11),Color("#dfb43e"))
+		_label3(root,"TAXI",Vector3(-.04,1.185,.70),.0017,black).rotation.y = PI
+	else:
+		_box(root,Vector3(-.04,1.185,.76),Vector3(.20,.075,.11),black)
+		_label3(root,"PNR",Vector3(-.04,1.185,.70),.0017,Color.WHITE).rotation.y = PI
 
-func _car_shell(root: Node3D,paint: Color,interactive: bool) -> void:
+func _car_shell(root: Node3D,paint: Color,interactive: bool,police: bool = false) -> void:
 	var glass := Color("#536b73")
 	var dark := Color("#333a3c")
 	var chrome := Color("#b9beb8")
@@ -1083,7 +1087,7 @@ func _car_shell(root: Node3D,paint: Color,interactive: bool) -> void:
 		_box(lid,Vector3(0,0,-.60),Vector3(1.72,.09,1.20),paint)
 		door = _make_rear_door(root,-1.0,paint,chrome)
 		opposite_door = _make_rear_door(root,1.0,paint,chrome)
-		_make_taxi_interior(root,door)
+		_make_taxi_interior(root,door,police)
 	else:
 		_box(root,Vector3(0,1.0,-1.65),Vector3(1.72,.09,1.2),paint)
 
