@@ -83,6 +83,7 @@ var dining_chair: Node3D
 var dining_chair_body: StaticBody3D
 var dining_surface: Node3D
 var dining_plate_prop: Node3D
+var dining_extra_plate_prop: Node3D
 var dining_water_prop: Node3D
 var dining_stand_position := Vector3.ZERO
 var dining_previous_first := true
@@ -213,6 +214,9 @@ func setup(controller) -> void:
 	if not state.home_food.stock.has("botella"): state.home_food.stock.botella = 6
 	if not state.home_food.has("table_plate"): state.home_food.table_plate = []
 	if not state.home_food.has("table_bites"): state.home_food.table_bites = 3
+	if not state.home_food.has("carried_bites"): state.home_food.carried_bites = 3
+	if not state.home_food.has("extra_plate"): state.home_food.extra_plate = {}
+	if not state.home_food.has("table_dirty"): state.home_food.table_dirty = bool(state.home_food.get("table_used_plate",false)) and state.home_food.table_plate.is_empty()
 	if not state.home_food.has("table_water"): state.home_food.table_water = -1
 	# A saved meal resumes on the table, not in the hands outside the house.
 	var saved_meal: Dictionary = business.life.state.get("meal",{})
@@ -224,7 +228,15 @@ func setup(controller) -> void:
 		business.life._refresh_meal()
 	if not state.home_food.has("table_used_plate"): state.home_food.table_used_plate = not state.home_food.table_plate.is_empty()
 	if not state.home_food.has("plate_dirty"): state.home_food.plate_dirty = false
-	if String(state.home_food.hand)!="plato": state.home_food.plate_dirty = false
+	if String(state.home_food.hand)!="plato":
+		state.home_food.plate_dirty = false
+		state.home_food.carried_bites = 3
+	if int(state.home_food.table_bites)<=0 and not state.home_food.table_plate.is_empty():
+		state.home_food.table_plate = []
+		state.home_food.table_dirty = true
+	if String(state.home_food.hand)=="plato" and not state.home_food.plate.is_empty() and int(state.home_food.carried_bites)<=0:
+		state.home_food.plate = []
+		state.home_food.plate_dirty = true
 	if not state.home_food.has("heat_on"): state.home_food.heat_on = float(state.home_food.remaining)>0.0
 	if not state.home_food.has("overcook"): state.home_food.overcook = 0.0
 	if not state.home_food.has("burned"): state.home_food.burned = false
@@ -1702,7 +1714,7 @@ func _refresh_carried() -> void:
 		carried_view.position = Vector3(.30,-.39,-.59)
 		if food_key=="plato":
 			carried_view.position = Vector3(-.21,-.16,-.66)
-			business.life.draw_home_plate(carried_view,state.home_food.plate)
+			business.life.draw_home_plate(carried_view,state.home_food.plate,int(state.home_food.carried_bites))
 			if bool(state.home_food.plate_dirty): _draw_plate_residue(carried_view)
 			_attach_interaction_hand(carried_view,Vector3(-.105,-.027,.045),true,true)
 		elif food_key=="botella":
@@ -2526,6 +2538,7 @@ func _build_dining_table(root: Node3D) -> void:
 		_rental_part(dining_chair,Vector3(0,float(y),.18),Vector3(.40,.095,.045),wood)
 	dining_surface = _rental_root(root,Vector3(0,.775,.13))
 	dining_plate_prop = _rental_root(dining_surface,Vector3(0,0,0))
+	dining_extra_plate_prop = _rental_root(dining_surface,Vector3(-.36,0,-.10))
 	dining_water_prop = _rental_root(dining_surface,Vector3(.35,0,-.10))
 	_refresh_dining_table()
 
@@ -2554,7 +2567,15 @@ func _refresh_dining_table() -> void:
 		business.life.draw_home_plate(dining_plate_prop,food.table_plate,int(food.table_bites))
 	elif bool(food.table_used_plate):
 		business.life.draw_home_plate(dining_plate_prop,[],0)
-		_draw_plate_residue(dining_plate_prop)
+		if bool(food.table_dirty): _draw_plate_residue(dining_plate_prop)
+	if is_instance_valid(dining_extra_plate_prop):
+		for child in dining_extra_plate_prop.get_children():
+			dining_extra_plate_prop.remove_child(child)
+			child.queue_free()
+		var extra: Dictionary = food.extra_plate
+		if not extra.is_empty():
+			business.life.draw_home_plate(dining_extra_plate_prop,extra.get("ingredients",[]),int(extra.get("bites",0)))
+			if bool(extra.get("dirty",false)): _draw_plate_residue(dining_extra_plate_prop)
 	for child in dining_water_prop.get_children():
 		dining_water_prop.remove_child(child)
 		child.queue_free()
@@ -2569,6 +2590,66 @@ func _aim_dining_chair() -> bool:
 	if hit.is_empty() or hit.collider!=dining_chair_body: return false
 	return not _door_blocks_target(cam.global_position,Vector3(hit.position),dining_chair)
 
+func _main_plate_record() -> Dictionary:
+	var food: Dictionary = state.home_food
+	if not bool(food.table_used_plate) and food.table_plate.is_empty(): return {}
+	return {"ingredients":food.table_plate.duplicate(),"bites":int(food.table_bites),"dirty":bool(food.table_dirty)}
+
+func _set_main_plate(record: Dictionary) -> void:
+	var food: Dictionary = state.home_food
+	food.table_plate = record.get("ingredients",[]).duplicate()
+	food.table_bites = int(record.get("bites",0))
+	food.table_used_plate = not record.is_empty()
+	food.table_dirty = bool(record.get("dirty",false))
+
+func _aim_table_plate() -> int:
+	if not _main_plate_record().is_empty() and _aim_tool(dining_plate_prop,Vector3(0,.04,0),Vector3(.16,.065,.16)): return 0
+	if not state.home_food.extra_plate.is_empty() and _aim_tool(dining_extra_plate_prop,Vector3(0,.04,0),Vector3(.16,.065,.16)): return 1
+	return -1
+
+func _pick_table_plate(slot: int) -> void:
+	if not _free_hands(): return
+	var food: Dictionary = state.home_food
+	var record: Dictionary = _main_plate_record() if slot==0 else food.extra_plate
+	if record.is_empty(): return
+	food.hand = "plato"
+	food.plate = record.get("ingredients",[]).duplicate()
+	food.carried_bites = int(record.get("bites",0))
+	food.plate_dirty = bool(record.get("dirty",false)) or (not food.plate.is_empty() and int(food.carried_bites)<=0)
+	if food.plate_dirty: food.plate = []
+	food.just_washed = false
+	if slot==0:
+		_set_main_plate({})
+	else:
+		food.extra_plate = {}
+	_refresh_dining_table()
+	_refresh_carried()
+	_save()
+	if bool(food.plate_dirty): business._notify("Plato sucio. Llévalo al fregadero para lavarlo.")
+	else: business._notify("Recogiste el plato. Puedes servir más comida o vaciarlo en la basura.")
+
+func _put_table_plate() -> void:
+	var food: Dictionary = state.home_food
+	if String(food.hand)!="plato": return
+	var record := {"ingredients":food.plate.duplicate(),"bites":int(food.carried_bites),"dirty":bool(food.plate_dirty)}
+	if _main_plate_record().is_empty():
+		_set_main_plate(record)
+	elif food.extra_plate.is_empty():
+		food.extra_plate = record
+	else:
+		business._notify("La mesa está llena. Recoge un plato o vacía los restos en la basura.")
+		return
+	food.hand = ""
+	food.plate = []
+	food.carried_bites = 3
+	food.plate_dirty = false
+	food.just_washed = false
+	_refresh_dining_table()
+	business._notify("Plato colocado en la mesa.")
+
+func _table_has_space() -> bool:
+	return _main_plate_record().is_empty() or state.home_food.extra_plate.is_empty()
+
 func _dining_action() -> String:
 	if not inside or not game.adaptation_mode or not is_instance_valid(dining_chair): return ""
 	var food: Dictionary = state.home_food
@@ -2576,14 +2657,20 @@ func _dining_action() -> String:
 		if dining_water_busy: return "[E] Bebiendo agua…"
 		if business.life.bite_anim>0.0: return "[E] Comiendo…"
 		if int(food.table_water)>0 and _aim_tool(dining_water_prop,Vector3(0,.11,0),Vector3(.07,.13,.07)): return "[E] Beber agua · %d sorbos" % int(food.table_water)
+		if business.life.state.meal.is_empty() and not food.extra_plate.get("ingredients",[]).is_empty() and _aim_tool(dining_extra_plate_prop,Vector3(0,.03,0),Vector3(.16,.055,.16)): return "[E] Comer segundo plato"
 		if not business.life.state.meal.is_empty() or not food.table_plate.is_empty():
 			if _aim_tool(dining_plate_prop,Vector3(0,.03,0),Vector3(.16,.055,.16)): return "[E] Comer"
 			return "[E] Levantarse · mira el plato para comer"
+		if not food.extra_plate.get("ingredients",[]).is_empty(): return "[E] Levantarse · mira el segundo plato para comer"
 		return "[E] Levantarse"
 	if not String(food.hand).is_empty(): return ""
 	if _aim_dining_chair():
 		if _free_hands() or String(business.life.state.meal.get("key","")) in ["plato_casero","arroz_casero"]: return "[E] Sentarse a la mesa"
-	if bool(food.table_used_plate) and food.table_plate.is_empty() and _free_hands() and _aim_tool(dining_plate_prop,Vector3(0,.025,0),Vector3(.15,.04,.15)): return "[E] Recoger plato sucio"
+	if _free_hands():
+		var slot := _aim_table_plate()
+		if slot>=0:
+			var record: Dictionary = _main_plate_record() if slot==0 else food.extra_plate
+			return "[E] Recoger plato sucio" if bool(record.get("dirty",false)) else "[E] Recoger plato"
 	if int(food.table_water)==0 and _free_hands() and _aim_tool(dining_water_prop,Vector3(0,.11,0),Vector3(.07,.13,.07)): return "[E] Recoger botella vacía"
 	return ""
 
@@ -2593,24 +2680,23 @@ func _dining_interact() -> bool:
 	if action=="[E] Sentarse a la mesa": _sit_at_dining()
 	elif action.begins_with("[E] Levantarse"): _stand_from_dining()
 	elif action.begins_with("[E] Beber agua"): _drink_dining_water()
-	elif action=="[E] Comer":
+	elif action in ["[E] Comer","[E] Comer segundo plato"]:
 		var food: Dictionary = state.home_food
+		if action=="[E] Comer segundo plato" and business.life.state.meal.is_empty():
+			var previous := _main_plate_record()
+			_set_main_plate(food.extra_plate)
+			food.extra_plate = previous
+			_refresh_dining_table()
 		if business.life.state.meal.is_empty():
 			if business.life.start_home_plate(food.table_plate,int(food.table_bites)):
 				food.table_plate = []
+				food.table_dirty = true
 				_refresh_dining_table()
 				_save()
 		if not business.life.state.meal.is_empty(): business.life.interact(game.player.global_position)
-	elif action=="[E] Recoger plato sucio":
-		state.home_food.table_used_plate = false
-		state.home_food.hand = "plato"
-		state.home_food.plate = []
-		state.home_food.plate_dirty = true
-		state.home_food.just_washed = false
-		_refresh_dining_table()
-		_refresh_carried()
-		_save()
-		business._notify("Plato sucio. Llévalo al fregadero y pulsa E para lavarlo.")
+	elif action in ["[E] Recoger plato sucio","[E] Recoger plato"]:
+		var slot := _aim_table_plate()
+		if slot>=0: _pick_table_plate(slot)
 	elif action=="[E] Recoger botella vacía":
 		state.home_food.table_water = -1
 		state.waste_hand = {"kind":"empty_water","volume":1}
@@ -2663,9 +2749,10 @@ func _stand_from_dining(force: bool = false) -> void:
 	var food: Dictionary = state.home_food
 	var meal: Dictionary = business.life.state.meal
 	if String(meal.get("key","")) in ["plato_casero","arroz_casero"]:
-		food.table_plate = meal.get("ingredients",["arroz"]).duplicate()
-		food.table_used_plate = true
 		food.table_bites = int(meal.get("food_bites",0))
+		food.table_plate = meal.get("ingredients",["arroz"]).duplicate() if int(food.table_bites)>0 else []
+		food.table_used_plate = true
+		food.table_dirty = int(food.table_bites)<=0
 		business.life.state.meal = {}
 		business.life.active_hand = -1
 		business.life.bite_anim = 0.0
@@ -2776,7 +2863,7 @@ func _update_dish_hint() -> void:
 			message = "Plato sucio · mira el fregadero y pulsa E para lavar"
 		elif String(food.hand)=="plato" and bool(food.get("just_washed",false)):
 			message = "Plato limpio · abre el armario superior derecho y pulsa E para guardar"
-		elif bool(food.table_used_plate) and food.table_plate.is_empty() and business.life.state.meal.is_empty():
+		elif ((bool(food.table_used_plate) and bool(food.table_dirty) and food.table_plate.is_empty()) or bool(food.extra_plate.get("dirty",false))) and business.life.state.meal.is_empty():
 			message = "Terminaste de comer · levántate con Espacio y recoge el plato sucio" if dining_seated else "Recoge el plato sucio de la mesa y lávalo en el fregadero"
 	if dish_wash_hint.text!=message: dish_wash_hint.text = message
 	dish_wash_hint.visible = not message.is_empty()
@@ -2826,6 +2913,7 @@ func _wash_plate_async() -> void:
 	tap_water.visible = was_running
 	dish_sponge.show()
 	state.home_food.plate_dirty = false
+	state.home_food.carried_bites = 3
 	state.home_food.just_washed = true
 	dish_washing = false
 	home_food_busy = false
@@ -2933,30 +3021,34 @@ func _home_food_action() -> String:
 	var pan := String(food.pan)
 	var pan_aim := _aim_tool(home_pan,Vector3(0,.045,0),Vector3(.15,.075,.13))
 	var plate_aim := _home_shelf_aim(home_plate_stack,home_plate_door,rice_cabinet_body,Vector3(0,.035,0),Vector3(.13,.055,.13))
+	if hand=="plato" and not food.plate.is_empty() and _aim_food_waste(): return "[E] Tirar restos de comida"
 	if hand=="plato" and bool(food.plate_dirty):
+		if _aimed_furniture()=="mesa": return "[E] Dejar plato en la mesa" if _table_has_space() else "[E] Mesa llena · retira un plato"
 		if _aim_dish_sink(): return "[E] Lavar plato sucio"
 		if plate_aim: return "[E] Lava el plato antes de guardarlo"
 		return ""
 	if pan_aim and not pan.is_empty() and hand in ["","plato"]:
-		if bool(food.heat_on):
+		if bool(food.heat_on) and not (hand=="plato" and float(food.remaining)<=0.0 and not bool(food.burned) and pan not in food.plate):
 			if bool(food.burned): return "[E] Apagar fogón · comida quemada"
 			if float(food.remaining)>0.0: return "[E] Apagar fogón · cocinando %s (%d s)" % [pan,ceili(float(food.remaining))]
 			return "[E] Apagar fogón · %s listo · %d s antes de quemarse" % [pan,ceili(maxf(0.0,float(HOME_PAN_GRACE.get(pan,15.0))-float(food.overcook)))]
 		if bool(food.burned): return "[E] Recoger comida quemada" if hand.is_empty() and _free_hands() else "[E] Devuelve el plato antes de retirar la comida quemada"
 		if float(food.remaining)>0.0: return "[E] Encender fogón · continuar cocción"
 	if hand=="plato":
-		if _aim_tool(rice_lid,Vector3(0,.02,.15),Vector3(.19,.055,.19)) or _aim_tool(rice_cooker,Vector3(0,.16,0),Vector3(.22,.18,.21)):
+		if _aim_tool(rice_lid,Vector3(0,.02,.15),Vector3(.19,.08,.19)) or _aim_tool(rice_cooker,Vector3(0,.23,0),Vector3(.24,.23,.24)):
 			if int(state.rice_recipe.portions)>0 and bool(state.rice_recipe.lid): return "[E] Abrir arrocera"
+			if not food.plate.is_empty() and int(food.carried_bites)<3: return "[E] Termina o vacía el plato antes de servir más"
 			if int(state.rice_recipe.portions)>0 and "arroz" not in food.plate: return "[E] Echar arroz al plato"
 			return "[E] Ya tienes arroz" if "arroz" in food.plate else "[E] No hay arroz listo"
 		if pan_aim:
 			if pan.is_empty(): return "[E] Cazuela vacía"
 			if float(food.remaining)>0.0: return "[E] Cocinando "+pan+" · %d s" % ceili(float(food.remaining))
-			if "carne" in food.plate or "huevo" in food.plate: return "[E] El plato ya tiene acompañamiento"
+			if pan in food.plate: return "[E] Ya tienes "+pan+" en el plato"
+			if not food.plate.is_empty() and int(food.carried_bites)<3: return "[E] Termina o vacía el plato antes de servir más"
 			return "[E] Servir "+pan+" al plato"
 		if plate_aim and food.plate.is_empty(): return "[E] Devolver plato"
 		if not storage_action(game.player.global_position).is_empty(): return ""
-		if not food.plate.is_empty() and _aimed_furniture()=="mesa" and food.table_plate.is_empty() and not bool(food.table_used_plate): return "[E] Dejar plato en la mesa"
+		if _aimed_furniture()=="mesa": return "[E] Dejar plato en la mesa" if _table_has_space() else "[E] Mesa llena · retira un plato"
 		return ""
 	if hand=="botella":
 		if _aimed_furniture()=="mesa" and int(food.table_water)<0: return "[E] Dejar botella de agua en la mesa"
@@ -2985,7 +3077,13 @@ func _home_food_interact() -> bool:
 	if home_food_busy: return true
 	var food: Dictionary = state.home_food
 	var hand := String(food.hand)
-	if action=="[E] Lavar plato sucio":
+	if action=="[E] Tirar restos de comida":
+		_discard_plate_food()
+		return true
+	elif action=="[E] Mesa llena · retira un plato" or action=="[E] Termina o vacía el plato antes de servir más":
+		business._notify(action.trim_prefix("[E] "))
+		return true
+	elif action=="[E] Lavar plato sucio":
 		_wash_plate_async()
 		return true
 	elif action=="[E] Lava el plato antes de guardarlo":
@@ -3005,6 +3103,8 @@ func _home_food_interact() -> bool:
 		food.burned = false
 	elif action=="[E] Recoger plato":
 		food.hand = "plato"
+		food.plate = []
+		food.carried_bites = 3
 		food.plate_dirty = false
 		food.just_washed = false
 	elif action=="[E] Devolver plato":
@@ -3037,14 +3137,7 @@ func _home_food_interact() -> bool:
 		_home_food_transfer(String(food.pan),true)
 		return true
 	elif action=="[E] Dejar plato en la mesa":
-		food.table_plate = food.plate.duplicate()
-		food.table_used_plate = true
-		food.table_bites = 3
-		food.hand = ""
-		food.plate = []
-		food.just_washed = false
-		_refresh_dining_table()
-		business._notify("Plato servido. Busca agua si quieres y siéntate en la silla.")
+		_put_table_plate()
 	_refresh_home_food()
 	_refresh_carried()
 	_save()
@@ -3052,12 +3145,20 @@ func _home_food_interact() -> bool:
 
 func _home_food_transfer(key: String,serving: bool) -> void:
 	if home_food_busy or (serving and bool(state.home_food.plate_dirty)): return
-	home_food_busy = true
 	var food: Dictionary = state.home_food
+	if serving:
+		if String(food.hand)!="plato" or key in food.plate or (not food.plate.is_empty() and int(food.carried_bites)<3): return
+		if key=="arroz":
+			if int(state.rice_recipe.portions)<=0 or bool(state.rice_recipe.lid): return
+		elif String(food.pan)!=key or float(food.remaining)>0.0 or bool(food.burned): return
+		else:
+			food.heat_on = false
+		food.carried_bites = 3
+	home_food_busy = true
 	var destination: Node3D = rice_cooker if key=="arroz" else home_pan
 	var model := _rental_root(destination,Vector3(.24,.36,.14))
 	if serving:
-		business.life.draw_home_plate(model,food.plate)
+		business.life.draw_home_plate(model,food.plate,int(food.carried_bites))
 		_attach_interaction_hand(model,Vector3(-.075,-.025,.06),true,true)
 	else:
 		_draw_home_raw_food(model,key)
@@ -3073,6 +3174,8 @@ func _home_food_transfer(key: String,serving: bool) -> void:
 	model.queue_free()
 	if serving:
 		food.plate.append(key)
+		food.carried_bites = 3
+		food.just_washed = false
 		if key=="arroz":
 			state.rice_recipe.portions = maxi(0,int(state.rice_recipe.portions)-1)
 			if int(state.rice_recipe.portions)==0: state.rice_recipe.added = []
@@ -3098,6 +3201,38 @@ func _home_food_transfer(key: String,serving: bool) -> void:
 	_refresh_carried()
 	carried_view.show()
 	_save()
+
+func _aim_food_waste() -> bool:
+	return is_instance_valid(waste_bag) and game.player.global_position.distance_to(waste_root.global_position)<2.5 and _aim_tool(waste_bag,Vector3(0,.28,0),Vector3(.4,.4,.4))
+
+func _discard_plate_food() -> void:
+	var food: Dictionary = state.home_food
+	if home_food_busy or String(food.hand)!="plato" or food.plate.is_empty() or not _aim_food_waste(): return
+	var volume := maxi(1,ceili(float(food.plate.size())*float(food.carried_bites)/3.0))
+	if waste_volume(state.waste_items)+volume>WASTE_CAPACITY:
+		business._notify("La bolsa está llena. Saca la basura antes de tirar más comida.")
+		return
+	home_food_busy = true
+	carried_view.hide()
+	var model := _rental_root(waste_bag,Vector3(0,.64,.08))
+	business.life.draw_home_plate(model,food.plate,int(food.carried_bites))
+	_attach_interaction_hand(model,Vector3(-.105,-.027,.045),true,true)
+	var motion := create_tween()
+	motion.tween_property(model,"rotation:x",1.35,.45)
+	motion.tween_interval(.35)
+	motion.tween_property(model,"rotation:x",0.0,.35)
+	await motion.finished
+	model.queue_free()
+	food.plate = []
+	food.carried_bites = 0
+	food.plate_dirty = true
+	food.just_washed = false
+	add_house_waste("food_scraps",volume)
+	home_food_busy = false
+	_refresh_carried()
+	carried_view.show()
+	_save()
+	business._notify("Restos en la basura. Conservaste el plato; llévalo al fregadero.")
 
 func _tick_home_pan(delta: float) -> void:
 	if not is_instance_valid(home_pan): return
@@ -3617,7 +3752,7 @@ func interact(at: Vector3) -> bool:
 		elif not game.adaptation_mode:
 			var id := _aimed_furniture()
 			if not id.is_empty() and _free_hands():
-				if id=="mesa" and (bool(state.home_food.table_used_plate) or not state.home_food.table_plate.is_empty() or int(state.home_food.table_water)>=0):
+				if id=="mesa" and (bool(state.home_food.table_used_plate) or not state.home_food.table_plate.is_empty() or not state.home_food.extra_plate.is_empty() or int(state.home_food.table_water)>=0):
 					business._notify("Retira la comida y la botella antes de mover la mesa.")
 					return true
 				state.held_furniture = id
@@ -4750,6 +4885,10 @@ func _build_waste() -> void:
 func _make_waste_item(root: Node3D,item: Dictionary) -> void:
 	if String(item.get("kind",""))=="empty_water":
 		_draw_home_water(root,0)
+		return
+	if String(item.get("kind",""))=="food_scraps":
+		for i in range(4):
+			_rental_round(root,Vector3((float(i%2)-.5)*.045,.012,(float(i/2)-.5)*.035),Vector3(.04,.025,.05),Color("#b5a074") if i%2==0 else Color("#987147"))
 		return
 	if String(item.get("kind",""))=="burned_food":
 		for i in range(3):
