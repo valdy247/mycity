@@ -4,7 +4,9 @@ const Person = preload("res://street_person.gd")
 const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const PartyPlay = preload("res://party_play.gd")
-const ROOM := Vector3(65,110,0)
+# Dedicated interior layer: the old position overlapped Albertico's room at (60,110,0).
+# Exterior GPS, music and entrance remain tied to the saved WGS84 doorway.
+const ROOM := Vector3(65,140,0)
 const DANIEL_LAT := 23.1217265
 const DANIEL_LON := -82.3672583
 const HOUSE_LOCATION_VERSION := 1
