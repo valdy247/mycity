@@ -36,6 +36,8 @@ var carlos_call: Callable
 var carlos_objective: Callable
 var daniel_call: Callable
 var daniel_objective: Callable
+var kiko_call: Callable
+var kiko_objective: Callable
 var yordi_call: Callable
 var yordi_objective: Callable
 var street_inventory: Callable
@@ -658,6 +660,9 @@ func mission_objectives() -> Array[String]:
 	if yordi_objective.is_valid() and int(ledger.life_data.get("yordi_ps5",{}).get("stage",0))>0:
 		var job := String(yordi_objective.call())
 		if not job.is_empty(): entries.append("04 · Yordi\n"+job)
+	if kiko_objective.is_valid():
+		var kiko_goal := String(kiko_objective.call())
+		if not kiko_goal.is_empty(): entries.append("05 · Kiko\n"+kiko_goal)
 	return entries
 
 func refresh_mission_tracker(editor: bool = false,full_map: bool = false,diagnostics: bool = false) -> void:
@@ -1271,6 +1276,8 @@ func open_phone_home() -> void:
 		_phone_tile(apps,"Carlos",carlos_call,"contact",Color("#457e91"))
 	if daniel_call.is_valid() and int(ledger.life_data.get("daniel_party",{}).get("stage",0))>0:
 		_phone_tile(apps,"Daniel",daniel_call,"contact",Color("#9871a7"))
+	if kiko_call.is_valid() and bool(ledger.life_data.get("kiko_story",{}).get("met",false)):
+		_phone_tile(apps,"Kiko",kiko_call,"contact",Color("#557e70"))
 	if yordi_call.is_valid() and int(ledger.life_data.get("yordi_ps5",{}).get("stage",0))>0:
 		_phone_tile(apps,"Yordi",yordi_call,"contact",Color("#527699"))
 	if life!=null: _phone_tile(apps,"Entregas",life.open_supply_market,"bag",Color("#377e73"))
@@ -1343,6 +1350,8 @@ func open_mission_log() -> void:
 	var daniel_text := String(daniel_objective.call()) if daniel_objective.is_valid() else ""
 	_phone_metric("03 · Daniel",daniel_text if not daniel_text.is_empty() else ("Misión completada" if int(ledger.life_data.get("daniel_party",{}).get("stage",0))>=3 else "Pendiente de desbloquear"))
 	_phone_metric("04 · Yordi",yordi_text if not yordi_text.is_empty() else ("Misión completada" if yordi_stage>=14 else "Pendiente de desbloquear"))
+	if kiko_objective.is_valid() and bool(ledger.life_data.get("kiko_story",{}).get("met",false)):
+		_phone_metric("05 · Kiko",String(kiko_objective.call()))
 	if city_map.is_valid(): _button("Abrir mapa",city_map)
 	_button("Inicio",open_phone_home)
 
@@ -1697,6 +1706,7 @@ func _phone_thread(name_value: String) -> void:
 		_button("Quedar con Dairon",_meet_albertico)
 	if name_value=="Carlos" and carlos_call.is_valid(): _button("Llamar a Carlos",carlos_call)
 	if name_value=="Daniel" and daniel_call.is_valid(): _button("Llamar a Daniel",daniel_call)
+	if name_value=="Kiko" and kiko_call.is_valid(): _button("Llamar a Kiko",kiko_call)
 	if name_value=="Yordi" and yordi_call.is_valid(): _button("Llamar a Yordi",yordi_call)
 	_button("Volver a mensajes",open_messages)
 	phone_scroll.set_deferred("scroll_vertical",100000)

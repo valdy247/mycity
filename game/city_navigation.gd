@@ -116,7 +116,7 @@ func _refresh_places() -> void:
 		var goal: Dictionary = game.business.first_story.destination()
 		if not goal.is_empty(): _add_place(String(goal.label),goal.p)
 	elif first_stage in [0,3] and game.business.ledger.albertico_visible() and is_instance_valid(game.business.albertico):
-		_add_place("MISIÓN · Albertico",game.business.albertico.global_position)
+		_add_place("MISIÓN · Dairon",game.business.albertico.global_position)
 	elif first_stage in [1,2] and not world.food_factory.is_empty():
 		_add_place("MISIÓN · Recoger mercancía",world.food_factory.counter)
 	if mission!=null:
@@ -128,9 +128,12 @@ func _refresh_places() -> void:
 			_add_place("MISIÓN · Casa del cliente",mission.customer.p)
 		elif stage==5 and String(game.garage.state.part)=="bicicleta:wheel_a" and not world.garage_home_site.is_empty():
 			_add_place("MISIÓN · Llevar goma al garaje",world.garage_home_site.door)
+	if game.kiko_story!=null and game.kiko_story.met():
+		var kiko_point: Vector3 = game.kiko_story.location()
+		if kiko_point.is_finite(): _add_place("Kiko · Punto de encuentro",kiko_point)
 	if game.garage.waypoint_active: _add_place("Destino actual · "+game.garage.waypoint_label,game.garage.waypoint_point)
 	if not world.garage_home_site.is_empty(): _add_place("Mi casa / garaje",world.garage_home_site.door)
-	if game.business.ledger.albertico_visible() and is_instance_valid(game.business.albertico): _add_place("Albertico",game.business.albertico.global_position)
+	if game.business.ledger.albertico_visible() and is_instance_valid(game.business.albertico): _add_place("Dairon",game.business.albertico.global_position)
 	if not world.food_factory.is_empty(): _add_place("MIPYME · Fábrica",world.food_factory.counter)
 	for site in world.commerce_sites:
 		_add_place(String(site.name),site.entrance)

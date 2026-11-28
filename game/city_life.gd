@@ -914,7 +914,9 @@ func open_contacts() -> void:
 			var term := value.strip_edges().to_lower()
 			for entry in rows:
 				if is_instance_valid(entry.node): entry.node.visible = term.is_empty() or String(entry.text).contains(term))
-	if state.contacts.is_empty():
+	var has_kiko := business.kiko_call.is_valid() and bool(ledger.life_data.get("kiko_story",{}).get("met",false))
+	if has_kiko: business._button("Kiko · Llamar",business.kiko_call)
+	if state.contacts.is_empty() and not has_kiko:
 		var label := Label.new()
 		label.text = "Todavía no tienes contactos nuevos."
 		business.content.add_child(label)

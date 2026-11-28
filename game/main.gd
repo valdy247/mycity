@@ -34,6 +34,8 @@ const CarlosMission = preload("res://carlos_mission.gd")
 var carlos_mission: CarlosMission
 const DanielMission = preload("res://daniel_mission.gd")
 var daniel_mission: DanielMission
+const KikoStory = preload("res://kiko_story.gd")
+var kiko_story: KikoStory
 const ParkLeisure = preload("res://park_leisure.gd")
 var park_leisure: ParkLeisure
 const YordiMission = preload("res://yordi_mission.gd")
@@ -318,6 +320,11 @@ func _ready() -> void:
 		daniel_mission.setup(self)
 		business.daniel_call = daniel_mission.open_call
 		business.daniel_objective = daniel_mission.objective
+		kiko_story = KikoStory.new()
+		add_child(kiko_story)
+		kiko_story.setup(self)
+		business.kiko_call = kiko_story.open_call
+		business.kiko_objective = kiko_story.objective
 		park_leisure = ParkLeisure.new()
 		add_child(park_leisure)
 		park_leisure.setup(self)
@@ -2024,6 +2031,7 @@ func _physics_process(delta: float) -> void:
 	if carlos_mission!=null and not building_mode: carlos_mission.tick(delta)
 	if _hold_story_input(): return
 	if daniel_mission!=null and not building_mode: daniel_mission.tick(delta)
+	if kiko_story!=null and not building_mode: kiko_story.tick(delta)
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
 		player.velocity = Vector3.ZERO
 		interact_requested = false

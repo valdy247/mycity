@@ -12,6 +12,7 @@ var state: Dictionary
 var actor: Person
 var officer: Person
 var cell: Node3D
+var kiko_cell: Person
 var patrol: CharacterBody3D
 var patrol_trip: Dictionary = {}
 var ride_camera: Camera3D
@@ -608,7 +609,7 @@ func objective() -> String:
 		"patrol": return "Traslado a la Cuarta Unidad · mueve el ratón para mirar."
 		"station": return "Entra en la Cuarta Unidad de Policía."
 		"reception": return "Sigue al agente hasta el calabozo."
-		"cell": return "Pasa la noche en el calabozo."
+		"cell": return "Pasa la noche en el calabozo." if game.kiko_story.met() else "Habla con Kiko antes de descansar."
 		"release": return "Despídete de Daniel."
 		"taxi": return "Consigue un taxi y regresa a tu casa."
 	return ""
@@ -628,6 +629,9 @@ func action() -> String:
 			if _near(_point("night_station"),4.5): return "[E] Entrar a la Cuarta Unidad"
 		"reception": return "[E] Entrar al calabozo"
 		"cell":
+			if not game.kiko_story.met() or _near(CELL+Vector3(-2.2,0,.65),1.55):
+				if _near(CELL+Vector3(-2.2,0,.65),2.0): return "[E] Hablar con Kiko"
+				return "Acércate a Kiko."
 			if _near(CELL+Vector3(-1.7,0,0),2.5): return "[E] Descansar hasta mañana"
 			return "[E] Conversar con Daniel"
 		"release":
@@ -652,7 +656,10 @@ func interact() -> bool:
 		"station": _enter_reception()
 		"reception": _enter_cell()
 		"cell":
-			if _near(CELL+Vector3(-1.7,0,0),2.5):
+			if action()=="[E] Hablar con Kiko":
+				game.kiko_story.cell_dialog(kiko_cell)
+			elif not game.kiko_story.met(): return true
+			elif _near(CELL+Vector3(-1.7,0,0),2.5):
 				_dialog("Calabozo","Daniel: Bueno, mano, trata de descansar. Mañana será otro día.","Dormir hasta mañana",_sleep)
 			else: _dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
 		"release": _farewell()
@@ -1210,10 +1217,18 @@ func _enter_cell() -> void:
 	game._apply_camera_mode()
 	game._update_visual_lighting(true)
 	_spawn(CELL+Vector3(1.8,0,-.85))
+	kiko_cell = Person.new()
+	cell.add_child(kiko_cell)
+	kiko_cell.setup(942)
+	kiko_cell.remove_from_group("social_people")
+	kiko_cell.remove_from_group("pedestrian_spacing")
+	kiko_cell.position = Vector3(-2.2,0,.65)
+	kiko_cell.rotation.y = PI*.5
+	business._label(kiko_cell,"Kiko",Vector3(0,2.05,0))
 	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
 
 func _sleep() -> void:
-	if phase()!="cell": return
+	if phase()!="cell" or not game.kiko_story.met(): return
 	var life = business.life
 	var duration: float = fposmod(7.0*60.0-float(life.state.minutes),1440.0)
 	if duration<60.0: duration += 1440.0
@@ -1265,6 +1280,7 @@ func _complete() -> void:
 	business.ledger.add_message("Daniel","Descansa, mano. Nos vemos pronto.")
 	party.marker.hide()
 	if is_instance_valid(actor): actor.queue_free()
+	game.kiko_story.after_release()
 	party._save()
 	business.show_mission_reward("Una noche que no olvidarás","Amistad recuperada")
 
@@ -1334,6 +1350,7 @@ func tick(delta: float) -> void:
 			_flash_patrol()
 			if is_instance_valid(officer): officer.animate(delta,false)
 		"cell":
+			if is_instance_valid(kiko_cell): kiko_cell.animate(delta,false)
 			if is_instance_valid(actor): actor.animate(delta,false)
 		"taxi":
 			if is_instance_valid(actor):
