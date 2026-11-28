@@ -1,0 +1,485 @@
+extends Node3D
+# First visit story, persisted separately from reusable social gatherings.
+const Person = preload("res://street_person.gd")
+const CELL := Vector3(65,175,0)
+const BOTTLE_PRICE := 1200
+const TAXI_ALLOWANCE := 1500
+var party
+var game
+var world
+var business
+var state: Dictionary
+var actor: Person
+var officer: Person
+var cell: Node3D
+var patrol: CharacterBody3D
+var patrol_trip: Dictionary = {}
+var ride_camera: Camera3D
+var cuffs: Node3D
+var bottle: Node3D
+var elapsed := 0.0
+var retry := 0.0
+var restored := false
+var ride_elapsed := 0.0
+var ride_locked := false
+var arrival_seen := false
+
+func setup(host) -> void:
+	party = host
+	game = host.game
+	world = host.world
+	business = host.business
+	state = host.state
+
+func phase() -> String:
+	return String(state.get("night_phase","party"))
+
+func active() -> bool:
+	return int(state.stage)==2 and phase()!="party" and phase()!="done"
+
+func locked() -> bool:
+	return ride_locked
+
+func _save_phase(value: String) -> void:
+	state.night_phase = value
+	party._save()
+	elapsed = 0.0
+	retry = 0.0
+	arrival_seen = false
+
+func _point(key: String) -> Vector3:
+	var row: Dictionary = state.get(key,{})
+	return Vector3(float(row.get("x",INF)),float(row.get("y",0.0)),float(row.get("z",INF)))
+
+func _remember(key: String,p: Vector3) -> void:
+	state[key] = {"x":p.x,"y":p.y,"z":p.z}
+
+func _mark(p: Vector3,title: String) -> void:
+	if not p.is_finite(): return
+	party.marker.global_position = p
+	party.marker.show()
+	game.garage._set_waypoint(p,title)
+
+func _near(p: Vector3,radius: float=3.0) -> bool:
+	return p.is_finite() and game.player.global_position.distance_to(p+Vector3.UP*.86)<=radius
+
+func _ground(at: Vector3) -> Vector3:
+	return game.yordi_mission._near_ground(at,null,4.0)
+
+func _spawn(p: Vector3) -> void:
+	if not p.is_finite(): return
+	if not is_instance_valid(actor):
+		actor = Person.new()
+		add_child(actor)
+		actor.setup(915)
+		actor.remove_from_group("social_people")
+		actor.remove_from_group("pedestrian_spacing")
+		actor.set_meta("citizen_name","Daniel")
+		business._label(actor,"Daniel",Vector3(0,2.05,0))
+	actor.global_position = p
+	actor.show()
+
+func _actor_near(p: Vector3) -> void:
+	var at := _ground(p+Vector3(1.3,0,0))
+	if at.is_finite(): _spawn(at)
+
+func _lead(delta: float,target: Vector3) -> void:
+	if not is_instance_valid(actor) or not target.is_finite(): return
+	var player_at: Vector3 = game.player.global_position
+	if actor.global_position.distance_to(player_at)>12.0 and not world.street_geometry.point_on_road(actor.global_position):
+		actor.animate(delta,false)
+		return
+	game.yordi_mission._walk(actor,target,delta,1.8,1.1)
+
+func _dialog(title: String,body: String,next: String,callback: Callable) -> void:
+	business._open(title,body)
+	business._button(next,callback)
+
+func ready() -> bool:
+	if active() or party.completed(): return false
+	var activities: Dictionary = state.activities
+	return activities.size()>=3 or int(state.get("rum_servings",6))<=0
+
+func propose() -> void:
+	if active() or party.completed(): return
+	var best := INF
+	var selected: Dictionary = {}
+	for site in world.commerce_sites:
+		if String(site.get("kind",""))!="cafe": continue
+		var entrance: Vector3 = site.entrance
+		var distance := entrance.distance_to(party._house())
+		if distance<best:
+			best = distance
+			selected = site
+	if selected.is_empty():
+		business._notify("No hay una cafetería disponible en este mapa.")
+		return
+	_remember("night_cafe",Vector3(selected.counter))
+	_remember("night_cafe_entry",Vector3(selected.entrance))
+	state.night_cafe_name = String(selected.name)
+	party._save()
+	_dialog("Daniel","Mano, se acabó la bebida. Vamos a comprar una botella aquí a la esquina.","Sí, dale, vamos.",_depart)
+
+func _depart() -> void:
+	_save_phase("cafe")
+	party._exit()
+	_actor_near(party._house())
+	_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
+	business._notify("Sigue a Daniel. La cafetería está marcada.")
+
+func objective() -> String:
+	match phase():
+		"cafe": return "Ve con Daniel a la cafetería."
+		"return": return "Regresa a casa de Daniel con la botella."
+		"police": return "Habla con el policía."
+		"patrol": return "Sube a la patrulla · traslado a la Cuarta Unidad."
+		"station": return "Entra en la Cuarta Unidad de Policía."
+		"cell": return "Pasa la noche en el calabozo."
+		"release": return "Despídete de Daniel."
+		"taxi": return "Consigue un taxi y regresa a tu casa."
+	return ""
+
+func action() -> String:
+	if not active() or locked() or game.taxi_riding or game.driving or game.bus_riding: return ""
+	match phase():
+		"cafe":
+			if _near(_point("night_cafe"),3.0): return "[E] Comprar botella"
+		"police": return "[E] Hablar con el policía"
+		"patrol": return "[E] Subir a la patrulla"
+		"station":
+			if _near(_point("night_station"),4.5): return "[E] Entrar a la Cuarta Unidad"
+		"cell":
+			if _near(CELL+Vector3(-1.7,0,0),2.5): return "[E] Descansar hasta mañana"
+			return "[E] Conversar con Daniel"
+		"release":
+			if _near(_point("night_station"),6.0): return "[E] Despedirte de Daniel"
+	return ""
+
+func interact() -> bool:
+	if action().is_empty(): return false
+	match phase():
+		"cafe":
+			var cost := mini(BOTTLE_PRICE,maxi(0,int(business.ledger.cash)))
+			var body := "Dependiente: Aquí tienes la botella. Son %d CUP." % BOTTLE_PRICE
+			if cost<BOTTLE_PRICE: body = "Daniel: Mano, yo pongo lo que falta. Tú tranquilo."
+			_dialog(String(state.night_cafe_name),body,"Comprar · %d CUP" % cost,_buy.bind(cost))
+		"police":
+			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
+		"patrol": _start_patrol()
+		"station": _enter_cell()
+		"cell":
+			if _near(CELL+Vector3(-1.7,0,0),2.5):
+				_dialog("Calabozo","Daniel: Bueno, mano, trata de descansar. Mañana será otro día.","Dormir hasta mañana",_sleep)
+			else: _dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
+		"release": _farewell()
+	return true
+
+func _buy(cost: int) -> void:
+	if phase()!="cafe": return
+	if not bool(state.get("night_bottle_paid",false)):
+		cost = mini(cost,maxi(0,int(business.ledger.cash)))
+		business.ledger.cash -= cost
+		business.ledger.expenses += cost
+		state.night_bottle_paid = true
+	_save_phase("return")
+	business.close()
+	_make_bottle()
+	_mark(party._house(),"Casa de Daniel")
+	business._notify("Daniel: Dale, vamos, que los muchachos están esperando.")
+
+func _make_bottle() -> void:
+	if is_instance_valid(bottle): return
+	bottle = Node3D.new()
+	game.play_camera.add_child(bottle)
+	bottle.position = Vector3(.30,-.27,-.55)
+	business._box(bottle,Vector3.ZERO,Vector3(.09,.22,.09),Color("#8e683c"))
+	business._box(bottle,Vector3(0,.145,0),Vector3(.045,.08,.045),Color("#b18a54"))
+	business._box(bottle,Vector3(0,0,.049),Vector3(.075,.075,.012),Color("#ead6b0"))
+
+func _station() -> Vector3:
+	var pin: Vector3 = world.geography.project(23.12240,-82.37411)
+	var known: Vector3 = world.incident_services.get("police",pin)
+	if known.distance_to(pin)<45.0: pin = known
+	var at := _ground(pin)
+	if at.is_finite(): return at
+	var choices: Array = game.incidents._berths(pin,45.0)
+	for entry in choices:
+		var near := _ground(Vector3(entry.p)+Vector3(entry.right)*2.2)
+		if near.is_finite(): return near
+	return Vector3.INF
+
+func _stop() -> void:
+	var station := _station()
+	if not station.is_finite():
+		business._notify("Buscando entrada segura a la Cuarta Unidad.")
+		return
+	_remember("night_station",station)
+	_remember("night_stop",game.player.global_position-Vector3.UP*.86)
+	_save_phase("police")
+	_police_scene()
+	business._notify("Policía: Buenas noches, un momento por favor.")
+
+func _police_scene() -> void:
+	if not is_instance_valid(actor): _actor_near(_point("night_stop"))
+	if not is_instance_valid(officer):
+		officer = game.incidents._officer(900)
+		var p := _ground(_point("night_stop")+Vector3(-1.4,0,1.4))
+		officer.global_position = p if p.is_finite() else _point("night_stop")+Vector3(-1.4,0,1.4)
+		business._label(officer,"PNR",Vector3(0,2.05,0))
+	_prepare_patrol()
+
+func _prepare_patrol() -> bool:
+	if is_instance_valid(patrol): return true
+	var body: CharacterBody3D = game.monte_services._body(false,0)
+	body.name = "Patrulla_Daniel"
+	for option in game.incidents._berths(_point("night_stop"),24.0):
+		if not game.incidents._clear_pose(body,option): continue
+		body.global_position = Vector3(option.p)+Vector3.UP*.065
+		var d: Vector3 = option.d
+		body.rotation.y = atan2(d.x,d.z)
+		body.add_to_group("traffic_parked")
+		business._box(body,Vector3(0,1.52,-.2),Vector3(.72,.10,.21),Color("#252e37"))
+		business._box(body,Vector3(-.20,1.62,-.2),Vector3(.29,.17,.20),Color("#377cc5"))
+		business._box(body,Vector3(.20,1.62,-.2),Vector3(.29,.17,.20),Color("#b03c39"))
+		for side in [-1.0,1.0]:
+			var label: Label3D = business._label(body,"PNR",Vector3(float(side)*.94,.77,.15),Color.WHITE)
+			label.rotation.y = float(side)*PI*.5
+		patrol = body
+		return true
+	body.queue_free()
+	return false
+
+func _arrest() -> void:
+	if is_instance_valid(bottle): bottle.queue_free()
+	_save_phase("patrol")
+	business.close()
+	_show_cuffs()
+	business._notify("Los agentes les colocan las esposas. Suban a la patrulla.")
+
+func _show_cuffs() -> void:
+	if is_instance_valid(cuffs): return
+	cuffs = Node3D.new()
+	game.play_camera.add_child(cuffs)
+	cuffs.position = Vector3(0,-.29,-.54)
+	for side in [-1.0,1.0]:
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = .045
+		mesh.outer_radius = .060
+		var ring := MeshInstance3D.new()
+		ring.mesh = mesh
+		cuffs.add_child(ring)
+		ring.position.x = float(side)*.09
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("#9da5ae")
+		mat.metallic = .8
+		ring.material_override = mat
+	business._box(cuffs,Vector3.ZERO,Vector3(.075,.018,.018),Color("#9da5ae"))
+
+func _start_patrol() -> void:
+	if locked(): return
+	if not _prepare_patrol():
+		_dialog("Traslado","No hay una parada libre para la patrulla. Los agentes organizan el traslado.","Continuar a la unidad",_arrive_station)
+		return
+	var route: Dictionary = game.incidents._car_trip(patrol,_point("night_station"),38.0)
+	if route.is_empty():
+		_dialog("Traslado","La patrulla debe tomar otra ruta.","Continuar a la unidad",_arrive_station)
+		return
+	patrol_trip = route.trip
+	patrol.remove_from_group("traffic_parked")
+	patrol.add_to_group("autonomous_traffic")
+	ride_locked = true
+	ride_elapsed = 0.0
+	business.close()
+	game.player_shape.set_deferred("disabled",true)
+	game.player.velocity = Vector3.ZERO
+	game.avatar.hide()
+	ride_camera = Camera3D.new()
+	patrol.add_child(ride_camera)
+	ride_camera.position = Vector3(.32,1.35,-.65)
+	ride_camera.rotation.y = PI
+	ride_camera.make_current()
+	if is_instance_valid(actor):
+		actor.reparent(patrol,false)
+		actor.position = Vector3(-.38,.16,-.72)
+		actor.scale = Vector3.ONE*.74
+		for leg in actor.limbs: leg.rotation.x = -1.4
+		for knee in actor.knees: knee.rotation.x = 1.35
+	business._notify("Daniel: Coño, mano... qué mala suerte tenemos.")
+
+func _clear_patrol() -> void:
+	if is_instance_valid(actor) and is_instance_valid(patrol) and actor.get_parent()==patrol:
+		actor.reparent(self,true)
+		actor.scale = Vector3.ONE
+		for leg in actor.limbs: leg.rotation.x = 0.0
+		for knee in actor.knees: knee.rotation.x = 0.0
+	if is_instance_valid(ride_camera): ride_camera.queue_free()
+	if is_instance_valid(patrol): patrol.queue_free()
+	if is_instance_valid(officer): officer.queue_free()
+	patrol = null
+	officer = null
+	patrol_trip = {}
+	ride_locked = false
+	game.player_shape.set_deferred("disabled",false)
+	game.play_camera.make_current()
+	game._apply_camera_mode()
+
+func _arrive_station() -> void:
+	business.close()
+	_clear_patrol()
+	_save_phase("station")
+	var at := _point("night_station")
+	if not at.is_finite(): return
+	game.player.global_position = at+Vector3.UP*.86
+	game.player.velocity = Vector3.ZERO
+	_actor_near(at)
+	_mark(at,"Cuarta Unidad de Policía")
+	_show_cuffs()
+
+func _solid(parent: Node3D,p: Vector3,size: Vector3,color: Color,layer: int=1) -> void:
+	var body := StaticBody3D.new()
+	parent.add_child(body)
+	body.position = p
+	body.collision_layer = layer
+	business._box(body,Vector3.ZERO,size,color)
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+
+func _enter_cell() -> void:
+	_save_phase("cell")
+	business.close()
+	party.marker.hide()
+	if is_instance_valid(cuffs): cuffs.queue_free()
+	if is_instance_valid(cell): cell.queue_free()
+	cell = Node3D.new()
+	add_child(cell)
+	cell.position = CELL
+	var wall := Color("#92928a")
+	_solid(cell,Vector3(0,-.1,0),Vector3(8,.2,6),Color("#777b76"),2)
+	_solid(cell,Vector3(0,3.1,0),Vector3(8,.2,6),wall)
+	for x in [-3.9,3.9]:
+		_solid(cell,Vector3(float(x),1.5,0),Vector3(.2,3,6),wall)
+	_solid(cell,Vector3(0,1.5,-2.9),Vector3(8,3,.2),wall)
+	for i in range(26):
+		_solid(cell,Vector3(-3.8+float(i)*.30,1.5,2.85),Vector3(.055,3,.055),Color("#4b5151"))
+	for y in [.20,1.2,2.75]:
+		_solid(cell,Vector3(0,float(y),2.85),Vector3(8,.06,.06),Color("#4b5151"))
+	_solid(cell,Vector3(-1.7,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
+	_solid(cell,Vector3(1.8,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
+	var light := OmniLight3D.new()
+	cell.add_child(light)
+	light.position = Vector3(0,2.75,0)
+	light.omni_range = 10.0
+	light.light_energy = 1.0
+	business._label(cell,"4TA UNIDAD · CALABOZO",Vector3(0,2.5,-2.73))
+	game.player.global_position = CELL+Vector3(0,.86,1.0)
+	game.player.velocity = Vector3.ZERO
+	game.first_person = true
+	game._apply_camera_mode()
+	game._update_visual_lighting(true)
+	_spawn(CELL+Vector3(1.8,0,-.85))
+	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
+
+func _sleep() -> void:
+	if phase()!="cell": return
+	var life = business.life
+	var duration: float = fposmod(7.0*60.0-float(life.state.minutes),1440.0)
+	if duration<60.0: duration += 1440.0
+	game.garage._advance_home_sleep(duration)
+	life.advance_sleep_economy(duration)
+	life.advance_game_minutes(duration)
+	life.state.fatigue = maxf(0.0,float(life.state.fatigue)-35.0)
+	life.state.party_alcohol = 0.0
+	_save_phase("release")
+	business.close()
+	_release_scene()
+
+func _release_scene() -> void:
+	if is_instance_valid(cell): cell.queue_free()
+	cell = null
+	var at := _point("night_station")
+	game.player.global_position = at+Vector3.UP*.86
+	game.player.velocity = Vector3.ZERO
+	_actor_near(at)
+	_mark(at,"Salida · Cuarta Unidad")
+	game._update_visual_lighting(true)
+	business._notify("7:00 AM · Los agentes los dejan salir.")
+
+func _farewell() -> void:
+	_dialog("Daniel","¡Por fin, caballo! Tremenda noche. Coge un taxi y vete pa' tu casa a descansar. Cuídate, mi hermano.","Nos vemos, mano.",_go_home)
+
+func _go_home() -> void:
+	if phase()!="release": return
+	# Daniel covers the return fare if necessary; paid only once.
+	if not bool(state.get("night_taxi_help",false)):
+		var help := maxi(0,TAXI_ALLOWANCE-int(business.ledger.cash))
+		business.ledger.cash += help
+		state.night_taxi_help = true
+		if help>0: business.ledger.add_message("Daniel","Te dejé %d CUP para el taxi." % help)
+	_save_phase("taxi")
+	business.close()
+	var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
+	_mark(home,"Mi casa")
+	business._notify("Busca un taxi y selecciona tu casa como destino.")
+
+func _complete() -> void:
+	if phase()!="taxi" or int(state.stage)!=2: return
+	state.stage = 3
+	state.night_phase = "done"
+	state.completed_at = float(business.life.state.day)*1440.0+float(business.life.state.minutes)
+	business.ledger.change_reputation("Daniel",10)
+	business.ledger.add_message("Daniel","Descansa, mano. Nos vemos pronto.")
+	party.marker.hide()
+	if is_instance_valid(actor): actor.queue_free()
+	party._save()
+	business.show_mission_reward("Una noche que no olvidarás","Amistad recuperada")
+
+func tick(delta: float) -> void:
+	if not active(): return
+	if not restored:
+		restored = true
+		match phase():
+			"cafe":
+				_actor_near(party._house())
+				_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
+			"return":
+				_actor_near(_point("night_cafe_entry"))
+				_make_bottle()
+				_mark(party._house(),"Casa de Daniel")
+			"police","patrol":
+				var stop := _point("night_stop")
+				if stop.is_finite(): game.player.global_position = stop+Vector3.UP*.86
+				_police_scene()
+				if phase()=="patrol": _show_cuffs()
+			"station": _arrive_station()
+			"cell": _enter_cell()
+			"release": _release_scene()
+			"taxi":
+				_mark(Vector3(world.garage_home_site.get("door",world.home_spawn)),"Mi casa")
+	elapsed += delta
+	if locked():
+		ride_elapsed += delta
+		game.player.global_position = patrol.global_position+Vector3.UP*.8
+		if game.incidents._drive_trip(patrol_trip,delta) or ride_elapsed>180.0:
+			_arrive_station()
+		return
+	if business.modal_open(): return
+	match phase():
+		"cafe": _lead(delta,_point("night_cafe_entry"))
+		"return":
+			_lead(delta,party._house())
+			if _near(party._house(),10.0): _stop()
+		"police","patrol":
+			if is_instance_valid(officer): officer.animate(delta,false)
+		"cell":
+			if is_instance_valid(actor): actor.animate(delta,false)
+		"taxi":
+			if game.taxi_riding:
+				if not bool(state.get("night_taxi_taken",false)):
+					state.night_taxi_taken = true
+					party._save()
+			elif bool(state.get("night_taxi_taken",false)):
+				var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
+				if _near(home,18.0) or game.garage.inside: _complete()
