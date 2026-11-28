@@ -33,6 +33,7 @@ var lead_path := PackedVector3Array()
 var lead_index := 0
 var lead_goal := Vector3.INF
 var lead_last_detour := Vector3.INF
+var lead_logged := false
 
 func setup(host) -> void:
 	party = host
@@ -88,6 +89,9 @@ func _spawn(p: Vector3) -> void:
 		business._label(actor,"Daniel",Vector3(0,2.05,0))
 	actor.global_position = p
 	actor.show()
+	lead_path = PackedVector3Array()
+	lead_index = 0
+	lead_retry = 0.0
 
 func _actor_near(p: Vector3) -> bool:
 	if not p.is_finite(): return false
@@ -98,12 +102,12 @@ func _actor_near(p: Vector3) -> bool:
 		for i in range(12):
 			var angle := float(i)*TAU/12.0
 			var candidate := p+Vector3(cos(angle),0,sin(angle))*float(radius)
-			var ground: Vector3 = game.yordi_mission._ground(candidate)
+			var ground: Vector3 = _lead_ground(candidate)
 			if not ground.is_finite(): continue
 			if ground.distance_to(player_at)<1.15: continue
 			if not world.pedestrian_space_clear(actor,ground,.7,false): continue
 			var score := ground.distance_to(p)
-			if world.pedestrian_segment_clear(p,ground): score -= 3.0
+			if _lead_clear(p,ground): score -= 3.0
 			if score<best_score:
 				best = ground
 				best_score = score
@@ -136,7 +140,7 @@ func _lead(delta: float,target: Vector3) -> void:
 	if actor.global_position.distance_to(player_at)>12.0 and not world.street_geometry.point_on_road(actor.global_position):
 		actor.animate(delta,false)
 		return
-	if actor.global_position.distance_to(target)<1.4:
+	if actor.global_position.distance_to(target)<2.2:
 		actor.animate(delta,false)
 		return
 	if not lead_goal.is_finite() or lead_goal.distance_to(target)>.25:
@@ -150,12 +154,16 @@ func _lead(delta: float,target: Vector3) -> void:
 			actor.animate(delta,false)
 			return
 		lead_path = _plan_lead(actor.global_position,target,player_at)
+		if not lead_path.is_empty() and not lead_logged:
+			lead_logged = true
+			print("MyCity Daniel: ruta activa, puntos=",lead_path.size()," | origen=",actor.global_position," | destino=",target)
 		lead_index = 0
 		lead_retry = 1.0
 		if lead_path.is_empty():
 			lead_still += 1.0
 			actor.animate(delta,false)
 			if lead_still>=5.0 and not lead_notice:
+				print("MyCity Daniel: sin ruta | actor=",actor.global_position," | destino=",target," | jugador=",player_at," | grafo=",game.monte_pedestrians.initialized)
 				lead_notice = true
 				business._notify("Daniel está buscando paso. Deja libre la acera; el destino está marcado.")
 			return
@@ -171,7 +179,7 @@ func _lead(delta: float,target: Vector3) -> void:
 	if step.distance_to(player_at)<.85 and step.distance_to(player_at)<before.distance_to(player_at):
 		actor.animate(delta,false)
 		lead_still += delta
-	elif world.pedestrian_segment_clear(before,step) and world.pedestrian_space_clear(actor,step,.52):
+	elif _lead_clear(before,step) and world.pedestrian_space_clear(actor,step,.52):
 		actor.remove_meta("conversation_until")
 		actor.walk_to(next,delta,1.8)
 		lead_still = 0.0
@@ -180,6 +188,7 @@ func _lead(delta: float,target: Vector3) -> void:
 		actor.animate(delta,false)
 		lead_still += delta
 	if lead_still>=1.5:
+		game.monte_pedestrians.yield_to_runner(actor,next)
 		lead_path = PackedVector3Array()
 		lead_index = 0
 		lead_retry = 0.0
@@ -190,13 +199,20 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 	for radius in [0.0,.8,1.4,2.2]:
 		for i in range(1 if float(radius)==0.0 else 8):
 			var angle := float(i)*TAU/8.0
-			var p: Vector3 = game.yordi_mission._ground(target+Vector3(cos(angle),0,sin(angle))*float(radius))
+			var p: Vector3 = _lead_ground(target+Vector3(cos(angle),0,sin(angle))*float(radius))
 			if not p.is_finite() or p.distance_to(player_at)<.85: continue
 			goals.append(p)
 		if goals.size()>=5: break
-	if goals.is_empty(): return PackedVector3Array()
+	if goals.is_empty():
+		# A storefront entrance can be above a layer-1 porch or near the curb.
+		for radius in [3.0,4.5,6.0]:
+			for i in range(12):
+				var angle := float(i)*TAU/12.0
+				var p := _lead_ground(target+Vector3(cos(angle),0,sin(angle))*float(radius),false)
+				if p.is_finite(): goals.append(p)
+			if not goals.is_empty(): break
 	for goal in goals:
-		if world.pedestrian_segment_clear(start,goal): return PackedVector3Array([goal])
+		if _lead_clear(start,goal) and _lead_avoids_player(start,goal,player_at): return PackedVector3Array([goal])
 	var router = game.monte_pedestrians
 	if router.initialized:
 		# Try several reachable nodes instead of trusting only the closest
@@ -206,7 +222,7 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 		for id in router._near_ids(start,10.0):
 			var node: Vector3 = graph.get_point_position(int(id))
 			if graph.get_point_connections(int(id)).is_empty(): continue
-			if not world.pedestrian_segment_clear(start,node): continue
+			if not _lead_clear(start,node) or not _lead_avoids_player(start,node,player_at): continue
 			starts.append({"id":int(id),"d":start.distance_to(node)})
 		starts.sort_custom(func(a,b): return float(a.d)<float(b.d))
 		var ends: Array = []
@@ -214,7 +230,7 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 			for id in router._near_ids(goal,9.0):
 				var node: Vector3 = graph.get_point_position(int(id))
 				if graph.get_point_connections(int(id)).is_empty(): continue
-				if not world.pedestrian_segment_clear(node,goal): continue
+				if not _lead_clear(node,goal): continue
 				ends.append({"id":int(id),"p":goal,"d":node.distance_to(goal)+goal.distance_to(target)})
 		ends.sort_custom(func(a,b): return float(a.d)<float(b.d))
 		for s in starts.slice(0,8):
@@ -225,6 +241,8 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 				return path
 	# A real local detour, retained until the NPC reaches its end.
 	# Prefer points that open a path to the public graph and toward the goal.
+	var local := _lead_local_route(start,target,player_at)
+	if not local.is_empty(): return local
 	var best := Vector3.INF
 	var best_score := INF
 	var forward := target-start
@@ -233,9 +251,9 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 	for radius in [2.0,3.5,5.0]:
 		for angle in [0.0,.5,-.5,1.0,-1.0,PI*.5,-PI*.5,2.2,-2.2,PI]:
 			var sample := start+forward.normalized().rotated(Vector3.UP,float(angle))*float(radius)
-			var p: Vector3 = game.yordi_mission._ground(sample,false)
+			var p: Vector3 = _lead_ground(sample,false)
 			if not p.is_finite() or p.distance_to(player_at)<.85: continue
-			if not world.pedestrian_segment_clear(start,p) or not world.pedestrian_space_clear(actor,p,.65): continue
+			if not _lead_clear(start,p) or not _lead_avoids_player(start,p,player_at) or not world.pedestrian_space_clear(actor,p,.65): continue
 			var score := p.distance_to(target)+start.distance_to(p)*.15
 			if lead_last_detour.is_finite() and p.distance_to(lead_last_detour)<1.5: score += 12.0
 			if router.initialized and router._nearest(p,7.0)>=0: score -= 4.0
@@ -246,6 +264,93 @@ func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVect
 		lead_last_detour = start
 		return PackedVector3Array([best])
 	return PackedVector3Array()
+
+# Use the same walkable ground layers as the city pedestrian graph.
+# The protagonist's collider must not invalidate an entire planned route.
+var lead_capsule := CapsuleShape3D.new()
+
+func _lead_ground(at: Vector3,sidewalk: bool=true) -> Vector3:
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(at.x,.58,at.z),Vector3(at.x,-.45,at.z),1|2)
+	ray.exclude = [game.player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty() or hit.normal.y<.65: return Vector3.INF
+	var p: Vector3 = hit.position
+	if p.y>.27: return Vector3.INF
+	p.y += .025
+	if sidewalk and world.street_geometry.point_on_road(p): return Vector3.INF
+	if not _lead_clear(p,p): return Vector3.INF
+	return p
+
+func _lead_clear(a: Vector3,b: Vector3) -> bool:
+	lead_capsule.radius = .22
+	lead_capsule.height = 1.50
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = lead_capsule
+	q.collision_mask = 1|4|8|16
+	q.exclude = [game.player.get_rid()]
+	q.transform = Transform3D(Basis.IDENTITY,a+Vector3.UP*.93)
+	var start_hits := space.intersect_shape(q,1)
+	q.transform = Transform3D(Basis.IDENTITY,b+Vector3.UP*.93)
+	if not space.intersect_shape(q,1).is_empty(): return false
+	if a.distance_squared_to(b)<.0001: return start_hits.is_empty()
+	if not start_hits.is_empty(): return false
+	q.transform = Transform3D(Basis.IDENTITY,a+Vector3.UP*.93)
+	q.motion = b-a
+	var fraction := space.cast_motion(q)
+	return fraction.size()>=2 and fraction[0]>=.995
+
+func _lead_avoids_player(a: Vector3,b: Vector3,p: Vector3) -> bool:
+	var flat := Vector3(p.x,a.y,p.z)
+	var end := Vector3(b.x,a.y,b.z)
+	var closest := Geometry3D.get_closest_point_to_segment(flat,a,end) if a.distance_squared_to(end)>.001 else a
+	if closest.distance_to(flat)>=.78: return true
+	# Allow walking away from the player when already too close.
+	return end.distance_to(flat)>a.distance_to(flat)+.25 and closest.distance_to(flat)>=a.distance_to(flat)-.04
+
+# Small bounded search around the porch/column when the city graph cannot
+# connect the doorstep. Each edge is physically checked before it is used.
+func _lead_local_route(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVector3Array:
+	var queue: Array[Vector2i] = [Vector2i.ZERO]
+	var positions: Dictionary = {Vector2i.ZERO:start}
+	var parent: Dictionary = {}
+	var tried: Dictionary = {Vector2i.ZERO:true}
+	var best := Vector2i.ZERO
+	var best_score := start.distance_to(target)
+	var index := 0
+	while index<queue.size() and index<180:
+		var key: Vector2i = queue[index]
+		index += 1
+		var here: Vector3 = positions[key]
+		for offset in [Vector2i(1,0),Vector2i(-1,0),Vector2i(0,1),Vector2i(0,-1),Vector2i(1,1),Vector2i(-1,1),Vector2i(1,-1),Vector2i(-1,-1)]:
+			var next: Vector2i = key+offset
+			if abs(next.x)>7 or abs(next.y)>7 or positions.has(next): continue
+			var p: Vector3
+			if tried.has(next):
+				p = tried[next] if tried[next] is Vector3 else Vector3.INF
+			else:
+				p = _lead_ground(start+Vector3(float(next.x)*.8,0,float(next.y)*.8),false)
+				tried[next] = p
+			if not p.is_finite(): continue
+			if not _lead_avoids_player(here,p,player_at) or not _lead_clear(here,p): continue
+			positions[next] = p
+			parent[next] = key
+			queue.append(next)
+			var score := p.distance_to(target)
+			if world.street_geometry.point_on_road(p): score += 1.0
+			if lead_last_detour.is_finite() and p.distance_to(lead_last_detour)<1.5: score += 8.0
+			if score<best_score-.2:
+				best = next
+				best_score = score
+		if best_score<start.distance_to(target)-3.0: break
+	if best==Vector2i.ZERO: return PackedVector3Array()
+	var route := PackedVector3Array()
+	var cursor := best
+	while cursor!=Vector2i.ZERO:
+		route.insert(0,Vector3(positions[cursor]))
+		cursor = parent[cursor]
+	lead_last_detour = start
+	return route
 
 func _dialog(title: String,body: String,next: String,callback: Callable) -> void:
 	business._open(title,body)
