@@ -11,21 +11,21 @@ const OIL := Vector3(-5.38,110.86,-.65)
 const KITCHEN_AISLE := [Vector3(-2.35,110,1.0),Vector3(-5.15,110,1.0)]
 const TABLE_ROOM := Vector3(60,110,0)
 const LINES := [
-	["Tú","Déjame ponerme a limpiar un poco esta casa mientras Dairon viene.",4.4],
-	["Dairon","Mi socio, vendí todo. Aquí tienes tu plata.",3.0],
+	["Tú","Déjame ponerme a limpiar un poco esta casa mientras Albertico viene.",4.4],
+	["Albertico","Mi socio, vendí todo. Aquí tienes tu plata.",3.0],
 	["Tú","Coño, asere, tremenda ayuda.",2.1],
-	["Dairon","Oye, yo conozco una MIPYME donde podemos comprar mercancía y revenderla.",4.8],
+	["Albertico","Oye, yo conozco una MIPYME donde podemos comprar mercancía y revenderla.",4.8],
 	["Tú","¿Y eso deja algo?",1.6],
-	["Dairon","Claro, caballo. Vamos pa' allá.",2.4],
+	["Albertico","Claro, caballo. Vamos pa' allá.",2.4],
 	["Vendedor","Buen día, ¿en qué te puedo ayudar?",2.5],
 	["Tú","Mira, tengo esto. ¿Qué puedo comprar pa' empezar a invertir?",3.8],
 	["Vendedor","Mmm... a ver... Sí, llévate una caja de pollo, cien huevos y diez pomos de aceite. Eso es lo que más se vende.",7.0],
-	["Dairon","Vamos a guardar esto en tu casa y después buscamos una mesa que tengo en la mía.",5.0],
-	["Dairon","Ven, sígueme.",1.3],
-	["Dairon","Te voy a avisar cuando se me esté acabando algo, pa' tener siempre mercancía.",4.6],
+	["Albertico","Vamos a guardar esto en tu casa y después buscamos una mesa que tengo en la mía.",5.0],
+	["Albertico","Ven, sígueme.",1.3],
+	["Albertico","Te voy a avisar cuando se me esté acabando algo, pa' tener siempre mercancía.",4.6],
 	["Tú","Dale, está bien. Vamos a ver si esto camina.",3.0],
 	["Tú","Ah, mira, hazme un favor. Hoy viene un taxista a buscar este dinero. Es que tengo que ir a un lugar ahora.",6.5],
-	["Dairon","Dale, mi hermano. Nos vemos.",2.1]
+	["Albertico","Dale, mi hermano. Nos vemos.",2.1]
 ]
 var story
 var game
@@ -203,9 +203,6 @@ func _say(i: int) -> void:
 	story.voice.stop()
 	speech_left = float(item[2])+.35
 	var path := "res://audio/chapter1/investment_%02d.mp3" % (i+1)
-	# Dairon has his own new takes; the first protagonist line names him.
-	if String(item[0])=="Dairon" or i==0:
-		path = "res://audio/chapter1/dairon/investment_%02d.mp3" % (i+1)
 	var audio: AudioStreamMP3
 	if FileAccess.file_exists(path): audio = AudioStreamMP3.load_from_file(path)
 	elif ResourceLoader.exists(path): audio = load(path) as AudioStreamMP3
