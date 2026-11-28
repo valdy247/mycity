@@ -13,6 +13,12 @@ var ride_finished := false
 var ride_line := -1
 var cell_gate: Node3D
 var cell_guard: Person
+var reception_room: Node3D
+var reception_guard: Person
+var reception_door: Node3D
+var reception_front: Node3D
+var corridor_door: Node3D
+var kiko_seated := false
 var replay_full := false
 var station_access: Dictionary = {}
 var station_exit := Vector3.INF
@@ -663,9 +669,7 @@ func action() -> String:
 		"patrol":
 			if not is_instance_valid(patrol) or _near(patrol.global_position,5.0): return "[E] Subir a la patrulla"
 		"station": return ""
-		"reception":
-			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Hablar con el agente"
-			return "[E] Acércate al mostrador"
+		"reception": return ""
 		"cell":
 			if _near(CELL+KIKO_SPOT,1.65): return "[E] Hablar con Kiko"
 			if _near(CELL+CELL_TOILET,1.05): return "[E] Usar el baño"
@@ -673,9 +677,7 @@ func action() -> String:
 			if _near(CELL+CELL_BED,1.65): return "[E] Descansar hasta mañana" if kiko.met() else "[E] Habla primero con Kiko"
 			if _near(CELL+Vector3(1.8,0,-.85),1.65): return "[E] Conversar con Daniel"
 			return "[E] Ver indicaciones del calabozo"
-		"processing":
-			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Recuperar pertenencias y salir"
-			return "[E] Acércate al mostrador"
+		"processing": return ""
 		"release":
 			if _near(_point("night_station"),6.0): return "[E] Hablar con Daniel"
 		"taxi":
@@ -694,12 +696,14 @@ func interact() -> bool:
 			party.speak_guest("Aquí tienes la botella.")
 			_dialog(String(state.night_cafe_name),body,"Comprar · %d CUP" % cost,_buy.bind(cost))
 		"patrol": _begin_escort()
-		"reception":
-			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0):
-				_dialog("Recepción","Agente: Vamos a comprobar sus datos. Por ahora tendrán que esperar en el calabozo. Sus pertenencias quedan aquí.","Ir al calabozo",_enter_cell.bind(true))
-			else: business._notify("Acércate al mostrador del agente.")
 		"cell":
-			if _near(CELL+KIKO_SPOT,1.65): kiko.cell_dialog(kiko_cell)
+			if _near(CELL+KIKO_SPOT,1.65):
+				if kiko_seated and is_instance_valid(kiko_cell):
+					kiko_seated = false
+					kiko_cell.position = KIKO_SPOT
+					for leg in kiko_cell.limbs: leg.rotation.x = 0.0
+					for knee in kiko_cell.knees: knee.rotation.x = 0.0
+				kiko.cell_dialog(kiko_cell)
 			elif _near(CELL+CELL_TOILET,1.05): _cell_bath(false)
 			elif _near(CELL+CELL_SINK,1.05): _cell_bath(true)
 			elif _near(CELL+CELL_BED,1.65):
@@ -711,10 +715,6 @@ func interact() -> bool:
 				_dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
 			else:
 				_dialog("Calabozo","La litera izquierda es tuya. Daniel está junto a la otra. El baño y el lavamanos están a la derecha.","Entendido",business.close)
-		"processing":
-			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0):
-				_dialog("Recepción","Agente: Ya comprobamos sus datos. Pueden retirarse. Aquí tienen sus pertenencias. Procuren llevar sus documentos.","Salir de la unidad",_finish_processing)
-			else: business._notify("Acércate al mostrador del agente.")
 		"release": _farewell()
 		"taxi": _return_taxi_trip()
 	return true
@@ -1426,49 +1426,110 @@ func _station_escort() -> void:
 			await _player_walk(target,1.6)
 	await _fade_to(1.0,.45)
 	_clear_patrol()
-	_enter_reception()
+	_enter_reception(false,false,true)
 	await _fade_to(0.0,.55)
 	sequence_busy = false
+	_reception_sequence(false,true)
 
-func _enter_reception(processing: bool = false) -> void:
-	_save_phase("processing" if processing else "reception")
-	business.close()
-	party.marker.hide()
-	if is_instance_valid(cell): cell.queue_free()
-	cell = Node3D.new()
-	add_child(cell)
-	cell.position = CELL+Vector3(0,0,15)
+func _hinged_door(parent: Node3D,at: Vector3,paint: Color) -> Node3D:
+	var hinge := Node3D.new()
+	parent.add_child(hinge)
+	hinge.position = at
+	_solid(hinge,Vector3(.76,1.07,0),Vector3(1.52,2.14,.09),paint)
+	business._box(hinge,Vector3(1.31,1.03,.075),Vector3(.17,.045,.06),Color("#a6aaa6"))
+	business._box(hinge,Vector3(1.31,1.03,-.075),Vector3(.17,.045,.06),Color("#a6aaa6"))
+	return hinge
+
+func _swing_door(door_node: Node3D,angle: float) -> void:
+	if not is_instance_valid(door_node): return
+	_cue("keys")
+	var swing := create_tween()
+	swing.tween_property(door_node,"rotation:y",angle,.65)
+	await swing.finished
+	_cue("door")
+
+func _build_reception() -> void:
+	if is_instance_valid(reception_room): return
+	var room := Node3D.new()
+	add_child(room)
+	reception_room = room
+	room.position = CELL+Vector3(0,0,15)
 	var wall := Color("#b9b9ac")
-	_solid(cell,Vector3(0,-.1,0),Vector3(8,.2,8),Color("#777b76"),2)
-	_solid(cell,Vector3(0,3.1,0),Vector3(8,.2,8),wall)
-	for x in [-3.9,3.9]: _solid(cell,Vector3(float(x),1.5,0),Vector3(.2,3,8),wall)
-	for z in [-3.9,3.9]: _solid(cell,Vector3(0,1.5,float(z)),Vector3(8,3,.2),wall)
-	_solid(cell,Vector3(1.6,.55,-1.5),Vector3(2.5,1.10,.8),Color("#6c6f65"))
-	_solid(cell,Vector3(-3.2,1.1,-2.8),Vector3(.75,2.2,.65),Color("#77796f"))
+	_solid(room,Vector3(0,-.1,0),Vector3(8,.2,8),Color("#777b76"),2)
+	_solid(room,Vector3(0,3.1,0),Vector3(8,.2,8),wall)
+	for x in [-3.9,3.9]: _solid(room,Vector3(float(x),1.5,0),Vector3(.2,3,8),wall)
+	for z in [-3.9,3.9]:
+		for x in [-2.4,2.4]:
+			_solid(room,Vector3(float(x),1.5,float(z)),Vector3(3.2,3,.2),wall)
+		_solid(room,Vector3(0,2.65,float(z)),Vector3(1.6,.7,.2),wall)
+	reception_door = _hinged_door(room,Vector3(-.76,0,-3.9),Color("#4b555c"))
+	reception_front = _hinged_door(room,Vector3(-.76,0,3.9),Color("#59696b"))
+	_solid(room,Vector3(0,-.1,4.8),Vector3(2.8,.2,2.0),Color("#777b76"),2)
+	_solid(room,Vector3(0,3.1,4.8),Vector3(2.8,.2,2.0),wall)
+	for x in [-1.4,1.4]: _solid(room,Vector3(float(x),1.5,4.8),Vector3(.2,3,2.0),wall)
+	_solid(room,Vector3(0,1.5,5.8),Vector3(2.8,3,.2),wall)
+	_solid(room,Vector3(1.6,.55,-1.5),Vector3(2.5,1.10,.8),Color("#6c6f65"))
+	_solid(room,Vector3(-3.2,1.1,-2.8),Vector3(.75,2.2,.65),Color("#77796f"))
 	for y in [.5,1.0,1.5,2.0]:
-		business._box(cell,Vector3(-3.2,float(y),-2.46),Vector3(.64,.025,.025),Color("#444b48"))
-		business._box(cell,Vector3(-3.2,float(y)+.15,-2.44),Vector3(.14,.035,.04),Color("#b2b4ab"))
+		business._box(room,Vector3(-3.2,float(y),-2.46),Vector3(.64,.025,.025),Color("#444b48"))
+		business._box(room,Vector3(-3.2,float(y)+.15,-2.44),Vector3(.14,.035,.04),Color("#b2b4ab"))
 	for x in [1.15,1.55,1.95]:
-		business._box(cell,Vector3(float(x),1.12,-1.45),Vector3(.24,.025,.32),Color("#d4cfb8"))
-	business._box(cell,Vector3(2.45,1.17,-1.55),Vector3(.27,.13,.20),Color("#343b39"))
-	business._box(cell,Vector3(2.45,1.26,-1.55),Vector3(.29,.06,.08),Color("#222a28"))
-	business._box(cell,Vector3(0,2.93,0),Vector3(1.7,.08,.19),Color("#dddccc"))
-	_solid(cell,Vector3(-2.1,1.05,-3.72),Vector3(1.1,2.1,.12),Color("#4b555c"))
-	business._label(cell,"CUARTA UNIDAD · RECEPCIÓN",Vector3(0,2.5,-3.7))
+		business._box(room,Vector3(float(x),1.12,-1.45),Vector3(.24,.025,.32),Color("#d4cfb8"))
+	business._box(room,Vector3(2.45,1.17,-1.55),Vector3(.27,.13,.20),Color("#343b39"))
+	business._box(room,Vector3(2.45,1.26,-1.55),Vector3(.29,.06,.08),Color("#222a28"))
+	business._box(room,Vector3(0,2.93,0),Vector3(1.7,.08,.19),Color("#dddccc"))
 	var light := OmniLight3D.new()
-	cell.add_child(light)
+	room.add_child(light)
 	light.position = Vector3(0,2.7,0)
 	light.omni_range = 10.0
 	light.light_energy = 1.0
-	var guard := _uniform(cell,900)
+	var guard := _uniform(room,900)
+	reception_guard = guard
 	guard.remove_from_group("social_people")
 	guard.remove_from_group("pedestrian_spacing")
 	guard.position = Vector3(1.6,0,-2.2)
 	guard.rotation.y = 0.0
-	business._label(cell,"ATENCIÓN",Vector3(1.6,1.45,-1.03))
-	_place_indoor(cell.global_position+Vector3(0,.86,2.5))
-	_spawn(cell.global_position+Vector3(-1.5,0,.7))
-	business._notify("Por la mañana · Habla con el agente para salir." if processing else "Acércate al mostrador del agente.")
+
+func _enter_reception(processing: bool = false,keep_position: bool = false,entry: bool = false) -> void:
+	_save_phase("processing" if processing else "reception")
+	business.close()
+	party.marker.hide()
+	if is_instance_valid(cell) and cell!=reception_room: cell.queue_free()
+	_build_reception()
+	cell = reception_room
+	if not keep_position:
+		_place_indoor(reception_room.global_position+Vector3(0,.86,4.7 if entry else 2.5))
+		_spawn(reception_room.global_position+Vector3(.6,0,5.1) if entry else reception_room.global_position+Vector3(-1.5,0,.7))
+	_play_ambient("fan")
+	business._notify("Por la mañana · Recupera tus pertenencias." if processing else "Recepción de la Cuarta Unidad.")
+
+func _reception_sequence(processing: bool,entry: bool = false) -> void:
+	if sequence_busy or not is_instance_valid(reception_room): return
+	sequence_busy = true
+	var room_at := reception_room.global_position
+	if entry:
+		_look_at_point(room_at+Vector3(0,1,3.9))
+		await _swing_door(reception_front,-PI*.5)
+		_walk_scene(actor,room_at+Vector3(.5,0,2.45),1.4)
+		await _player_walk(room_at+Vector3(0,0,2.1),1.4)
+		await _swing_door(reception_front,0.0)
+	_walk_scene(actor,room_at+Vector3(-.6,0,.25),1.4)
+	await _player_walk(room_at+Vector3(.9,0,.05),1.4)
+	if is_instance_valid(reception_guard): _look_at_point(reception_guard.global_position)
+	var lines: Array[String] = ["Agente: Ya comprobamos sus datos. Pueden retirarse.","Agente: Aquí tienen sus pertenencias. Procuren llevar sus documentos."] if processing else ["Agente: Nombres y apellidos, por favor.","Agente: Vamos a comprobar sus datos.","Agente: Sus pertenencias quedan aquí hasta mañana.","Agente: Acompáñenme al calabozo."]
+	for line in lines:
+		business._notify(line)
+		await get_tree().create_timer(2.65).timeout
+	if processing:
+		_walk_scene(actor,room_at+Vector3(.6,0,2.6),1.5)
+		await _player_walk(room_at+Vector3(0,0,2.6),1.5)
+		await _swing_door(reception_front,-PI*.5)
+		_walk_scene(actor,room_at+Vector3(.5,0,4.7),1.2)
+		await _player_walk(room_at+Vector3(0,0,4.7),1.2)
+		_finish_processing()
+	else:
+		sequence_busy = false
+		_enter_cell(true)
 
 func _enter_cell(escorted: bool = false) -> void:
 	_save_phase("cell")
@@ -1477,7 +1538,8 @@ func _enter_cell(escorted: bool = false) -> void:
 	if is_instance_valid(cuffs): cuffs.queue_free()
 	cuffs = null
 	_clear_daniel_cuffs()
-	if is_instance_valid(cell): cell.queue_free()
+	if is_instance_valid(cell) and cell!=reception_room: cell.queue_free()
+	_build_reception()
 	cell = Node3D.new()
 	add_child(cell)
 	cell.position = CELL
@@ -1488,9 +1550,19 @@ func _enter_cell(escorted: bool = false) -> void:
 	_solid(cell,Vector3(0,3.1,1.15),Vector3(8,.2,8.3),wall)
 	for x in [-3.9,3.9]:
 		_solid(cell,Vector3(float(x),1.5,1.15),Vector3(.2,3,8.3),wall)
-	_solid(cell,Vector3(0,1.5,5.2),Vector3(8,3,.2),Color("#84877f"))
-	business._box(cell,Vector3(0,1.1,5.08),Vector3(1.15,2.2,.06),Color("#4c5354"))
-	business._label(cell,"PASILLO · PNR",Vector3(0,2.45,5.04))
+	for x in [-2.4,2.4]:
+		_solid(cell,Vector3(float(x),1.5,5.2),Vector3(3.2,3,.2),Color("#84877f"))
+	_solid(cell,Vector3(0,2.65,5.2),Vector3(1.6,.7,.2),wall)
+	corridor_door = _hinged_door(cell,Vector3(-.76,0,5.2),Color("#4b555c"))
+	_solid(cell,Vector3(0,-.1,8.15),Vector3(2.7,.2,6.1),Color("#777b76"),2)
+	_solid(cell,Vector3(0,3.1,8.15),Vector3(2.7,.2,6.1),wall)
+	for x in [-1.35,1.35]: _solid(cell,Vector3(float(x),1.5,8.15),Vector3(.2,3,6.1),wall)
+	var hall_light := OmniLight3D.new()
+	cell.add_child(hall_light)
+	hall_light.position = Vector3(0,2.7,8.15)
+	hall_light.omni_range = 6.5
+	hall_light.light_energy = .85
+	business._box(cell,Vector3(0,2.94,8.15),Vector3(.19,.08,1.35),Color("#dddccc"))
 	_solid(cell,Vector3(0,1.5,-2.9),Vector3(8,3,.2),wall)
 	for i in range(26):
 		var x := -3.8+float(i)*.30
@@ -1530,23 +1602,28 @@ func _enter_cell(escorted: bool = false) -> void:
 		for dx in [-1.05,1.05]: _solid(cell,Vector3(float(x)+float(dx),.13,-1.5),Vector3(.12,.26,.65),Color("#555b59"))
 		business._box(cell,Vector3(float(x),.52,-1.5),Vector3(2.45,.08,.69),Color("#85877c"))
 		business._box(cell,Vector3(float(x)-.91,.59,-1.5),Vector3(.40,.09,.57),Color("#aaa99c"))
-	business._label(cell,"TU LITERA",Vector3(-1.7,1.16,-1.65))
 	_build_cell_bath()
 	var light := OmniLight3D.new()
 	cell.add_child(light)
 	light.position = Vector3(0,2.75,0)
 	light.omni_range = 10.0
 	light.light_energy = 1.0
-	business._label(cell,"4TA UNIDAD · CALABOZO",Vector3(0,2.5,-2.73))
-	_place_indoor(CELL+CELL_SPAWN)
-	_spawn(CELL+Vector3(1.8,0,-.85))
+	if not escorted:
+		_place_indoor(CELL+CELL_SPAWN)
+		_spawn(CELL+Vector3(1.8,0,-.85))
+	elif not is_instance_valid(actor): _spawn(reception_room.global_position+Vector3(-.6,0,.25))
 	kiko_cell = Person.new()
 	cell.add_child(kiko_cell)
 	kiko_cell.setup(942)
 	kiko_cell.remove_from_group("social_people")
 	kiko_cell.remove_from_group("pedestrian_spacing")
-	kiko_cell.position = KIKO_SPOT
+	_solid(cell,Vector3(-3.25,.34,1.55),Vector3(.7,.2,1.7),Color("#666762"))
+	_solid(cell,Vector3(-3.25,.12,1.55),Vector3(.4,.24,1.4),Color("#555b59"))
+	kiko_cell.position = KIKO_SPOT+Vector3(-.3,-.35,0)
 	kiko_cell.rotation.y = PI*.5
+	kiko_seated = true
+	for leg in kiko_cell.limbs: leg.rotation.x = -1.45
+	for knee in kiko_cell.knees: knee.rotation.x = 1.35
 	var guard := _uniform(cell,900)
 	guard.remove_from_group("social_people")
 	guard.remove_from_group("pedestrian_spacing")
@@ -1554,11 +1631,22 @@ func _enter_cell(escorted: bool = false) -> void:
 	cell_guard = guard
 	if escorted:
 		cell_admission = true
-		game.player.global_position = CELL+Vector3(0,.86,4.25)
-		actor.global_position = CELL+Vector3(.65,0,4.6)
+		var room_at := reception_room.global_position
+		_look_at_point(reception_door.global_position)
+		_walk_scene(reception_guard,room_at+Vector3(0,0,-3.0),1.4)
+		_walk_scene(actor,room_at+Vector3(.55,0,-2.7),1.4)
+		await _player_walk(room_at+Vector3(0,0,-2.5),1.4)
+		await _swing_door(reception_door,-PI*.5)
+		_walk_scene(reception_guard,CELL+Vector3(-.55,0,6.1),3.8)
+		_walk_scene(actor,CELL+Vector3(.5,0,6.4),3.8)
+		await _player_walk(CELL+Vector3(0,0,6.5),3.8)
+		await _swing_door(corridor_door,PI*.5)
+		_walk_scene(actor,CELL+Vector3(.55,0,4.55),1.2)
+		await _player_walk(CELL+Vector3(0,0,4.25),1.2)
 		business._notify("Agente: Pasen al calabozo.")
 		_look_at_point(CELL+Vector3(0,1,1))
 		for arm in guard.arms: arm.rotation.x = -.9
+		_cue("keys")
 		var opening := create_tween()
 		opening.tween_property(gate,"rotation:y",-PI*.5,.75)
 		await opening.finished
@@ -1570,6 +1658,7 @@ func _enter_cell(escorted: bool = false) -> void:
 		_walk_scene(actor,CELL+Vector3(1.8,0,-.85),1.1)
 		var closing := create_tween()
 		closing.tween_property(gate,"rotation:y",0.0,.8)
+		_cue("door")
 		await closing.finished
 		await get_tree().create_timer(.35).timeout
 		cell_admission = false
@@ -1601,8 +1690,6 @@ func _build_cell_bath() -> void:
 	_solid(cell,Vector3(3.47,.76,1.65),Vector3(.60,.16,.57),ceramic)
 	business._box(cell,Vector3(3.46,.85,1.65),Vector3(.34,.025,.36),Color("#78837e"))
 	business._box(cell,Vector3(3.66,.96,1.65),Vector3(.14,.13,.055),Color("#929a98"))
-	business._label(cell,"BAÑO",Vector3(3.38,1.42,.15))
-	business._label(cell,"LAVAMANOS",Vector3(3.38,1.42,1.65))
 
 func _cell_bath(wash: bool) -> void:
 	if phase()!="cell": return
@@ -1646,27 +1733,49 @@ func _sleep() -> void:
 	life._update_hud()
 	sequence_busy = true
 	business.close()
+	_save_phase("processing")
+	var eyes := create_tween()
+	eyes.tween_property(game.pivot,"rotation:x",1.0,.6)
+	await eyes.finished
 	await _fade_to(1.0,.85)
-	await get_tree().create_timer(1.0).timeout
-	if is_instance_valid(cell_guard):
-		business._notify("7:00 AM · Agente: Levántense, pueden salir.")
-	if is_instance_valid(cell_gate): cell_gate.rotation.y = -PI*.5
+	var morning := Label.new()
+	sequence_layer.add_child(morning)
+	morning.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	morning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	morning.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	morning.text = "AL DÍA SIGUIENTE\n7:00 AM"
+	morning.add_theme_font_size_override("font_size",30)
+	morning.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	await get_tree().create_timer(1.4).timeout
+	morning.queue_free()
 	game.player.global_position = CELL+CELL_SPAWN
 	_look_at_point(CELL+Vector3(0,1,4.5))
 	await _fade_to(0.0,.7)
+	business._notify("Agente: Levántense, pueden salir.")
+	if is_instance_valid(cell_guard):
+		for arm in cell_guard.arms: arm.rotation.x = -.9
+	await _swing_door(cell_gate,-PI*.5)
+	if is_instance_valid(cell_guard):
+		for arm in cell_guard.arms: arm.rotation.x = 0.0
 	business._notify("Kiko: No se olviden de llamarme, asere.")
-	var exit_walk := create_tween()
-	exit_walk.tween_property(game.player,"global_position",CELL+Vector3(0,.86,4.2),2.0)
-	if is_instance_valid(actor): _walk_scene(actor,CELL+Vector3(.6,0,4.4),2.0)
-	await exit_walk.finished
-	await _fade_to(1.0,.45)
-	_enter_reception(true)
-	await _fade_to(0.0,.55)
+	if is_instance_valid(actor): _walk_scene(actor,CELL+Vector3(.55,0,4.2),2.0)
+	await _player_walk(CELL+Vector3(0,0,4.2),2.0)
+	await _swing_door(corridor_door,PI*.5)
+	if is_instance_valid(actor): _walk_scene(actor,CELL+Vector3(.5,0,10.0),3.6)
+	await _player_walk(CELL+Vector3(0,0,10.0),3.6)
+	await _swing_door(reception_door,-PI*.5)
+	if is_instance_valid(reception_guard): reception_guard.global_position = reception_room.global_position+Vector3(1.6,0,-2.2)
+	if is_instance_valid(actor): _walk_scene(actor,reception_room.global_position+Vector3(-.6,0,.7),2.8)
+	await _player_walk(reception_room.global_position+Vector3(0,0,.5),2.8)
+	_enter_reception(true,true)
 	sequence_busy = false
 
 func _release_scene() -> void:
-	if is_instance_valid(cell): cell.queue_free()
+	if is_instance_valid(cell) and cell!=reception_room: cell.queue_free()
+	if is_instance_valid(reception_room): reception_room.queue_free()
+	reception_room = null
 	cell = null
+	_stop_ambient()
 	var at := _point("night_station")
 	game.player.global_position = at+Vector3.UP*.86
 	game.player.velocity = Vector3.ZERO
@@ -1900,6 +2009,10 @@ func tick(delta: float) -> void:
 				_stop()
 		"station":
 			_station_escort()
+		"reception":
+			if elapsed>=.6: _reception_sequence(false)
+		"processing":
+			if elapsed>=.6: _reception_sequence(true)
 		"police":
 			_flash_patrol()
 			if is_instance_valid(officer): officer.animate(delta,false)
@@ -1911,7 +2024,7 @@ func tick(delta: float) -> void:
 			_flash_patrol()
 			if is_instance_valid(officer): officer.animate(delta,false)
 		"cell":
-			if is_instance_valid(kiko_cell): kiko_cell.animate(delta,false)
+			if is_instance_valid(kiko_cell) and not kiko_seated: kiko_cell.animate(delta,false)
 			if is_instance_valid(actor): actor.animate(delta,false)
 		"taxi":
 			if not is_instance_valid(return_taxi) and not bool(state.get("night_taxi_arrived",false)) and retry<=0.0:
