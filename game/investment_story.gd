@@ -73,6 +73,10 @@ var helper_clock := 0.0
 var waiting_clock := 0.0
 var neighbor_exit_path := PackedVector3Array()
 var neighbor_exit_index := 0
+var neighbor_route := PackedVector3Array()
+var neighbor_route_index := 0
+var neighbor_route_retry := 0.0
+var neighbor_route_blocked := 0.0
 var table: Node3D
 var carry_table := false
 var money_prop: Node3D
@@ -904,12 +908,69 @@ func _neighbor_lead(delta: float) -> void:
 	if game.garage.inside or neighbor.is_empty():
 		_wait_naturally(delta)
 		return
+	# Lead across the street with a mission-specific route. The generic
+	# pedestrian graph can be disconnected on opposite sides of a wide road.
 	var player_at: Vector3 = game.player.global_position-Vector3.UP*.86
-	if actor.global_position.distance_to(player_at)>7.0:
+	if actor.global_position.distance_to(player_at)>12.0 and not world.street_geometry.point_on_road(actor.global_position):
 		_wait_naturally(delta)
 		return
 	var destination: Vector3 = Vector3(neighbor.door)+Vector3(neighbor.normal)*1.0
-	if _follow(delta,destination,1.0): _wait_naturally(delta)
+	if actor.global_position.distance_to(destination)<1.3:
+		_wait_naturally(delta)
+		return
+	neighbor_route_retry = maxf(0.0,neighbor_route_retry-delta)
+	if neighbor_route.is_empty() or neighbor_route_index>=neighbor_route.size():
+		if neighbor_route_retry>0.0: return
+		neighbor_route_retry = 1.0
+		neighbor_route = _plan_neighbor_route(destination)
+		neighbor_route_index = 0
+		if neighbor_route.is_empty():
+			_wait_naturally(delta)
+			return
+	var before: Vector3 = actor.global_position
+	if _walk_actor_checked(neighbor_route[neighbor_route_index],delta,1.8):
+		neighbor_route_index += 1
+	if before.distance_to(actor.global_position)<.001:
+		neighbor_route_blocked += delta
+	else: neighbor_route_blocked = 0.0
+	if neighbor_route_blocked>=2.0:
+		neighbor_route = PackedVector3Array()
+		neighbor_route_blocked = 0.0
+
+func _plan_neighbor_route(destination: Vector3) -> PackedVector3Array:
+	var start: Vector3 = actor.global_position
+	var normal: Vector3 = neighbor.normal
+	var tangent := Vector3(-normal.z,0,normal.x).normalized()
+	var goal: Vector3 = game.yordi_mission._ground(destination)
+	if not goal.is_finite(): goal = game.yordi_mission._near_ground(destination,actor,2.5)
+	if not goal.is_finite(): return PackedVector3Array()
+	if world.pedestrian_segment_clear(start,goal): return PackedVector3Array([goal])
+	var graph_path: PackedVector3Array = game.monte_pedestrians.route_between(start,goal)
+	var best := PackedVector3Array()
+	var best_length := INF
+	if not graph_path.is_empty():
+		best = graph_path
+		best_length = 0.0
+		var last: Vector3 = start
+		for point in graph_path:
+			best_length += last.distance_to(point)
+			last = point
+	# Try nearby clear crossings, using grounded points on both sidewalks.
+	var home_basis: Basis = story.home.basis
+	var home_door: Vector3 = story.home.door
+	for offset in [0.0,2.0,-2.0,4.0,-4.0,6.0,-6.0,8.0,-8.0]:
+		for depth in [1.6,2.6,3.6]:
+			var near_point: Vector3 = game.yordi_mission._ground(home_door+home_basis.z*float(depth)+tangent*float(offset))
+			var far_point: Vector3 = game.yordi_mission._ground(goal+normal*float(depth)+tangent*float(offset))
+			if not near_point.is_finite() or not far_point.is_finite(): continue
+			if not world.pedestrian_segment_clear(start,near_point): continue
+			if not world.pedestrian_segment_clear(near_point,far_point): continue
+			if not world.pedestrian_segment_clear(far_point,goal): continue
+			var length := start.distance_to(near_point)+near_point.distance_to(far_point)+far_point.distance_to(goal)
+			if length<best_length:
+				best_length = length
+				best = PackedVector3Array([near_point,far_point,goal])
+	return best
 
 func _toggle_home() -> bool:
 	if game.garage.inside and _near(ENTRY,1.8):
@@ -1284,7 +1345,7 @@ func tick(delta: float) -> void:
 				story.subtitle.text = "[E] Salir" if _near(ENTRY,1.8) else "Sigue a Albertico hacia la puerta."
 			elif not neighbor.is_empty():
 				_mark(Vector3(neighbor.door)+Vector3.UP)
-				story.subtitle.text = "[E] Entrar a casa de Albertico" if _near(Vector3(neighbor.door)+Vector3.UP*.86,2.2) else "Sigue a Albertico."
+				story.subtitle.text = "[E] Entrar a casa de Albertico" if _near(Vector3(neighbor.door)+Vector3.UP*.86,2.2) else ("Albertico está buscando paso. Puedes dirigirte a la puerta marcada." if neighbor_route.is_empty() else "Sigue a Albertico.")
 			else: _task("No se encontró una puerta vecina accesible.")
 		"table_room":
 			_mark(table.global_position+Vector3.UP)
@@ -1305,6 +1366,7 @@ func tick(delta: float) -> void:
 			actor_reposition_pending = false
 			_clear_helper_path()
 			neighbor_exit_path = PackedVector3Array()
+			neighbor_route = PackedVector3Array()
 			actor.show()
 		else:
 			actor_reposition_pending = true
