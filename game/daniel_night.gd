@@ -1,6 +1,12 @@
 extends Node3D
 # First visit story, persisted separately from reusable social gatherings.
 const Person = preload("res://street_person.gd")
+const KikoStory = preload("res://kiko_story.gd")
+const KIKO_SPOT := Vector3(-2.65,0,1.55)
+var kiko: KikoStory
+var kiko_cell: Person
+var cell_admission := false
+var replay_pending := false
 const CELL := Vector3(65,175,0)
 const CELL_SPAWN := Vector3(0,.86,1.0)
 const CELL_BED := Vector3(-1.7,0,-.65)
@@ -69,15 +75,23 @@ func setup(host) -> void:
 	world = host.world
 	business = host.business
 	state = host.state
+	kiko = KikoStory.new()
+	add_child(kiko)
+	kiko.setup(game)
+	business.kiko_call = kiko.open_call
+	business.kiko_objective = kiko.objective
+	if OS.get_cmdline_user_args().has("--replay-daniel") and not bool(get_tree().get_meta("daniel_replay_initialized",false)):
+		get_tree().set_meta("daniel_replay_initialized",true)
+		replay_pending = true
 
 func phase() -> String:
 	return String(state.get("night_phase","party"))
 
 func active() -> bool:
-	return int(state.stage)==2 and phase()!="party" and phase()!="done"
+	return replay_pending or (int(state.stage)==2 and phase()!="party" and phase()!="done")
 
 func locked() -> bool:
-	return ride_locked or escort_active or return_taxi_busy
+	return ride_locked or escort_active or return_taxi_busy or cell_admission
 
 func _save_phase(value: String) -> void:
 	state.night_phase = value
@@ -617,7 +631,7 @@ func objective() -> String:
 		"patrol": return "Traslado a la Cuarta Unidad · mueve el ratón para mirar."
 		"station": return "Entra en la Cuarta Unidad de Policía."
 		"reception": return "Sigue al agente hasta el calabozo."
-		"cell": return "Descansa en la litera izquierda hasta las 7:00 AM. Puedes usar el baño."
+		"cell": return "Descansa en la litera izquierda hasta las 7:00 AM. Puedes usar el baño." if kiko.met() else "Habla con Kiko antes de descansar."
 		"processing": return "Habla con el agente y recupera tus pertenencias."
 		"release": return "Despídete de Daniel."
 		"taxi": return "Sube al taxi que Daniel preparó para ti."
@@ -640,9 +654,10 @@ func action() -> String:
 			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0): return "[E] Hablar con el agente"
 			return "[E] Acércate al mostrador"
 		"cell":
+			if _near(CELL+KIKO_SPOT,1.65): return "[E] Hablar con Kiko"
 			if _near(CELL+CELL_TOILET,1.05): return "[E] Usar el baño"
 			if _near(CELL+CELL_SINK,1.05): return "[E] Lavarte las manos"
-			if _near(CELL+CELL_BED,1.65): return "[E] Descansar hasta mañana"
+			if _near(CELL+CELL_BED,1.65): return "[E] Descansar hasta mañana" if kiko.met() else "[E] Habla primero con Kiko"
 			if _near(CELL+Vector3(1.8,0,-.85),1.65): return "[E] Conversar con Daniel"
 			return "[E] Ver indicaciones del calabozo"
 		"processing":
@@ -672,12 +687,16 @@ func interact() -> bool:
 		"station": _enter_reception()
 		"reception":
 			if _near(CELL+Vector3(0,0,15)+RECEPTION_DESK,2.0):
-				_dialog("Recepción","Agente: Vamos a comprobar sus datos. Por ahora tendrán que esperar en el calabozo. Sus pertenencias quedan aquí.","Ir al calabozo",_enter_cell)
+				_dialog("Recepción","Agente: Vamos a comprobar sus datos. Por ahora tendrán que esperar en el calabozo. Sus pertenencias quedan aquí.","Ir al calabozo",_enter_cell.bind(true))
 			else: business._notify("Acércate al mostrador del agente.")
 		"cell":
-			if _near(CELL+CELL_TOILET,1.05): _cell_bath(false)
+			if _near(CELL+KIKO_SPOT,1.65): kiko.cell_dialog(kiko_cell)
+			elif _near(CELL+CELL_TOILET,1.05): _cell_bath(false)
 			elif _near(CELL+CELL_SINK,1.05): _cell_bath(true)
 			elif _near(CELL+CELL_BED,1.65):
+				if not kiko.met():
+					business._notify("Habla con Kiko antes de descansar.")
+					return true
 				_dialog("Calabozo","Daniel: Bueno, mano, trata de descansar. Mañana será otro día.","Dormir hasta mañana",_sleep)
 			elif _near(CELL+Vector3(1.8,0,-.85),1.65):
 				_dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
@@ -1215,7 +1234,7 @@ func _enter_reception(processing: bool = false) -> void:
 	_spawn(cell.global_position+Vector3(-1.5,0,.7))
 	business._notify("Por la mañana · Habla con el agente para salir." if processing else "Acércate al mostrador del agente.")
 
-func _enter_cell() -> void:
+func _enter_cell(escorted: bool = false) -> void:
 	_save_phase("cell")
 	business.close()
 	party.marker.hide()
@@ -1236,20 +1255,38 @@ func _enter_cell() -> void:
 	_solid(cell,Vector3(0,1.5,5.2),Vector3(8,3,.2),Color("#84877f"))
 	business._box(cell,Vector3(0,1.1,5.08),Vector3(1.15,2.2,.06),Color("#4c5354"))
 	business._label(cell,"PASILLO · PNR",Vector3(0,2.45,5.04))
-	# The continuous collision barrier prevents squeezing through visual bars.
-	var barrier := StaticBody3D.new()
-	cell.add_child(barrier)
-	barrier.position = Vector3(0,1.5,2.85)
-	var blocker := CollisionShape3D.new()
-	var block_shape := BoxShape3D.new()
-	block_shape.size = Vector3(8,3,.10)
-	blocker.shape = block_shape
-	barrier.add_child(blocker)
 	_solid(cell,Vector3(0,1.5,-2.9),Vector3(8,3,.2),wall)
 	for i in range(26):
-		_solid(cell,Vector3(-3.8+float(i)*.30,1.5,2.85),Vector3(.055,3,.055),Color("#4b5151"))
+		var x := -3.8+float(i)*.30
+		if x>-.85 and x<.85: continue
+		_solid(cell,Vector3(x,1.5,2.85),Vector3(.055,3,.055),Color("#4b5151"))
 	for y in [.20,1.2,2.75]:
-		_solid(cell,Vector3(0,float(y),2.85),Vector3(8,.06,.06),Color("#4b5151"))
+		for x in [-2.4,2.4]:
+			_solid(cell,Vector3(float(x),float(y),2.85),Vector3(3.1,.06,.06),Color("#4b5151"))
+	for x in [-2.4,2.4]:
+		var barrier := StaticBody3D.new()
+		cell.add_child(barrier)
+		barrier.position = Vector3(float(x),1.5,2.85)
+		var block := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(3.1,3,.10)
+		block.shape = shape
+		barrier.add_child(block)
+	var gate := Node3D.new()
+	cell.add_child(gate)
+	gate.position = Vector3(-.85,0,2.85)
+	for i in range(7):
+		_solid(gate,Vector3(float(i)*.275,1.5,0),Vector3(.055,3,.055),Color("#4b5151"))
+	for y in [.2,1.2,2.75]:
+		_solid(gate,Vector3(.825,float(y),0),Vector3(1.7,.06,.06),Color("#4b5151"))
+	var gate_block := StaticBody3D.new()
+	gate.add_child(gate_block)
+	gate_block.position = Vector3(.825,1.5,0)
+	var gate_col := CollisionShape3D.new()
+	var gate_shape := BoxShape3D.new()
+	gate_shape.size = Vector3(1.7,3,.10)
+	gate_col.shape = gate_shape
+	gate_block.add_child(gate_col)
 	_solid(cell,Vector3(-1.7,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
 	_solid(cell,Vector3(1.8,.37,-1.5),Vector3(2.6,.22,.75),Color("#666762"))
 	for x in [-1.7,1.8]:
@@ -1266,6 +1303,42 @@ func _enter_cell() -> void:
 	business._label(cell,"4TA UNIDAD · CALABOZO",Vector3(0,2.5,-2.73))
 	_place_indoor(CELL+CELL_SPAWN)
 	_spawn(CELL+Vector3(1.8,0,-.85))
+	kiko_cell = Person.new()
+	cell.add_child(kiko_cell)
+	kiko_cell.setup(942)
+	kiko_cell.remove_from_group("social_people")
+	kiko_cell.remove_from_group("pedestrian_spacing")
+	kiko_cell.position = KIKO_SPOT
+	kiko_cell.rotation.y = PI*.5
+	business._label(kiko_cell,"Kiko",Vector3(0,2.05,0))
+	var guard := Person.new()
+	cell.add_child(guard)
+	guard.setup(901)
+	guard.remove_from_group("social_people")
+	guard.remove_from_group("pedestrian_spacing")
+	guard.position = Vector3(-1.55,0,4.1)
+	guard._part(guard,"box",Vector3(0,1.18,0),Vector3(.44,.55,.28),Color("#3c5a76"))
+	guard._part(guard,"box",Vector3(0,1.77,0),Vector3(.32,.09,.31),Color("#304455"))
+	business._label(guard,"Agente",Vector3(0,2.05,0))
+	if escorted:
+		cell_admission = true
+		game.player.global_position = CELL+Vector3(0,.86,4.25)
+		actor.global_position = CELL+Vector3(.65,0,4.6)
+		business._notify("Agente: Pasen al calabozo.")
+		var opening := create_tween()
+		opening.tween_property(gate,"rotation:y",-PI*.5,.75)
+		await opening.finished
+		var entry := create_tween().set_parallel(true)
+		entry.tween_property(game.player,"global_position",CELL+CELL_SPAWN,1.6)
+		entry.tween_property(actor,"global_position",CELL+Vector3(.25,0,1.0),1.6)
+		await entry.finished
+		var daniel_walk := create_tween()
+		daniel_walk.tween_property(actor,"global_position",CELL+Vector3(1.8,0,-.85),1.1)
+		var closing := create_tween()
+		closing.tween_property(gate,"rotation:y",0.0,.8)
+		await closing.finished
+		if daniel_walk.is_running(): await daniel_walk.finished
+		cell_admission = false
 	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
 
 func _place_indoor(at: Vector3) -> void:
@@ -1322,7 +1395,7 @@ func _finish_processing() -> void:
 	_release_scene()
 
 func _sleep() -> void:
-	if phase()!="cell": return
+	if phase()!="cell" or not kiko.met(): return
 	var life = business.life
 	var duration: float = fposmod(7.0*60.0-float(life.state.minutes),1440.0)
 	# Never keep the player an extra day just because it is nearly 7 AM.
@@ -1444,14 +1517,44 @@ func _complete() -> void:
 	state.stage = 3
 	state.night_phase = "done"
 	state.completed_at = float(business.life.state.day)*1440.0+float(business.life.state.minutes)
-	business.ledger.change_reputation("Daniel",10)
+	if not bool(state.get("night_reward_claimed",false)):
+		business.ledger.change_reputation("Daniel",10)
+		state.night_reward_claimed = true
 	business.ledger.add_message("Daniel","Descansa, mano. Nos vemos pronto.")
+	kiko.after_release()
 	party.marker.hide()
 	if is_instance_valid(actor): actor.queue_free()
 	party._save()
 	business.show_mission_reward("MISIÓN CUMPLIDA","Una noche que no olvidarás · Amistad recuperada")
 
+func _prepare_replay() -> bool:
+	var station := _point("night_station")
+	if not station.is_finite(): station = _station()
+	if not station.is_finite(): return false
+	var save: String = business.ledger.save_path
+	if FileAccess.file_exists(save):
+		var backup := save+".before_daniel_replay_"+str(Time.get_ticks_usec())
+		if DirAccess.copy_absolute(save,backup)!=OK:
+			push_error("MyCity: no se pudo respaldar la partida para repetir Daniel.")
+			replay_pending = false
+			return false
+		print("MyCity: respaldo antes de repetir Daniel: ",backup)
+	if int(state.stage)>=3: state.night_reward_claimed = true
+	state.erase("completed_at")
+	state.erase("night_taxi_taken")
+	state.erase("night_taxi_arrived")
+	state.erase("night_taxi_dropoff")
+	kiko.state.met = false
+	kiko.state.released = false
+	state.stage = 2
+	_remember("night_station",station)
+	_save_phase("station")
+	replay_pending = false
+	return true
+
 func tick(delta: float) -> void:
+	if replay_pending:
+		if not _prepare_replay(): return
 	if not active(): return
 	if not restored:
 		# Migrate old cafe checkpoints to the new across-the-street shop.
@@ -1494,7 +1597,7 @@ func tick(delta: float) -> void:
 					return
 				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi.global_position,"Taxi a casa")
 	elapsed += delta
-	if return_taxi_busy: return
+	if return_taxi_busy or cell_admission: return
 	if escort_active:
 		_escort_tick(delta)
 		return
@@ -1528,6 +1631,7 @@ func tick(delta: float) -> void:
 			_flash_patrol()
 			if is_instance_valid(officer): officer.animate(delta,false)
 		"cell":
+			if is_instance_valid(kiko_cell): kiko_cell.animate(delta,false)
 			if is_instance_valid(actor): actor.animate(delta,false)
 		"taxi":
 			if not is_instance_valid(return_taxi) and not bool(state.get("night_taxi_arrived",false)) and retry<=0.0:
