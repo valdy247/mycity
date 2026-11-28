@@ -1025,6 +1025,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(daniel_mission) and daniel_mission.night.locked(): return
 	if is_instance_valid(park_leisure) and park_leisure.active():
 		park_leisure.handle(event)
 		return
@@ -1997,6 +1998,14 @@ func _physics_process(delta: float) -> void:
 	if carlos_mission!=null and not building_mode: carlos_mission.tick(delta)
 	if _hold_story_input(): return
 	if daniel_mission!=null and not building_mode: daniel_mission.tick(delta)
+	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
+		player.velocity = Vector3.ZERO
+		interact_requested = false
+		cargo_requested = false
+		context_requested = false
+		reset_requested = false
+		if business!=null: business.tick(delta,false,false)
+		return
 	if is_instance_valid(daniel_mission) and daniel_mission.inside and daniel_mission.play.active():
 		player.velocity = Vector3.ZERO
 		interact_requested = false
