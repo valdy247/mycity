@@ -126,6 +126,7 @@ func propose() -> void:
 	_dialog("Daniel","Mano, se acabó la bebida. Vamos a comprar una botella aquí a la esquina.","Sí, dale, vamos.",_depart)
 
 func _depart() -> void:
+	restored = true
 	_save_phase("cafe")
 	party._exit()
 	_actor_near(party._house())
@@ -170,8 +171,10 @@ func interact() -> bool:
 			var cost := mini(BOTTLE_PRICE,maxi(0,int(business.ledger.cash)))
 			var body := "Dependiente: Aquí tienes la botella. Son %d CUP." % BOTTLE_PRICE
 			if cost<BOTTLE_PRICE: body = "Daniel: Mano, yo pongo lo que falta. Tú tranquilo."
+			party.speak_guest("Aquí tienes la botella.")
 			_dialog(String(state.night_cafe_name),body,"Comprar · %d CUP" % cost,_buy.bind(cost))
 		"police":
+			party.speak_guest("Buenas noches. Carnés de identidad, por favor.")
 			_dialog("Policía","Buenas noches. Carnés de identidad, por favor.\nDaniel: Oficial, el mío lo dejé en la casa.\nTú: Yo tampoco lo tengo encima.\nPolicía: Tendrán que acompañarnos a la unidad.","Acompañar a los agentes",_arrest)
 		"patrol": _start_patrol()
 		"station": _enter_reception()
@@ -285,6 +288,7 @@ func _prepare_patrol() -> bool:
 	return false
 
 func _arrest() -> void:
+	if DisplayServer.tts_is_speaking(): DisplayServer.tts_stop()
 	if is_instance_valid(bottle): bottle.queue_free()
 	_save_phase("patrol")
 	business.close()
@@ -515,9 +519,13 @@ func tick(delta: float) -> void:
 		restored = true
 		match phase():
 			"cafe":
+				game.player.global_position = party._house()+Vector3.UP*.86
+				game.player.velocity = Vector3.ZERO
 				_actor_near(party._house())
 				_mark(_point("night_cafe_entry"),String(state.night_cafe_name))
 			"return":
+				game.player.global_position = _point("night_cafe_entry")+Vector3.UP*.86
+				game.player.velocity = Vector3.ZERO
 				_actor_near(_point("night_cafe_entry"))
 				_make_bottle()
 				_mark(party._house(),"Casa de Daniel")
@@ -531,6 +539,9 @@ func tick(delta: float) -> void:
 			"cell": _enter_cell()
 			"release": _release_scene()
 			"taxi":
+				var resume_at := _point("night_taxi_dropoff") if bool(state.get("night_taxi_arrived",false)) else _point("night_station")
+				if resume_at.is_finite(): game.player.global_position = resume_at+Vector3.UP*.86
+				game.player.velocity = Vector3.ZERO
 				_mark(Vector3(world.garage_home_site.get("door",world.home_spawn)),"Mi casa")
 	elapsed += delta
 	if locked():
@@ -544,7 +555,10 @@ func tick(delta: float) -> void:
 		"cafe": _lead(delta,_point("night_cafe_entry"))
 		"return":
 			_lead(delta,party._house())
-			if not game.taxi_riding and not game.driving and not game.bus_riding and _near(party._house(),10.0): _stop()
+			retry = maxf(0.0,retry-delta)
+			if retry<=0.0 and not game.taxi_riding and not game.driving and not game.bus_riding and _near(party._house(),10.0):
+				retry = 2.0
+				_stop()
 		"police","patrol":
 			if is_instance_valid(officer): officer.animate(delta,false)
 		"cell":
@@ -558,6 +572,15 @@ func tick(delta: float) -> void:
 				if not bool(state.get("night_taxi_taken",false)):
 					state.night_taxi_taken = true
 					party._save()
-			elif bool(state.get("night_taxi_taken",false)):
+			elif bool(state.get("night_taxi_arrived",false)):
 				var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
-				if _near(home,18.0) or game.garage.inside: _complete()
+				if _near(home,6.0) or game.garage.inside: _complete()
+
+func on_taxi_arrival(at: Vector3) -> void:
+	if not active() or phase()!="taxi": return
+	var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
+	if at.distance_to(home)>45.0: return
+	state.night_taxi_arrived = true
+	_remember("night_taxi_dropoff",at-Vector3.UP*.86)
+	party._save()
+	business._notify("Llegaste al barrio. Entra en casa para terminar la misión.")
