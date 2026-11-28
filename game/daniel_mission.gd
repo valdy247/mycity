@@ -4,6 +4,17 @@ const Person = preload("res://street_person.gd")
 const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const PartyPlay = preload("res://party_play.gd")
+const Night = preload("res://daniel_night.gd")
+var night: Night
+var food_prop: Node3D
+var food_time := 0.0
+var rum_model: Node3D
+var food_models: Array[Node3D] = []
+var music_paused := false
+var music_volume := -7.0
+var fallback_music: AudioStreamWAV
+var social_elapsed := 0.0
+var daniel_actor: Person
 # Dedicated interior layer: the old position overlapped Albertico's room at (60,110,0).
 # Exterior GPS, music and entrance remain tied to the saved WGS84 doorway.
 const ROOM := Vector3(65,140,0)
@@ -62,6 +73,11 @@ func setup(controller) -> void:
 	var life: Dictionary = business.ledger.life_data
 	if not life.has("daniel_party"): life.daniel_party = {"stage":0,"activities":{},"drinks":0,"domino":{},"contacts":{},"track":0}
 	state = life.daniel_party
+	night = Night.new()
+	add_child(night)
+	night.setup(self)
+	if not state.has("rum_servings"): state.rum_servings = 6
+	if not state.has("food_servings"): state.food_servings = 8
 	if not state.has("gathering"): state.gathering = "Reunión entre amigos"
 	if not state.has("domino_match"): state.domino_match = {"ours":0,"theirs":0,"hands":0}
 	play = PartyPlay.new()
@@ -80,7 +96,7 @@ func setup(controller) -> void:
 	exterior.attenuation_filter_cutoff_hz = 1300.0
 	exterior.finished.connect(_next_track)
 	# Reenter the house after restart; never restore the player into an unloaded room.
-	if int(state.stage)>=2 and _find_house():
+	if int(state.stage)>=2 and not night.active() and _find_house():
 		if int(state.stage)==2: _target(false)
 		else: exterior.global_position = _house()+Vector3.UP
 
@@ -151,6 +167,7 @@ func _target(gps: bool = true) -> void:
 	if gps: game.garage._set_waypoint(p,"Casa de Daniel")
 
 func objective() -> String:
+	if night.active(): return night.objective()
 	match int(state.stage):
 		1: return "Responde la llamada de Daniel."
 		2:
@@ -159,6 +176,9 @@ func objective() -> String:
 	return ""
 
 func open_call() -> void:
+	if night.active():
+		business._notify(night.objective())
+		return
 	if int(state.stage)==0 and not _ready_for_call(): return
 	business._open("Daniel", "Asere, ¿qué bolá? Hace rato que no nos vemos. Llégate a mi casa." if not completed() else "¡Mano! Cuando quieras, ven a jugar dominó o pasar el rato.")
 	if int(state.stage)<2: business._button("Dale, mándame la ubicación",_accept)
@@ -197,13 +217,14 @@ func _mark_home() -> void:
 	business.close()
 
 func action_text() -> String:
+	if night.active(): return night.action()
 	if inside:
 		if play.active(): return play.hint()
 		var p: Vector3 = game.player.global_position-ROOM
 		if p.distance_to(Vector3(0,.86,5.1))<2.0:
 			if is_instance_valid(escort): return "[E] Acompañar al invitado hasta la puerta"
 			return "[E] Salir de casa de Daniel"
-		if p.distance_to(Vector3(-3,.86,-1.9))<2.2: return "[E] Jugar dominó"
+		if p.distance_to(Vector3(0,.86,-.7))<2.2: return "[E] Jugar dominó"
 		if p.distance_to(Vector3(3,.86,-3.2))<2.4:
 			if power_cut: return "[E] Conectar batería de respaldo"
 			if party_event=="Vecino pide bajar el volumen": return "[E] Bajar volumen por el vecino"
@@ -216,6 +237,7 @@ func action_text() -> String:
 	return ""
 
 func interact() -> bool:
+	if night.active(): return night.interact()
 	var action := action_text()
 	if action.is_empty(): return false
 	if play.active(): return true
@@ -223,7 +245,7 @@ func interact() -> bool:
 		if game.garage._free_hands(): _enter()
 		else: business._notify("Deja lo que llevas antes de entrar.")
 	elif action.contains("Acompañar"): _finish_escort()
-	elif action.contains("batería") or action.contains("volumen"): _resolve_event()
+	elif action.contains("batería") or action.contains("Bajar volumen por"): _resolve_event()
 	elif action.contains("Salir"): _leave()
 	elif action.contains("dominó"): play.begin_domino()
 	elif action.contains("música"): _music_menu()
@@ -279,6 +301,11 @@ func _enter() -> void:
 	power_cut = false
 	quiet_music = false
 	guest_clock = 0.0
+	social_elapsed = 0.0
+	music_paused = false
+	if completed():
+		state.rum_servings = 6
+		state.food_servings = 8
 	var wall := Color("#d2b8a0")
 	_solid(Vector3(0,-.10,0),Vector3(12,.20,12),Color("#a99b88"))
 	_solid(Vector3(-5.9,1.6,0),Vector3(.2,3.2,12),wall)
@@ -288,20 +315,19 @@ func _enter() -> void:
 	_solid(Vector3(0,3.2,0),Vector3(12,.18,12),wall)
 	_solid(Vector3(0,1.05,5.72),Vector3(1.25,2.1,.12),Color("#77584c"))
 	_label("SALIR",Vector3(0,2.5,5.6))
-	_solid(Vector3(-3,.74,-1.9),Vector3(1.60,.12,1.55),Color("#725b42"))
-	for x in [-3.65,-2.35]:
-		for z in [-2.52,-1.28]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
-	for p in [Vector3(-1.93,0,-1.9),Vector3(-4.08,0,-1.9),Vector3(-3,0,-3.02),Vector3(-3,0,-.78)]:
+	_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
+	for x in [-.65,.65]:
+		for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
+	for p in [Vector3(1.07,0,-.7),Vector3(-1.08,0,-.7),Vector3(0,0,-1.82),Vector3(0,0,.42)]:
 		business._box(room,p+Vector3.UP*.43,Vector3(.45,.09,.45),Color("#856649"))
 		for dx in [-.17,.17]:
 			for dz in [-.17,.17]: business._box(room,p+Vector3(dx,.20,dz),Vector3(.045,.40,.045),Color("#594634"))
 	_solid(Vector3(3,.8,2.7),Vector3(1.6,.14,.9),Color("#725b42"))
-	for i in range(5):
-		business._box(room,Vector3(2.5+float(i)*.22,.99,2.7),Vector3(.10,.25,.10),Color("#567641") if i%2==0 else Color("#a77736"))
+	_build_refreshments()
 	# The playable domino controller builds the actual hand and chain.
 	_solid(Vector3(3,.75,-3.2),Vector3(.85,1.5,.5),Color("#30343c"))
 	business._box(room,Vector3(3,.9,-2.93),Vector3(.62,.60,.06),Color("#12151b"))
-	_label("DOMINÓ",Vector3(-3,1.8,-1.9))
+	_label("DOMINÓ",Vector3(0,1.8,-.7))
 	_label("MÚSICA",Vector3(3,1.95,-3.2))
 	# A small backup battery is physically beside the speaker.
 	business._box(room,Vector3(3.64,.24,-3.2),Vector3(.34,.44,.30),Color("#485258"))
@@ -317,7 +343,8 @@ func _enter() -> void:
 		business._box(party_photo,Vector3(x,.045,.052),Vector3(.065,.065,.008),Color("#806047"))
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
 	_label("BEBIDAS",Vector3(3,1.75,2.7))
-	_guest(915,Vector3(-3,0,2.8),"Daniel",false).rotation.y = 1.4
+	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
+	daniel_actor.rotation.y = 1.4
 	_label("Daniel",Vector3(-3,2.05,2.8))
 	if gathering=="Cumpleaños":
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
@@ -325,19 +352,19 @@ func _enter() -> void:
 		_label("¡Felicidades!",Vector3(0,2.6,-5.4))
 	elif gathering=="Torneo de dominó": _label("Torneo · 100 tantos",Vector3(-3,2.3,-3.0))
 	for i in range(3):
-		var p: Vector3 = [Vector3(-4.1,0,-1.9),Vector3(-3,0,-3.1),Vector3(-3,0,-.7)][i]
+		var p: Vector3 = [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
 		var guest := _guest(920+i,p,["Mario","Luis","Rafa"][i],false)
-		guest.rotation.y = atan2(-3.0-p.x,-1.9-p.z)
+		guest.rotation.y = atan2(-p.x,-.7-p.z)
 		guest.position.y = -.34
 		for leg in guest.limbs: leg.rotation.x = -1.35
 		for knee in guest.knees: knee.rotation.x = 1.40
 		for arm in guest.arms: arm.rotation.x = -1.0
 		play.register_opponent(guest)
 	for i in range(4):
-		var p := Vector3(-.8+float(i%2)*1.6,0,-2.0+floorf(float(i)/2.0)*2.0)
+		var p := Vector3(-3.6+float(i%2)*1.15,0,-3.5+floorf(float(i)/2.0)*2.0)
 		_guest([919,922,925,923][i],p,["Laura","María","Ana","Javier"][i],true)
 	for i in range(3):
-		_guest([931,934,937][i],Vector3(-1.8+float(i)*1.7,0,3.1),["Lili","Elena","Nora"][i],true)
+		_guest([931,934,937][i],Vector3(-1.8+float(i)*1.0,0,3.1),["Lili","Elena","Nora"][i],true)
 	for i in range(3):
 		var light := OmniLight3D.new()
 		room.add_child(light)
@@ -383,6 +410,9 @@ func _daniel_menu() -> void:
 	business._open("Daniel","¡Cuántos recuerdos, mano! Desde chiquitos juntos. Hoy deja los problemas a un lado.")
 	if not party_event.is_empty(): business._button("Situación: "+party_event,_event_menu)
 	business._button("Recordar la infancia",_remember)
+	business._button("¿Cómo te va por aquí?",_conversation.bind(0))
+	business._button("Contarle cómo ha sido el regreso",_conversation.bind(1))
+	if night.ready(): business._button("Ir por otra botella",night.propose)
 	business._button("Descansar aquí un rato",_rest_here)
 	business._button("Despedirme de la fiesta",_finish_party)
 	business._button("Seguir disfrutando",business.close)
@@ -429,29 +459,55 @@ func _meet(name_value: String) -> void:
 
 func _drink_menu() -> void:
 	business._open("Compartir","Puedes disfrutar sin beber alcohol ni fumar. Bebidas tomadas: %d" % int(state.drinks))
-	business._button("Brindar con ron",_drink.bind(true),drink_time>0.0)
+	business._button("Servir ron · %d tragos" % int(state.rum_servings),_drink.bind(true),drink_time>0.0 or int(state.rum_servings)<=0)
 	business._button("Refresco o agua",_drink.bind(false),drink_time>0.0)
-	business._button("Comer algo",_eat)
+	business._button("Comer croquetas · %d porciones" % int(state.food_servings),_eat,food_time>0.0 or int(state.food_servings)<=0)
 	business._button("Fumar un cigarro (opcional)",_smoke,smoking>0.0)
 	business._button("Volver",business.close)
 
 func _drink(alcohol: bool) -> void:
-	if drink_time>0.0: return
+	if drink_time>0.0 or (alcohol and int(state.rum_servings)<=0): return
 	drink_time = 2.0
 	if alcohol:
+		state.rum_servings = maxi(0,int(state.rum_servings)-1)
 		state.drinks = int(state.drinks)+1
+		_refresh_refreshments()
 		business.life.state.party_alcohol = minf(100.0,float(business.life.state.get("party_alcohol",0.0))+16.0)
 	_activity("brindis")
 	drink_prop = Node3D.new()
 	game.play_camera.add_child(drink_prop)
 	drink_prop.position = Vector3(.25,-.26,-.48)
-	business._box(drink_prop,Vector3.ZERO,Vector3(.09,.14,.09),Color("#d7b56e") if alcohol else Color("#8dd2dd"))
+	var cup := CylinderMesh.new()
+	cup.top_radius = .045
+	cup.bottom_radius = .034
+	cup.height = .12
+	var glass := MeshInstance3D.new()
+	glass.mesh = cup
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#d7b56e") if alcohol else Color("#8dd2dd")
+	glass.material_override = mat
+	drink_prop.add_child(glass)
+	var sip := create_tween().bind_node(drink_prop)
+	sip.tween_property(drink_prop,"position",Vector3(.12,-.15,-.27),.65)
+	sip.tween_property(drink_prop,"rotation:x",-.55,.35)
+	sip.tween_property(drink_prop,"position",Vector3(.25,-.26,-.48),.65)
 	business.close()
 
 func _eat() -> void:
+	if food_time>0.0 or int(state.food_servings)<=0: return
+	state.food_servings = maxi(0,int(state.food_servings)-1)
+	food_time = 2.0
+	food_prop = Node3D.new()
+	game.play_camera.add_child(food_prop)
+	food_prop.position = Vector3(.26,-.25,-.48)
+	business._box(food_prop,Vector3.ZERO,Vector3(.11,.06,.07),Color("#b98244"))
+	var bite := create_tween().bind_node(food_prop)
+	bite.tween_property(food_prop,"position",Vector3(.08,-.10,-.24),.7)
+	bite.tween_property(food_prop,"scale",Vector3.ONE*.45,.35)
+	bite.tween_property(food_prop,"position",Vector3(.26,-.25,-.48),.5)
 	business.life.state.fullness = minf(100.0,float(business.life.state.fullness)+15.0)
+	_refresh_refreshments()
 	_activity("comida")
-	business._notify("Compartiste comida con tus amigos.")
 	business.close()
 
 func _smoke() -> void:
@@ -584,10 +640,16 @@ func _play_track() -> void:
 		output.stream = audio
 		output.play()
 		if inside:
-			output.stream_paused = power_cut
-			output.volume_db = -15.0 if quiet_music else -7.0
+			output.stream_paused = power_cut or music_paused
+			output.volume_db = minf(-15.0,music_volume) if quiet_music else music_volume
 		return
-	output.stop()
+	# Original built-in instrumental loop if no local music is installed.
+	if fallback_music==null: fallback_music = _make_music_loop()
+	output.stream = fallback_music
+	output.play()
+	if inside:
+		output.stream_paused = power_cut or music_paused
+		output.volume_db = music_volume
 
 func _next_track() -> void:
 	track = (track+1)%TRACKS.size()
@@ -596,15 +658,20 @@ func _next_track() -> void:
 	_save()
 
 func _music_menu() -> void:
-	business._open("Equipo de música","Playlist local · "+TRACKS[track]+"\nSi no hay archivos instalados, la fiesta funciona sin música. No requiere Internet.")
+	business._open("Equipo de música","Volumen: %d dB · %s" % [roundi(music_volume),"Pausado" if music_paused else "Reproduciendo"])
+	business._button("Reproducir" if music_paused else "Pausar",_toggle_music)
+	business._button("Subir volumen",_change_volume.bind(3.0))
+	business._button("Bajar volumen",_change_volume.bind(-3.0))
 	for i in range(TRACKS.size()):
-		business._button(TRACKS[i],_select_track.bind(i))
+		if _stream(i)!=null: business._button(TRACKS[i],_select_track.bind(i))
+	business._button("Instrumental original",_select_instrumental)
 	business._button("Siguiente canción",_next_and_menu)
 	business._button("Volver",business.close)
 
 func _select_track(index: int) -> void:
 	track = index
 	state.track = index
+	music_paused = false
 	_play_track()
 	_activity("musica")
 	business.close()
@@ -615,19 +682,15 @@ func _next_and_menu() -> void:
 
 func _finish_party() -> void:
 	if not completed():
-		if state.activities.size()<2:
-			business._open("Daniel","¡Pero si acabas de llegar! Comparte dos actividades antes de despedirte. También puedes salir y regresar más tarde.")
+		if night.ready():
+			night.propose()
+			return
+		if state.activities.size()<3:
+			business._open("Daniel","¡Pero si acabas de llegar! Comparte tres actividades antes de despedirte. También puedes salir y regresar más tarde.")
 			business._button("Seguir disfrutando",business.close)
 			business._button("Salir por ahora",_exit)
 			return
-		state.stage = 3
-		state.completed_at = float(business.life.state.day)*1440.0+float(business.life.state.minutes)
-		business.ledger.change_reputation("Daniel",10)
-		business.ledger.add_message("Daniel","Gracias por venir, hermano. La vida no es solo trabajar. Esta es tu casa.")
-		_save()
-		business.close()
-		_exit()
-		business.show_mission_reward("Amistad recuperada","Una noche entre amigos")
+		night.propose()
 	else:
 		business.close()
 		_exit()
@@ -647,6 +710,10 @@ func _exit() -> void:
 	drink_time = 0.0
 	if is_instance_valid(cigarette): cigarette.queue_free()
 	if is_instance_valid(drink_prop): drink_prop.queue_free()
+	if is_instance_valid(food_prop): food_prop.queue_free()
+	food_time = 0.0
+	food_models.clear()
+	daniel_actor = null
 	dancers.clear()
 	escort = null
 	guests.clear()
@@ -665,11 +732,15 @@ func _exit() -> void:
 	_save()
 
 func reset() -> bool:
+	if night.active(): return true
 	if not inside: return false
 	_exit()
 	return true
 
 func tick(delta: float) -> void:
+	if night.active():
+		night.tick(delta)
+		return
 	if int(state.stage)==0 and _ready_for_call() and not _busy() and not business.modal_open() and not game.home_exit_loading:
 		call_wait += delta
 		if call_wait>=8.0:
@@ -690,6 +761,19 @@ func tick(delta: float) -> void:
 	if not inside: return
 	elapsed += delta
 	play.tick(delta)
+	if food_time>0.0:
+		food_time = maxf(0.0,food_time-delta)
+		if food_time<=0.0 and is_instance_valid(food_prop): food_prop.queue_free()
+	if is_instance_valid(daniel_actor):
+		daniel_actor.animate(delta,false)
+		var direction: Vector3 = game.player.global_position-daniel_actor.global_position
+		if direction.length()<4.0: daniel_actor.rotation.y = lerp_angle(daniel_actor.rotation.y,atan2(direction.x,direction.z),delta*2.0)
+	if not completed() and not play.active() and not business.modal_open():
+		social_elapsed += delta
+		if night.ready() and social_elapsed>=18.0:
+			social_elapsed = 0.0
+			night.propose()
+			return
 	guest_clock += delta
 	if guest_clock>=1.0:
 		guest_clock = 0.0
@@ -745,7 +829,7 @@ func _build_guest_nav() -> void:
 	for x in range(-13,14):
 		for z in range(-13,14):
 			var p := Vector3(float(x)*.4,0,float(z)*.4)
-			var blocked := (absf(p.x+3.0)<1.45 and absf(p.z+1.9)<1.50) or (absf(p.x-3.0)<1.15 and absf(p.z-2.7)<.80) or (absf(p.x-3.0)<.8 and absf(p.z+3.2)<.70) or p.distance_to(Vector3(-3,0,2.8))<.7
+			var blocked := (absf(p.x)<1.45 and absf(p.z+.7)<1.50) or (absf(p.x-3.0)<1.15 and absf(p.z-2.7)<.80) or (absf(p.x-3.0)<.8 and absf(p.z+3.2)<.70) or p.distance_to(Vector3(-3,0,2.8))<.7
 			guest_nav.set_point_solid(Vector2i(x,z),blocked)
 
 func _guest_cell(p: Vector3) -> Vector2i:
@@ -817,7 +901,7 @@ func _tick_guest(entry: Dictionary,delta: float) -> void:
 	match String(entry.role):
 		"chat": goal = Vector3(-1.4+float(int(entry.slot)%3)*.95,0,3.1)
 		"drink": goal = Vector3(1.65+float(int(entry.slot)%2)*.35,0,1.15+float(int(entry.slot)%3)*.48)
-		"watch": goal = Vector3(-1.2,0,-3.5+float(int(entry.slot)%3)*.45)
+		"watch": goal = Vector3(-2.1,0,-3.5+float(int(entry.slot)%3)*.45)
 	if not _guest_walk(entry,goal,delta): return
 	if String(entry.role)=="arrive": entry.role = "dance"
 	if String(entry.role)=="dance" and not power_cut:
@@ -894,3 +978,78 @@ func _resolve_event() -> void:
 	party_event = ""
 	_activity("evento")
 	business.close()
+
+func _conversation(topic: int) -> void:
+	_activity("amistad")
+	var lines := ["Daniel: Aquí vamos resolviendo, mano. Un día a la vez. ¿Y tú, cómo te estás adaptando?\nTú: Poco a poco. Estoy empezando de cero.", "Tú: Ha sido difícil volver, pero ya estoy buscando trabajo.\nDaniel: Tú sabes que no estás solo. Cuenta conmigo, hermano."]
+	business._open("Daniel",lines[clampi(topic,0,1)])
+	business._button("Seguir compartiendo",business.close)
+
+func _build_refreshments() -> void:
+	rum_model = Node3D.new()
+	room.add_child(rum_model)
+	rum_model.position = Vector3(2.65,.89,2.55)
+	business._box(rum_model,Vector3(0,.14,0),Vector3(.11,.28,.11),Color("#996a36"))
+	business._box(rum_model,Vector3(0,.32,0),Vector3(.05,.10,.05),Color("#b68a54"))
+	business._box(rum_model,Vector3(0,.39,0),Vector3(.06,.04,.06),Color("#55452e"))
+	business._box(rum_model,Vector3(0,.14,.061),Vector3(.09,.10,.01),Color("#e9d1a4"))
+	for i in range(3):
+		business._box(room,Vector3(2.45+float(i)*.20,.94,2.91),Vector3(.08,.10,.08),Color("#b8d7d3"))
+	business._box(room,Vector3(3.35,.89,2.55),Vector3(.70,.04,.42),Color("#e1d9c2"))
+	food_models.clear()
+	for i in range(8):
+		var item: Node3D = business._box(room,Vector3(3.11+float(i%4)*.15,.94,2.45+float(i/4)*.16),Vector3(.10,.06,.07),Color("#b98244"))
+		food_models.append(item)
+	_refresh_refreshments()
+
+func _refresh_refreshments() -> void:
+	if is_instance_valid(rum_model): rum_model.visible = int(state.rum_servings)>0
+	for i in range(food_models.size()):
+		if is_instance_valid(food_models[i]): food_models[i].visible = i<int(state.food_servings)
+
+func _toggle_music() -> void:
+	music_paused = not music_paused
+	if is_instance_valid(speaker):
+		if not speaker.playing and not music_paused: _play_track()
+		speaker.stream_paused = music_paused or power_cut
+	_music_menu()
+
+func _change_volume(amount: float) -> void:
+	music_volume = clampf(music_volume+amount,-35.0,0.0)
+	if is_instance_valid(speaker): speaker.volume_db = music_volume
+	_music_menu()
+
+func _select_instrumental() -> void:
+	if fallback_music==null: fallback_music = _make_music_loop()
+	if not is_instance_valid(speaker): return
+	music_paused = false
+	speaker.stream = fallback_music
+	speaker.play()
+	speaker.stream_paused = power_cut
+	speaker.volume_db = music_volume
+	_activity("musica")
+	business.close()
+
+func _make_music_loop() -> AudioStreamWAV:
+	# Original short percussion/bass/chord loop; no external or copyrighted song.
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = 16000
+	var length := 128000
+	var samples := PackedByteArray()
+	samples.resize(length*2)
+	var notes := [130.81,164.81,196.0,146.83,174.61,220.0,130.81,196.0]
+	for i in range(length):
+		var t := float(i)/16000.0
+		var beat := fposmod(t,.5)
+		var off := fposmod(t+.25,.5)
+		var note: float = notes[int(t/.5)%notes.size()]
+		var bass := sin(t*TAU*note*.5)*exp(-beat*7.0)*.24
+		var chord := (sin(t*TAU*note)+.45*sin(t*TAU*note*1.5))*exp(-off*14.0)*.11
+		var drum := sin(beat*TAU*(72.0+40.0*exp(-beat*25.0)))*exp(-beat*22.0)*.22
+		var clave := sin(off*TAU*1330.0)*exp(-off*95.0)*.09
+		samples.encode_s16(i*2,roundi(clampf(bass+chord+drum+clave,-1.0,1.0)*28000.0))
+	wav.data = samples
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = length
+	return wav
