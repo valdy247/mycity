@@ -22,6 +22,11 @@ var kiko_seated := false
 var replay_full := false
 var station_access: Dictionary = {}
 var station_exit := Vector3.INF
+var subtitle_layer: CanvasLayer
+var subtitle_text: Label
+var subtitle_until := 0
+var departure_trip: Dictionary = {}
+var departure_clock := 0.0
 var return_door: Node3D
 var return_other_door: Node3D
 var ambient_sound: AudioStreamPlayer
@@ -678,10 +683,9 @@ func action() -> String:
 			if _near(CELL+Vector3(1.8,0,-.85),1.65): return "[E] Conversar con Daniel"
 			return "[E] Ver indicaciones del calabozo"
 		"processing": return ""
-		"release":
-			if _near(_point("night_station"),6.0): return "[E] Hablar con Daniel"
+		"release": return ""
 		"taxi":
-			if is_instance_valid(return_taxi) and _near(return_taxi.global_position,4.0): return "[E] Subir al taxi"
+			if is_instance_valid(return_taxi) and (_near(return_taxi_exit,2.0) or _near(return_taxi.global_position,3.0)): return "[E] Subir al taxi"
 	return ""
 
 func interact() -> bool:
@@ -715,7 +719,6 @@ func interact() -> bool:
 				_dialog("Daniel","Coño, mano... salimos cinco minutos y mira cómo terminamos. Mañana resolvemos.","Volver",business.close)
 			else:
 				_dialog("Calabozo","La litera izquierda es tuya. Daniel está junto a la otra. El baño y el lavamanos están a la derecha.","Entendido",business.close)
-		"release": _farewell()
 		"taxi": _return_taxi_trip()
 	return true
 
@@ -791,6 +794,46 @@ func _uniform(parent: Node3D,style: int) -> Person:
 	person._part(person,"head",Vector3(0,1.765,.14),Vector3(.28,.035,.21),Color("#263746"))
 	person._part(person,"box",Vector3(-.09,1.28,.13),Vector3(.045,.048,.012),Color("#d5c68d"))
 	return person
+
+func _line(words: String,duration: float = 3.2) -> void:
+	if not is_instance_valid(subtitle_layer):
+		subtitle_layer = CanvasLayer.new()
+		add_child(subtitle_layer)
+		subtitle_layer.layer = 52
+		subtitle_text = Label.new()
+		subtitle_layer.add_child(subtitle_text)
+		subtitle_text.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		subtitle_text.offset_left = 36
+		subtitle_text.offset_right = -36
+		subtitle_text.offset_top = -115
+		subtitle_text.offset_bottom = -60
+		subtitle_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		subtitle_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		subtitle_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		subtitle_text.add_theme_font_size_override("font_size",20)
+		subtitle_text.add_theme_color_override("font_outline_color",Color.BLACK)
+		subtitle_text.add_theme_constant_override("outline_size",6)
+		subtitle_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	subtitle_text.text = words
+	subtitle_text.show()
+	subtitle_until = Time.get_ticks_msec()+int(duration*1000.0)
+
+func _process(delta: float) -> void:
+	if is_instance_valid(subtitle_text) and Time.get_ticks_msec()>=subtitle_until: subtitle_text.hide()
+	if is_instance_valid(kiko): kiko.tick(delta)
+
+func _physics_process(delta: float) -> void:
+	if departure_trip.is_empty(): return
+	var body: CharacterBody3D = departure_trip.body
+	if not is_instance_valid(body):
+		departure_trip = {}
+		return
+	departure_clock += delta
+	if game.incidents._drive_trip(departure_trip,delta) or departure_clock>=24.0:
+		body.velocity = Vector3.ZERO
+		body.remove_from_group("autonomous_traffic")
+		body.add_to_group("traffic_parked")
+		departure_trip = {}
 
 func _sound_wave(kind: String,looped: bool) -> AudioStreamWAV:
 	var rate := 16000
@@ -943,7 +986,7 @@ func _police_dialogue() -> void:
 	if is_instance_valid(officer): _look_at_point(officer.global_position)
 	var lines := ["Agente: Buenas noches. Carnés de identidad, por favor.","Daniel: Oficial, el mío lo dejé en la casa.","Tú: Yo tampoco lo tengo encima.","Agente: Tendrán que acompañarnos a la unidad."]
 	for line in lines:
-		business._notify(line)
+		_line(line,2.65)
 		await get_tree().create_timer(2.65).timeout
 	sequence_busy = false
 	_arrest()
@@ -1073,7 +1116,7 @@ func _begin_escort() -> void:
 		else:
 			arrest_second.queue_free()
 			arrest_second = null
-	business._notify("Agente: Pongan las manos al frente.")
+	_line("Agente: Pongan las manos al frente.")
 
 func _face_person(person: Person,target: Vector3,delta: float) -> void:
 	if not is_instance_valid(person): return
@@ -1109,7 +1152,7 @@ func _escort_tick(delta: float) -> void:
 			escort_clock = 0.0
 			escort_path = _escort_route(at)
 			escort_index = 0
-			business._notify("Agente: Caminen hacia la patrulla.")
+			_line("Agente: Caminen hacia la patrulla.")
 	elif escort_stage=="walk":
 		_pose_daniel_cuffs()
 		if escort_path.is_empty() or escort_index>=escort_path.size():
@@ -1204,7 +1247,7 @@ func _begin_boarding() -> void:
 	fade_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	fade_rect.color = Color(0,0,0,0)
 	fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	business._notify("Agente: Suban a la patrulla.")
+	_line("Agente: Suban a la patrulla.")
 
 func _end_escort_camera() -> void:
 	escort_active = false
@@ -1378,7 +1421,7 @@ func _station_escort() -> void:
 		var sign_side := signf((station_exit-patrol.global_position).dot(side))
 		var rear: Node3D = patrol_other_door if sign_side>0 else patrol_door
 		_look_at_point(station_exit)
-		business._notify("Agente: Bajen de la patrulla.")
+		_line("Agente: Bajen de la patrulla.")
 		if is_instance_valid(rear):
 			var opening := create_tween()
 			opening.tween_property(rear,"rotation:y",-signf(rear.position.x)*1.05,.6)
@@ -1398,7 +1441,7 @@ func _station_escort() -> void:
 			closing.tween_property(rear,"rotation:y",0.0,.4)
 			_cue("door")
 			await closing.finished
-		business._notify("Agente: Por aquí. Síganme.")
+		_line("Agente: Por aquí. Síganme.")
 		var route: PackedVector3Array = station_access.get("path",PackedVector3Array())
 		for point in route:
 			var origin: Vector3 = game.player.global_position-Vector3.UP*.86
@@ -1415,7 +1458,7 @@ func _station_escort() -> void:
 	else:
 		var origin: Vector3 = game.player.global_position-Vector3.UP*.86
 		var target := _ground(origin+Vector3(0,0,-2.2))
-		business._notify("Agente: Por aquí. Síganme.")
+		_line("Agente: Por aquí. Síganme.")
 		if target.is_finite() and _lead_clear(origin,target):
 			if is_instance_valid(officer):
 				var ahead := _ground(target+Vector3(0,0,-.8))
@@ -1516,9 +1559,9 @@ func _reception_sequence(processing: bool,entry: bool = false) -> void:
 	_walk_scene(actor,room_at+Vector3(-.6,0,.25),1.4)
 	await _player_walk(room_at+Vector3(.9,0,.05),1.4)
 	if is_instance_valid(reception_guard): _look_at_point(reception_guard.global_position)
-	var lines: Array[String] = ["Agente: Ya comprobamos sus datos. Pueden retirarse.","Agente: Aquí tienen sus pertenencias. Procuren llevar sus documentos."] if processing else ["Agente: Nombres y apellidos, por favor.","Agente: Vamos a comprobar sus datos.","Agente: Sus pertenencias quedan aquí hasta mañana.","Agente: Acompáñenme al calabozo."]
+	var lines := ["Agente: Ya comprobamos sus datos. Pueden retirarse.","Agente: Aquí tienen sus pertenencias. Procuren llevar sus documentos."] if processing else ["Agente: Nombres y apellidos, por favor.","Agente: Vamos a comprobar sus datos.","Agente: Sus pertenencias quedan aquí hasta mañana.","Agente: Acompáñenme al calabozo."]
 	for line in lines:
-		business._notify(line)
+		_line(line,2.65)
 		await get_tree().create_timer(2.65).timeout
 	if processing:
 		_walk_scene(actor,room_at+Vector3(.6,0,2.6),1.5)
@@ -1634,8 +1677,10 @@ func _enter_cell(escorted: bool = false) -> void:
 		var room_at := reception_room.global_position
 		_look_at_point(reception_door.global_position)
 		_walk_scene(reception_guard,room_at+Vector3(0,0,-3.0),1.4)
-		_walk_scene(actor,room_at+Vector3(.55,0,-2.7),1.4)
-		await _player_walk(room_at+Vector3(0,0,-2.5),1.4)
+		_walk_scene(actor,room_at+Vector3(-.65,0,-.3),.6)
+		await _player_walk(room_at+Vector3(-.45,0,-.4),.8)
+		_walk_scene(actor,room_at+Vector3(.45,0,-2.8),1.5)
+		await _player_walk(room_at+Vector3(0,0,-2.5),1.5)
 		await _swing_door(reception_door,-PI*.5)
 		_walk_scene(reception_guard,CELL+Vector3(-.55,0,6.1),3.8)
 		_walk_scene(actor,CELL+Vector3(.5,0,6.4),3.8)
@@ -1643,7 +1688,7 @@ func _enter_cell(escorted: bool = false) -> void:
 		await _swing_door(corridor_door,PI*.5)
 		_walk_scene(actor,CELL+Vector3(.55,0,4.55),1.2)
 		await _player_walk(CELL+Vector3(0,0,4.25),1.2)
-		business._notify("Agente: Pasen al calabozo.")
+		_line("Agente: Pasen al calabozo.")
 		_look_at_point(CELL+Vector3(0,1,1))
 		for arm in guard.arms: arm.rotation.x = -.9
 		_cue("keys")
@@ -1662,7 +1707,7 @@ func _enter_cell(escorted: bool = false) -> void:
 		await closing.finished
 		await get_tree().create_timer(.35).timeout
 		cell_admission = false
-	business._notify("Daniel: Asere, esto sí que no estaba en los planes.")
+	_line("Daniel: Asere, esto sí que no estaba en los planes.")
 
 func _place_indoor(at: Vector3) -> void:
 	game.player.global_position = at
@@ -1751,13 +1796,13 @@ func _sleep() -> void:
 	game.player.global_position = CELL+CELL_SPAWN
 	_look_at_point(CELL+Vector3(0,1,4.5))
 	await _fade_to(0.0,.7)
-	business._notify("Agente: Levántense, pueden salir.")
+	_line("Agente: Levántense, pueden salir.")
 	if is_instance_valid(cell_guard):
 		for arm in cell_guard.arms: arm.rotation.x = -.9
 	await _swing_door(cell_gate,-PI*.5)
 	if is_instance_valid(cell_guard):
 		for arm in cell_guard.arms: arm.rotation.x = 0.0
-	business._notify("Kiko: No se olviden de llamarme, asere.")
+	_line("Kiko: No se olviden de llamarme, asere.")
 	if is_instance_valid(actor): _walk_scene(actor,CELL+Vector3(.55,0,4.2),2.0)
 	await _player_walk(CELL+Vector3(0,0,4.2),2.0)
 	await _swing_door(corridor_door,PI*.5)
@@ -1786,19 +1831,80 @@ func _release_scene() -> void:
 	business._notify("Los agentes los dejan salir.")
 
 func _farewell() -> void:
+	if sequence_busy or phase()!="release": return
 	if not _prepare_return_taxi(_point("night_station")):
 		business._notify("Daniel está esperando que se libere una parada para el taxi.")
 		return
-	_dialog("Daniel","Mira, mano, vete en este taxi, que te va a llevar a tu casa.","Gracias, mano.",_go_home)
+	sequence_busy = true
+	if is_instance_valid(actor):
+		_look_at_point(actor.global_position)
+		_face_person(actor,game.player.global_position,.5)
+	_line("Daniel: Mira, mano, vete en este taxi, que te va a llevar a tu casa. Yo me encargo de eso.",4.6)
+	await get_tree().create_timer(4.4).timeout
+	if is_instance_valid(actor):
+		var goal := _ground(return_taxi_exit+Vector3(.7,0,.65))
+		if goal.is_finite() and _lead_clear(actor.global_position,goal):
+			var seconds := clampf(actor.global_position.distance_to(goal)/1.7,.6,5.0)
+			_look_at_point(goal)
+			await _walk_scene(actor,goal,seconds)
+	var door_node := _taxi_rear()
+	if is_instance_valid(door_node):
+		if is_instance_valid(actor):
+			_face_person(actor,door_node.global_position,.5)
+			for arm in actor.arms: arm.rotation.x = -.7
+		await _swing_door(door_node,-signf(door_node.position.x)*1.05)
+		if is_instance_valid(actor):
+			for arm in actor.arms: arm.rotation.x = 0.0
+	_go_home()
+	sequence_busy = false
 
 func _go_home() -> void:
 	if phase()!="release": return
 	_save_phase("taxi")
 	business.close()
-	_mark(return_taxi.global_position,"Taxi a casa")
+	_mark(return_taxi_exit,"Taxi a casa")
 	goodbye_clock = 0.0
-	if is_instance_valid(actor): goodbye_target = _ground(actor.global_position+Vector3(5,0,3))
+	goodbye_target = Vector3.INF
 	business._notify("Sube al taxi. Daniel se encargó del viaje.")
+
+func _taxi_rear() -> Node3D:
+	if not is_instance_valid(return_taxi): return null
+	var side: Vector3 = return_taxi.global_basis.x
+	return return_other_door if (return_taxi_exit-return_taxi.global_position).dot(side)>0.0 else return_door
+
+func _taxi_shell() -> void:
+	return_door = null
+	return_other_door = null
+	if is_instance_valid(game.arrival_story):
+		for child in return_taxi.get_children():
+			if child is MeshInstance3D or child is Label3D: child.hide()
+		var visual := Node3D.new()
+		return_taxi.add_child(visual)
+		var story = game.arrival_story
+		var old_lid: Node3D = story.lid
+		var old_door: Node3D = story.door
+		var old_other: Node3D = story.opposite_door
+		story._car_shell(visual,Color("#d3a843"),true,false)
+		return_door = story.door
+		return_other_door = story.opposite_door
+		story.lid = old_lid
+		story.door = old_door
+		story.opposite_door = old_other
+		business._box(return_taxi,Vector3(0,1.81,-.25),Vector3(.54,.18,.28),Color("#e8cd79"))
+		for side in [-1.0,1.0]:
+			var plaque: Label3D = business._label(return_taxi,"TAXI",Vector3(0,1.81,-.25+float(side)*.15),Color("#282827"))
+			plaque.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+			plaque.rotation.y = 0.0 if float(side)>0.0 else PI
+		var driver := Person.new()
+		return_taxi.add_child(driver)
+		driver.setup(414)
+		driver.remove_from_group("social_people")
+		driver.remove_from_group("pedestrian_spacing")
+		driver.position = Vector3(.39,.17,.19)
+		driver.scale = Vector3.ONE*.74
+		for leg in driver.limbs: leg.rotation.x = -1.45
+		for knee in driver.knees: knee.rotation.x = 1.35
+		for arm in driver.arms: arm.rotation.x = -1.15
 
 func _park_return_taxi(at: Vector3, radius: float) -> bool:
 	for option in game.incidents._berths(at,radius):
@@ -1820,7 +1926,9 @@ func _prepare_return_taxi(at: Vector3) -> bool:
 	return_taxi = game.taxis._make_taxi(0)
 	return_taxi.name = "TaxiRegresoDaniel"
 	return_taxi.add_to_group("traffic_parked")
-	if _park_return_taxi(at,28.0): return true
+	if _park_return_taxi(at,28.0):
+		_taxi_shell()
+		return true
 	return_taxi.queue_free()
 	return_taxi = null
 	return false
@@ -1830,52 +1938,73 @@ func _return_taxi_trip() -> void:
 	return_taxi_busy = true
 	business.close()
 	game.player.velocity = Vector3.ZERO
-	return_taxi_cover = CanvasLayer.new()
-	add_child(return_taxi_cover)
-	return_taxi_cover.layer = 55
-	var cover := ColorRect.new()
-	return_taxi_cover.add_child(cover)
-	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cover.color = Color(0,0,0,0)
-	cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var fade := create_tween()
-	fade.tween_property(cover,"color:a",1.0,.55)
-	await fade.finished
+	game.first_person = true
+	game._apply_camera_mode()
+	var origin: Vector3 = game.player.global_position-Vector3.UP*.86
+	if _lead_clear(origin,return_taxi_exit) and origin.distance_to(return_taxi_exit)>.2:
+		await _player_walk(return_taxi_exit,clampf(origin.distance_to(return_taxi_exit)/1.5,.35,2.0))
+	var door_node := _taxi_rear()
+	if is_instance_valid(door_node):
+		_look_at_point(door_node.global_position)
+		await _swing_door(door_node,-signf(door_node.position.x)*1.05)
+		game.player_shape.set_deferred("disabled",true)
+		var seat: Vector3 = return_taxi.to_global(Vector3(signf(door_node.position.x)*.34,.75,-.72))
+		var board := create_tween()
+		board.tween_property(game.player,"global_position",seat,.8)
+		await board.finished
+		await _swing_door(door_node,0.0)
+	_play_ambient("engine")
+	await _fade_to(1.0,.6)
 	await get_tree().create_timer(1.5).timeout
 	var home: Vector3 = world.garage_home_site.get("door",world.home_spawn)
 	var old_pos: Vector3 = return_taxi.global_position
+	var old_angle: float = return_taxi.rotation.y
+	var old_exit := return_taxi_exit
 	return_taxi.global_position = Vector3(0,-100,0)
-	if not _park_return_taxi(home,28.0):
+	if not _park_return_taxi(home,28.0) and not _park_return_taxi(home,45.0):
 		return_taxi.global_position = old_pos
-		var retry_fade := create_tween()
-		retry_fade.tween_property(cover,"color:a",0.0,.55)
-		await retry_fade.finished
-		return_taxi_cover.queue_free()
+		return_taxi.rotation.y = old_angle
+		return_taxi_exit = old_exit
+		game.player.global_position = old_exit+Vector3.UP*.86
+		game.player_shape.set_deferred("disabled",false)
+		_stop_ambient()
+		await _fade_to(0.0,.55)
 		return_taxi_busy = false
 		business._notify("No hay una parada libre junto a casa. Intenta subir otra vez.")
 		return
 	var exit := return_taxi_exit
-	var side := (exit-return_taxi.global_position)
-	side.y = 0.0
-	var start: Vector3 = exit-side.normalized()*.45+Vector3.UP*.86
-	game.player.global_position = start
+	door_node = _taxi_rear()
+	if is_instance_valid(door_node):
+		game.player.global_position = return_taxi.to_global(Vector3(signf(door_node.position.x)*.34,.75,-.72))
+	else:
+		var side := (exit-return_taxi.global_position)
+		side.y = 0.0
+		game.player.global_position = exit-side.normalized()*.45+Vector3.UP*.86
 	game.player.velocity = Vector3.ZERO
-	var reveal := create_tween()
-	reveal.tween_property(cover,"color:a",0.0,.65)
-	await reveal.finished
-	var step := create_tween()
-	step.tween_property(game.player,"global_position",exit+Vector3.UP*.86,.45)
-	await step.finished
-	return_taxi_cover.queue_free()
+	_look_at_point(exit)
+	await _fade_to(0.0,.65)
+	if is_instance_valid(door_node): await _swing_door(door_node,-signf(door_node.position.x)*1.05)
+	await _player_walk(exit,.9)
+	game.player_shape.set_deferred("disabled",false)
+	if is_instance_valid(door_node): await _swing_door(door_node,0.0)
+	_stop_ambient()
+	_look_at_point(home)
 	return_taxi_busy = false
 	state.night_taxi_taken = true
 	state.night_taxi_arrived = true
 	_remember("night_taxi_dropoff",exit)
-	_complete()
 	var parked: CharacterBody3D = return_taxi
 	return_taxi = null
-	await get_tree().create_timer(10.0).timeout
-	if is_instance_valid(parked): parked.queue_free()
+	_complete()
+	await get_tree().create_timer(1.2).timeout
+	if not is_instance_valid(parked): return
+	var target := parked.global_position+parked.global_basis.z*42.0
+	var departure: Dictionary = game.incidents._car_trip(parked,target,18.0)
+	if not departure.is_empty():
+		parked.remove_from_group("traffic_parked")
+		parked.add_to_group("autonomous_traffic")
+		departure_trip = departure.trip
+		departure_clock = 0.0
 
 func _complete() -> void:
 	if phase()!="taxi" or int(state.stage)!=2: return
@@ -1967,7 +2096,7 @@ func tick(delta: float) -> void:
 				if bool(state.get("night_taxi_arrived",false)):
 					_complete()
 					return
-				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi.global_position,"Taxi a casa")
+				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi_exit,"Taxi a casa")
 	elapsed += delta
 	if return_taxi_busy or cell_admission or sequence_busy: return
 	if escort_active:
@@ -1984,7 +2113,7 @@ func tick(delta: float) -> void:
 			var index := mini(2,floori((ride_elapsed-4.5)/3.33))
 			if index!=ride_line:
 				ride_line = index
-				business._notify(lines[index])
+				_line(lines[index],3.2)
 		if ride_elapsed>=14.5 and not sequence_busy:
 			sequence_busy = true
 			_finish_patrol_scene()
@@ -2026,15 +2155,17 @@ func tick(delta: float) -> void:
 		"cell":
 			if is_instance_valid(kiko_cell) and not kiko_seated: kiko_cell.animate(delta,false)
 			if is_instance_valid(actor): actor.animate(delta,false)
+		"release":
+			if elapsed>=1.3 and retry<=0.0:
+				retry = 3.0
+				_farewell()
+			retry = maxf(0.0,retry-delta)
 		"taxi":
 			if not is_instance_valid(return_taxi) and not bool(state.get("night_taxi_arrived",false)) and retry<=0.0:
 				retry = 3.0
-				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi.global_position,"Taxi a casa")
+				if _prepare_return_taxi(_point("night_station")): _mark(return_taxi_exit,"Taxi a casa")
 			retry = maxf(0.0,retry-delta)
-			if is_instance_valid(actor):
-				goodbye_clock += delta
-				if goodbye_target.is_finite(): game.yordi_mission._walk(actor,goodbye_target,delta,1.6,.8)
-				if goodbye_clock>12.0 or game.player.global_position.distance_to(actor.global_position)>35.0: actor.queue_free()
+			if is_instance_valid(actor): actor.animate(delta,false)
 			if game.taxi_riding:
 				if not bool(state.get("night_taxi_taken",false)):
 					state.night_taxi_taken = true
