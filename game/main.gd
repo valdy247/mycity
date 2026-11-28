@@ -1602,6 +1602,15 @@ func _reset_player() -> void:
 	player.velocity = Vector3.ZERO
 	_face_cuba_home()
 
+const NORMAL_WALK_SPEED := 4.5
+
+func normal_walk_speed() -> float:
+	var speed := NORMAL_WALK_SPEED
+	if business!=null and business.life!=null:
+		if adaptation_mode and float(business.life.state.get("illness_minutes",0.0))>0.0: speed *= .90
+		speed *= lerpf(1.0,.65,float(business.life.state.get("party_alcohol",0.0))/100.0)
+	return speed
+
 func _read_controls() -> Vector2:
 	var movement := Vector2.ZERO
 	if not gameplay_input():
@@ -2299,7 +2308,7 @@ func _physics_process(delta: float) -> void:
 		_drive(delta, movement)
 	else:
 		var direction := Vector3(movement.x, 0, movement.y).normalized().rotated(Vector3.UP, yaw)
-		var speed: float = 8.0 if control_pressed(KEY_SHIFT) else 4.5
+		var speed: float = 8.0 if control_pressed(KEY_SHIFT) else normal_walk_speed()
 		# Fatigue affects sprinting gently, never forces a sleep or blocks walking.
 		if adaptation_mode and business!=null and business.life!=null:
 			var life_state: Dictionary = business.life.state
@@ -2315,9 +2324,9 @@ func _physics_process(delta: float) -> void:
 				if direction.length_squared()>.01:
 					life_state.fatigue = minf(100.0,tired+delta*.06)
 					life_state.fullness = maxf(0.0,fullness-delta*.025)
-			if float(life_state.get("illness_minutes",0.0))>0.0: speed *= .90
+			if sprinting and float(life_state.get("illness_minutes",0.0))>0.0: speed *= .90
 			if float(life_state.get("overfull_minutes",0.0))>0.0 and sprinting: speed *= .92
-		if business!=null and business.life!=null:
+		if control_pressed(KEY_SHIFT) and business!=null and business.life!=null:
 			var alcohol := float(business.life.state.get("party_alcohol",0.0))
 			speed *= lerpf(1.0,.65,alcohol/100.0)
 		if business!=null and business.first_story!=null and business.first_story.carrying_table(): speed = 2.1
