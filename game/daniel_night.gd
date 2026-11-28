@@ -29,6 +29,10 @@ var patrol_door: Node3D
 var lead_retry := 0.0
 var lead_still := 0.0
 var lead_notice := false
+var lead_path := PackedVector3Array()
+var lead_index := 0
+var lead_goal := Vector3.INF
+var lead_last_detour := Vector3.INF
 
 func setup(host) -> void:
 	party = host
@@ -109,6 +113,8 @@ func _actor_near(p: Vector3) -> bool:
 	game.yordi_mission.walkers.erase(actor.get_instance_id())
 	return true
 
+# Daniel owns a persistent route. Never move a single frame on a detour
+# and then discard it; that produced centimetre-per-second movement.
 func _lead(delta: float,target: Vector3) -> void:
 	if not target.is_finite(): return
 	lead_retry = maxf(0.0,lead_retry-delta)
@@ -123,32 +129,123 @@ func _lead(delta: float,target: Vector3) -> void:
 				business._notify("Daniel está saliendo. Deja libre la puerta.")
 			return
 		lead_notice = false
+		lead_path = PackedVector3Array()
+		lead_retry = 0.0
+		actor.remove_meta("conversation_until")
 		business._notify("Daniel: Dale, mano, vamos caminando.")
 	if actor.global_position.distance_to(player_at)>12.0 and not world.street_geometry.point_on_road(actor.global_position):
 		actor.animate(delta,false)
 		return
-	var before: Vector3 = actor.global_position
-	if game.yordi_mission._walk(actor,target,delta,1.8,1.1):
-		lead_still = 0.0
+	if actor.global_position.distance_to(target)<1.4:
+		actor.animate(delta,false)
 		return
-	if before.distance_to(actor.global_position)<.001: lead_still += delta
-	else: lead_still = 0.0
-	if lead_still>=2.0 and lead_retry<=0.0:
+	if not lead_goal.is_finite() or lead_goal.distance_to(target)>.25:
+		lead_goal = target
+		lead_path = PackedVector3Array()
+		lead_retry = 0.0
+		lead_still = 0.0
+		lead_notice = false
+	if lead_index>=lead_path.size():
+		if lead_retry>0.0:
+			actor.animate(delta,false)
+			return
+		lead_path = _plan_lead(actor.global_position,target,player_at)
+		lead_index = 0
 		lead_retry = 1.0
-		game.yordi_mission.walkers.erase(actor.get_instance_id())
-		var direction := target-before
-		direction.y = 0.0
-		if direction.length_squared()>.01:
-			for angle in [0.0,.65,-.65,1.25,-1.25,PI*.5,-PI*.5]:
-				var candidate := before+direction.normalized().rotated(Vector3.UP,float(angle))*1.2
-				var ground: Vector3 = game.yordi_mission._ground(candidate,false)
-				if not ground.is_finite() or ground.distance_to(player_at)<.9: continue
-				if not world.pedestrian_segment_clear(before,ground) or not world.pedestrian_space_clear(actor,ground,.58): continue
-				actor.walk_to(ground,delta,1.8)
-				break
-	if lead_still>=6.0 and not lead_notice:
-		lead_notice = true
-		business._notify("Daniel está buscando paso. La cafetería está marcada en el GPS.")
+		if lead_path.is_empty():
+			lead_still += 1.0
+			actor.animate(delta,false)
+			if lead_still>=5.0 and not lead_notice:
+				lead_notice = true
+				business._notify("Daniel está buscando paso. Deja libre la acera; el destino está marcado.")
+			return
+	while lead_index<lead_path.size() and actor.global_position.distance_to(lead_path[lead_index])<.12:
+		lead_index += 1
+	if lead_index>=lead_path.size():
+		actor.animate(delta,false)
+		return
+	var next: Vector3 = lead_path[lead_index]
+	var before: Vector3 = actor.global_position
+	var step := before.move_toward(next,1.8*delta)
+	# Check each actual step. Keep the chosen waypoint until reached.
+	if step.distance_to(player_at)<.85 and step.distance_to(player_at)<before.distance_to(player_at):
+		actor.animate(delta,false)
+		lead_still += delta
+	elif world.pedestrian_segment_clear(before,step) and world.pedestrian_space_clear(actor,step,.52):
+		actor.remove_meta("conversation_until")
+		actor.walk_to(next,delta,1.8)
+		lead_still = 0.0
+		lead_notice = false
+	else:
+		actor.animate(delta,false)
+		lead_still += delta
+	if lead_still>=1.5:
+		lead_path = PackedVector3Array()
+		lead_index = 0
+		lead_retry = 0.0
+
+func _plan_lead(start: Vector3,target: Vector3,player_at: Vector3) -> PackedVector3Array:
+	var goals: Array[Vector3] = []
+	# The door marker can be against a wall. Route to a nearby walkable point.
+	for radius in [0.0,.8,1.4,2.2]:
+		for i in range(1 if float(radius)==0.0 else 8):
+			var angle := float(i)*TAU/8.0
+			var p: Vector3 = game.yordi_mission._ground(target+Vector3(cos(angle),0,sin(angle))*float(radius))
+			if not p.is_finite() or p.distance_to(player_at)<.85: continue
+			goals.append(p)
+		if goals.size()>=5: break
+	if goals.is_empty(): return PackedVector3Array()
+	for goal in goals:
+		if world.pedestrian_segment_clear(start,goal): return PackedVector3Array([goal])
+	var router = game.monte_pedestrians
+	if router.initialized:
+		# Try several reachable nodes instead of trusting only the closest
+		# one, which may lie behind a portal column or on another component.
+		var graph: AStar3D = router.graph
+		var starts: Array = []
+		for id in router._near_ids(start,10.0):
+			var node: Vector3 = graph.get_point_position(int(id))
+			if graph.get_point_connections(int(id)).is_empty(): continue
+			if not world.pedestrian_segment_clear(start,node): continue
+			starts.append({"id":int(id),"d":start.distance_to(node)})
+		starts.sort_custom(func(a,b): return float(a.d)<float(b.d))
+		var ends: Array = []
+		for goal in goals:
+			for id in router._near_ids(goal,9.0):
+				var node: Vector3 = graph.get_point_position(int(id))
+				if graph.get_point_connections(int(id)).is_empty(): continue
+				if not world.pedestrian_segment_clear(node,goal): continue
+				ends.append({"id":int(id),"p":goal,"d":node.distance_to(goal)+goal.distance_to(target)})
+		ends.sort_custom(func(a,b): return float(a.d)<float(b.d))
+		for s in starts.slice(0,8):
+			for e in ends.slice(0,10):
+				var path: PackedVector3Array = graph.get_point_path(int(s.id),int(e.id))
+				if path.is_empty(): continue
+				path.append(Vector3(e.p))
+				return path
+	# A real local detour, retained until the NPC reaches its end.
+	# Prefer points that open a path to the public graph and toward the goal.
+	var best := Vector3.INF
+	var best_score := INF
+	var forward := target-start
+	forward.y = 0.0
+	if forward.length_squared()<.01: return PackedVector3Array()
+	for radius in [2.0,3.5,5.0]:
+		for angle in [0.0,.5,-.5,1.0,-1.0,PI*.5,-PI*.5,2.2,-2.2,PI]:
+			var sample := start+forward.normalized().rotated(Vector3.UP,float(angle))*float(radius)
+			var p: Vector3 = game.yordi_mission._ground(sample,false)
+			if not p.is_finite() or p.distance_to(player_at)<.85: continue
+			if not world.pedestrian_segment_clear(start,p) or not world.pedestrian_space_clear(actor,p,.65): continue
+			var score := p.distance_to(target)+start.distance_to(p)*.15
+			if lead_last_detour.is_finite() and p.distance_to(lead_last_detour)<1.5: score += 12.0
+			if router.initialized and router._nearest(p,7.0)>=0: score -= 4.0
+			if score<best_score:
+				best = p
+				best_score = score
+	if best.is_finite():
+		lead_last_detour = start
+		return PackedVector3Array([best])
+	return PackedVector3Array()
 
 func _dialog(title: String,body: String,next: String,callback: Callable) -> void:
 	business._open(title,body)
