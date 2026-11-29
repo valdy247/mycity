@@ -47,6 +47,8 @@ var guest_door: Node3D
 var guest_door_tween: Tween
 var guest_door_open := false
 var held_broom: Node3D
+var held_broom_handle: Node3D
+var broom_stroke_clock := 0.0
 var paint_cans: Dictionary = {}
 var floor_image: Image
 var floor_texture: ImageTexture
@@ -4668,8 +4670,14 @@ func _make_brush_model(root: Node3D,color: Color) -> MeshInstance3D:
 	business._box(root,Vector3(0,0,.10),Vector3(.07,.06,.23),Color("#95633d"))
 	return business._box(root,Vector3(0,0,-.08),Vector3(.16,.055,.15),color)
 
-func _make_broom_model(root: Node3D) -> void:
-	business._box(root,Vector3(0,.74,0),Vector3(.055,1.34,.055),Color("#9c7646"))
+func _make_broom_model(root: Node3D,grounded: bool = false) -> void:
+	if grounded:
+		held_broom_handle = Node3D.new()
+		root.add_child(held_broom_handle)
+		held_broom_handle.position = Vector3(0,.18,0)
+		business._box(held_broom_handle,Vector3(0,.62,0),Vector3(.055,1.28,.055),Color("#9c7646"))
+	else:
+		business._box(root,Vector3(0,.74,0),Vector3(.055,1.34,.055),Color("#9c7646"))
 	business._box(root,Vector3(0,.18,0),Vector3(.38,.08,.16),Color("#a14e37"))
 	business._box(root,Vector3(0,.075,0),Vector3(.40,.14,.18),Color("#c5a260"))
 
@@ -5137,8 +5145,8 @@ func _take_home_tool(tool: String) -> void:
 		held_broom = Node3D.new()
 		game.play_camera.add_child(held_broom)
 		held_broom.position = Vector3(.42,-.62,-1.18)
-		held_broom.rotation = Vector3(.95,0,0)
-		_make_broom_model(held_broom)
+		_make_broom_model(held_broom,true)
+		broom_stroke_clock = 0.0
 	_refresh_tools()
 	_save()
 
@@ -5287,7 +5295,46 @@ func _sweep_at(at: Vector3) -> void:
 	if changed:
 		_refresh_floor_marks()
 		home_paint_dirty = true
-	if is_instance_valid(held_broom): held_broom.rotation.z = sin(float(Time.get_ticks_msec())*.012)*.22
+# The broom head remains level on the real floor independently of camera pitch.
+# Its shaft pivots toward the player's grip instead of rotating the bristles.
+func _tick_grounded_broom(delta: float, sweeping: bool) -> bool:
+	if not is_instance_valid(held_broom) or not is_instance_valid(held_broom_handle): return false
+	var cam: Camera3D = game.play_camera
+	var actor_at: Vector3 = game.player.global_position
+	var forward := Vector3(-sin(game.yaw),0,-cos(game.yaw))
+	var right := Vector3(cos(game.yaw),0,-sin(game.yaw))
+	var space := get_world_3d().direct_space_state
+	var at := Vector3(actor_at.x,ROOM.y,actor_at.z)
+	if sweeping: broom_stroke_clock = fposmod(broom_stroke_clock+delta*7.0,TAU)
+	else: broom_stroke_clock = 0.0
+	var reach := .88+.19*sin(broom_stroke_clock) if sweeping else .78
+	var side := .18+.18*sin(broom_stroke_clock*2.0) if sweeping else .23
+	var target := at+forward*reach+right*side
+	# Shorten the stroke before solid walls or furniture, including head width.
+	var fraction := 1.0
+	for offset in [-.20,0.0,.20]:
+		var lateral := right*float(offset)+Vector3.UP*.14
+		var ray := PhysicsRayQueryParameters3D.create(at+lateral,target+lateral,1|4|8|32)
+		ray.exclude = [game.player.get_rid()]
+		var obstacle := space.intersect_ray(ray)
+		if not obstacle.is_empty():
+			fraction = minf(fraction,maxf(0.0,(at+lateral).distance_to(Vector3(obstacle.position))/maxf(.01,at.distance_to(target))-.17))
+	target = at.lerp(target,fraction)
+	var ground_ray := PhysicsRayQueryParameters3D.create(target+Vector3.UP*.25,target-Vector3.UP*.18,2)
+	var floor_hit := space.intersect_ray(ground_ray)
+	if fraction<.30 or floor_hit.is_empty() or Vector3(floor_hit.normal).y<.8:
+		held_broom.hide()
+		return false
+	held_broom.show()
+	var contact: Vector3 = floor_hit.position
+	# Bristles start at local y=.005; add only enough clearance for the
+	# existing tiled floor overlay, not a camera-relative vertical offset.
+	held_broom.global_transform = Transform3D(Basis(Vector3.UP,game.yaw),contact+Vector3.UP*.037)
+	var grip := cam.to_global(Vector3(.26,-.37,-.20))
+	var direction := held_broom.to_local(grip)-held_broom_handle.position
+	if direction.length_squared()>.001:
+		held_broom_handle.quaternion = Quaternion(Vector3.UP,direction.normalized())
+	return true
 
 func _tick_home_paint(delta: float) -> void:
 	_tick_dirt(delta)
@@ -5297,22 +5344,25 @@ func _tick_home_paint(delta: float) -> void:
 			paint_save_clock = 0.0
 			home_paint_dirty = false
 			_save()
+	if inside and String(state.paint_tool)=="broom":
+		var sweeping: bool = not business.modal_open() and game.gameplay_input() and game.primary_held()
+		var grounded := _tick_grounded_broom(delta,sweeping)
+		if sweeping and grounded:
+			paint_clock += delta
+			if paint_clock>=.15:
+				paint_clock = 0.0
+				_sweep_at(held_broom.global_position)
+		else: paint_clock = 0.0
+		return
 	if not inside or String(state.paint_tool).is_empty() or business.modal_open() or not game.gameplay_input() or not game.primary_held(): return
 	paint_clock += delta
 	if paint_clock<.15: return
 	paint_clock = 0.0
 	var cam: Camera3D = game.play_camera
-	var reach := 3.5 if String(state.paint_tool)=="broom" else 2.8
-	var ray := PhysicsRayQueryParameters3D.create(cam.global_position,cam.global_position-cam.global_basis.z*reach,1|2)
+	var ray := PhysicsRayQueryParameters3D.create(cam.global_position,cam.global_position-cam.global_basis.z*2.8,1|2)
 	ray.exclude = [game.player.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
 	if hit.is_empty(): return
-	if String(state.paint_tool)=="broom":
-		if hit.normal.y>.7 and absf(float(hit.position.y)-ROOM.y)<.12:
-			var point: Vector3 = hit.position
-			var at: Vector3 = game.player.global_position
-			if Vector2(point.x-at.x,point.z-at.z).length()<=2.5: _sweep_at(point)
-		return
 	if int(state.paint_charge)<=0 or not hit.collider.has_meta("home_paint_wall"): return
 	var id := String(hit.collider.get_meta("home_paint_wall"))
 	var normal: Vector3 = hit.normal
