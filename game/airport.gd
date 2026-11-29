@@ -37,6 +37,7 @@ var airport_flight_board: Label3D
 var airport_flight_clock := 0.0
 var airport_flight_page := 0
 var taxi_cabin_clock := 0.0
+var airport_taxi_test := false
 const DESK := Vector3(-2.7,0,-24.4)
 const PASSPORT_INTERACTION := Vector3(-2.7,0,-24.15)
 # Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
@@ -171,7 +172,8 @@ const NewGameReset = preload("res://new_game_reset.gd")
 
 func _ready() -> void:
 	var tree := get_tree()
-	var fresh := OS.get_cmdline_user_args().has("--new-story")
+	airport_taxi_test = OS.get_cmdline_user_args().has("--test-airport-taxi")
+	var fresh := OS.get_cmdline_user_args().has("--new-story") and not airport_taxi_test
 	if fresh and not bool(tree.get_meta("mycity_new_story_initialized",false)):
 		var result := NewGameReset.reset()
 		if not bool(result.ok):
@@ -181,9 +183,13 @@ func _ready() -> void:
 		tree.set_meta("mycity_new_story_initialized",true)
 		if tree.has_meta("mycity_adaptation"): tree.remove_meta("mycity_adaptation")
 	mobile = OS.has_feature("android") or OS.has_feature("ios") or OS.get_cmdline_user_args().has("--touch-controls")
-	progress.load_game()
+	if airport_taxi_test:
+		progress.save_enabled = false
+		progress.stage = 10
+		progress.cart_attached = false
+	else: progress.load_game()
 	# Explicit QA entry point: replay only the taxi prologue, never delete saves.
-	replay_departure = not fresh and OS.get_cmdline_user_args().has("--replay-airport-ride")
+	replay_departure = not airport_taxi_test and not fresh and OS.get_cmdline_user_args().has("--replay-airport-ride")
 	if replay_departure:
 		progress.stage = Progress.COMPLETE
 		progress.ride_finished = false
@@ -192,6 +198,11 @@ func _ready() -> void:
 	_make_environment()
 	_make_terminal()
 	_make_taxi()
+	if airport_taxi_test:
+		progress.checkpoint = taxi.to_global(Vector3(-1.65,.91,-3.5))
+		progress.cart_position = taxi.to_global(Vector3(.1,.03,-3.6))
+		var direction := taxi.global_position-progress.checkpoint
+		yaw = atan2(-direction.x,-direction.z)
 	_make_people()
 	_make_player()
 	_make_arrivals_props()
@@ -2258,7 +2269,7 @@ static func _warm_city_map() -> Dictionary:
 	return prepared
 
 func _start_city_warmup() -> void:
-	if city_warm_started or OS.has_feature("web"): return
+	if airport_taxi_test or city_warm_started or OS.has_feature("web"): return
 	city_warm_started = true
 	warm_start_ms = Time.get_ticks_msec()
 	city_warm_thread = Thread.new()
@@ -2295,6 +2306,11 @@ func _tick_departure(delta: float) -> void:
 		if not progress.ride_finished and cinema_fade.color.a<.99: _move_departure_taxi(delta)
 		cinema_fade.color.a = move_toward(cinema_fade.color.a,1.0,delta*1.6)
 		if cinema_fade.color.a>=.99: chapter_title.show()
+		if airport_taxi_test:
+			if departure_title_clock>=2.0:
+				chapter_loading.text = "Prueba finalizada · Esc para reiniciar"
+				chapter_loading.show()
+			return
 		if departure_title_clock>=2.0: chapter_loading.show()
 		if departure_title_clock>=2.2 and _poll_city_warmup():
 			entering_adaptation = true
@@ -2543,13 +2559,16 @@ func _toggle_menu() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if menu_open or mobile else Input.MOUSE_MODE_CAPTURED
 
 func _restart() -> void:
+	if airport_taxi_test:
+		get_tree().reload_current_scene()
+		return
 	# Only the new airport checkpoint is reset. Legacy saves remain untouched.
 	var fresh := Progress.new()
 	if fresh.save_game(): get_tree().reload_current_scene()
 	else: _notice("No se pudo reiniciar la misión.")
 
 func _legacy() -> void:
-	if OS.get_cmdline_user_args().has("--new-story"): return
+	if airport_taxi_test or OS.get_cmdline_user_args().has("--new-story"): return
 	get_tree().set_meta("mycity_classic_explicit",true)
 	if get_tree().has_meta("mycity_adaptation"): get_tree().remove_meta("mycity_adaptation")
 	get_tree().change_scene_to_file("res://main.tscn")
