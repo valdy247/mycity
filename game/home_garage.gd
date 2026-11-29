@@ -63,6 +63,11 @@ var world
 var business
 var state: Dictionary
 var interior: Node3D
+# Optional desktop benchmark: only the protagonist's rented interior.
+var house_ultra := OS.get_cmdline_user_args().has("--house-ultra")
+var ultra_maps: Dictionary = {}
+var ultra_materials: Dictionary = {}
+var ultra_cushions: Dictionary = {}
 # The fridge belongs to the rented house, not to the mission NPC.
 const RENTAL_FRIDGE_LOCAL := Vector3(-6.29,0,1.0)
 var rental_fridge: Node3D
@@ -692,6 +697,11 @@ func _solid(root: Node3D,p: Vector3,size: Vector3,color: Color,layer: int = 1) -
 		var base := visual.material_override as StandardMaterial3D
 		if base!=null:
 			visual.material_override = game.cuba_world.havana_textures.material(base,"tile")
+	if _ultra_inside(root):
+		if layer==2 and size.x>=5.0 and size.z>=5.0:
+			visual.material_override = _ultra_material(Color("#d7cbb5"),"tile")
+		else:
+			_ultra_surface(visual,color,size)
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -778,6 +788,9 @@ func _build_interior() -> void:
 		_decorate_rental_home()
 		_build_rental_fridge()
 		_build_rental_bathroom()
+		if house_ultra:
+			_ultra_house_details()
+			print("MyCity: HOUSE ULTRA visual benchmark enabled (Compatibility)")
 	_refresh_preview()
 
 # The city and interior are separate rooms; the door remains a logical
@@ -819,14 +832,16 @@ func _refresh_furniture(id: String) -> void:
 # Rental decoration is deliberately inexpensive-looking. All furniture
 # visuals are built locally; no assets, money, inventory or missions are granted.
 func _rental_part(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> MeshInstance3D:
-	return business._box(parent,at,size,paint) as MeshInstance3D
+	var part := business._box(parent,at,size,paint) as MeshInstance3D
+	if _ultra_inside(parent): _ultra_surface(part,paint,size)
+	return part
 
 func _rental_round(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
 	mesh.radius = .5
 	mesh.height = 1.0
-	mesh.radial_segments = 12
-	mesh.rings = 6
+	mesh.radial_segments = 40 if _ultra_inside(parent) else 12
+	mesh.rings = 24 if _ultra_inside(parent) else 6
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
 	part.material_override = business._mat(paint)
@@ -834,6 +849,7 @@ func _rental_round(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> Mes
 	parent.add_child(part)
 	part.position = at
 	part.scale = size
+	if _ultra_inside(parent): _ultra_surface(part,paint,size)
 	return part
 
 func _rental_cylinder(parent: Node3D,at: Vector3,radius: float,height: float,paint: Color) -> MeshInstance3D:
@@ -841,13 +857,14 @@ func _rental_cylinder(parent: Node3D,at: Vector3,radius: float,height: float,pai
 	mesh.top_radius = radius
 	mesh.bottom_radius = radius
 	mesh.height = height
-	mesh.radial_segments = 16
+	mesh.radial_segments = 40 if _ultra_inside(parent) else 16
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
 	part.material_override = business._mat(paint)
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(part)
 	part.position = at
+	if _ultra_inside(parent): _ultra_surface(part,paint,Vector3(radius*2.0,height,radius*2.0))
 	return part
 
 func _rental_root(parent: Node3D,at: Vector3,angle: float=0.0) -> Node3D:
@@ -870,12 +887,12 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 				for z in [-.30,.30]:
 					_rental_part(root,Vector3(float(x),.085,float(z)),Vector3(.11,.17,.11),dark)
 			for x in [-.40,.40]:
-				_rental_round(root,Vector3(float(x),.40,.065),Vector3(.79,.25,.67),cloth)
-				_rental_round(root,Vector3(float(x),.65,-.30),Vector3(.80,.64,.25),cloth.lightened(.055))
+				_ultra_cushion(root,Vector3(float(x),.40,.065),Vector3(.79,.25,.67),cloth)
+				_ultra_cushion(root,Vector3(float(x),.65,-.30),Vector3(.80,.64,.25),cloth.lightened(.055))
 			for x in [-.84,.84]:
-				_rental_round(root,Vector3(float(x),.47,.02),Vector3(.20,.32,.79),cloth.darkened(.10))
-			_rental_round(root,Vector3(-.63,.65,-.14),Vector3(.33,.33,.16),Color("#788477")).rotation.z = -.22
-			_rental_round(root,Vector3(.58,.65,-.15),Vector3(.30,.31,.16),Color("#ad7961")).rotation.z = .18
+				_ultra_cushion(root,Vector3(float(x),.47,.02),Vector3(.20,.32,.79),cloth.darkened(.10))
+			_ultra_cushion(root,Vector3(-.63,.65,-.14),Vector3(.33,.33,.16),Color("#788477")).rotation.z = -.22
+			_ultra_cushion(root,Vector3(.58,.65,-.15),Vector3(.30,.31,.16),Color("#ad7961")).rotation.z = .18
 		"mesa":
 			_rental_part(root,Vector3(0,.705,0),Vector3(1.20,.09,.80),wood)
 			_rental_part(root,Vector3(0,.61,0),Vector3(1.03,.14,.63),dark)
@@ -895,7 +912,7 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 			blanket.rotation.y = .18 if unmade else 0.0
 			_rental_part(root,Vector3(.20,.59,.16) if unmade else Vector3(0,.53,-.28),Vector3(.80,.09,.18) if unmade else Vector3(1.46,.045,.18),Color("#a7b8b4"))
 			for x in [-.35,.35]:
-				_rental_round(root,Vector3(float(x),.55,-.68),Vector3(.62,.18,.40),Color("#eee9d8"))
+				_ultra_cushion(root,Vector3(float(x),.55,-.68),Vector3(.62,.18,.40),Color("#eee9d8"))
 			_rental_part(root,Vector3(0,.53,-.95),Vector3(1.50,.87,.085),wood)
 			for x in [-.69,.69]:
 				_rental_part(root,Vector3(float(x),.54,-.95),Vector3(.09,1.04,.12),dark)
@@ -1034,6 +1051,12 @@ func _make_storage_leaf(root: Node3D,x: float,y: float,z: float,w: float,h: floa
 	var hinge := _rental_root(root,Vector3(x-w*.5,y-h*.5,z))
 	_rental_part(hinge,Vector3(w*.5,h*.5,0),Vector3(w,h,.05),paint)
 	_rental_part(hinge,Vector3(w*.77,h*.73,.035),Vector3(.12,.035,.035),Color("#77756a"))
+	if _ultra_inside(hinge):
+		# Shallow routed cabinet panels follow the original animated door.
+		for edge in [.055,w-.055]:
+			_rental_part(hinge,Vector3(float(edge),h*.5,.027),Vector3(.022,h-.08,.008),paint.darkened(.16))
+		for edge in [.055,h-.055]:
+			_rental_part(hinge,Vector3(w*.5,float(edge),.027),Vector3(w-.09,.022,.008),paint.darkened(.16))
 	_register_storage_door(hinge,Vector3(w*.5,h*.5,.02),Vector3(w,h,.10),label_text)
 	return hinge
 
@@ -1642,10 +1665,10 @@ func update_home_lighting(day: float,active: bool) -> float:
 		var visible_light := active and strength>.006
 		if source.visible!=visible_light: source.visible = visible_light
 		if source.shadow_enabled!=visible_light: source.shadow_enabled = visible_light
-		source.light_energy = 1.65*strength
+		source.light_energy = (2.25 if house_ultra else 1.65)*strength
 	# Constant low ambient for the entire interior. All room differences
 	# are produced by fixed local lights, window transmission and shadows.
-	return .009 if active else 0.0
+	return (.12 if house_ultra else .009) if active else 0.0
 
 func _make_light_switch(root: Node3D,key: String,at: Vector3,angle: float) -> void:
 	var node := _rental_root(root,at,angle)
@@ -2461,6 +2484,9 @@ func _refresh_tv_screen() -> void:
 	mat.emission_enabled = on
 	mat.emission = Color("#a9c2c9")
 	mat.emission_energy_multiplier = .5
+	if house_ultra:
+		mat.roughness = .19
+		mat.metallic = .12
 	television_screen.material_override = mat
 
 func _update_wall_clock() -> void:
@@ -4633,6 +4659,12 @@ func _home_wall(id: String,p: Vector3,size: Vector3,color: Color,positive: bool,
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = texture
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		if house_ultra and game.adaptation_mode:
+			# Preserve the paint-cell albedo texture and all paint interactions.
+			mat.roughness = .96
+			mat.normal_enabled = true
+			mat.normal_texture = _ultra_texture_set("plaster")["normal"]
+			mat.normal_scale = .30
 		visual.material_override = mat
 		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		home_paint_images[key] = img
@@ -5338,3 +5370,209 @@ func gps_hint() -> String:
 	var at: Vector3 = game.player.global_position
 	var distance := Vector2(at.x-waypoint_point.x,at.z-waypoint_point.z).length()
 	return "%s · %.0f m" % [waypoint_label,distance]
+
+
+# House-only procedural PBR materials. No downloaded assets and no changes
+# to mission state, body shapes, furniture IDs, switches or save data.
+func _ultra_inside(parent: Node3D) -> bool:
+	return house_ultra and is_instance_valid(interior) and (parent==interior or interior.is_ancestor_of(parent))
+
+func _ultra_kind(paint: Color) -> String:
+	var key := paint.to_html(false)
+	if key in ["77563e","554233","82694e","8a6d51","9b8062","78614a","8b7155","76573e","83654f","8a7057","8a6d54","685144","a39b82","c9bda1","cec3ac","bcb098","79694e","78634f","765c45"]:
+		return "wood"
+	if key in ["9f8b72","788477","ad7961","819b9c","a7b8b4","eee9d8","ded3bd","d5c3a6","96a69c","a49a84","807968","d9d5c7"]:
+		return "fabric"
+	if key in ["a9b5b5","b0bdbd","a6b2b1","a9b4b4","9caaa9","b4bfc0","c2b8a6","c9b27d","bca985","626b68","77756a"]:
+		return "metal"
+	if key in ["efeee6","efede2","f5f2e8","f4f1e7","e5e3d7","e5e2d8","d5ddd7","e8e9e5","e1e7e3","c3cbc7"]:
+		return "ceramic"
+	if key in ["777d76","596669","777e7f","454947"]:
+		return "stone"
+	return "plaster"
+
+func _ultra_texture_set(kind: String) -> Dictionary:
+	if ultra_maps.has(kind): return ultra_maps[kind]
+	var n := 512 if kind=="tile" else 256
+	var albedo := Image.create(n,n,false,Image.FORMAT_RGB8)
+	var height := Image.create(n,n,false,Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91827 + kind.hash()
+	var noise := FastNoiseLite.new()
+	noise.seed = 471
+	noise.frequency = .045
+	for y in range(n):
+		for x in range(n):
+			var u := float(x)/float(n)
+			var v := float(y)/float(n)
+			var speck := rng.randf_range(-.035,.035)
+			var cloud := noise.get_noise_2d(float(x),float(y))
+			var tone := .91 + cloud*.075 + speck
+			var relief := .50 + cloud*.08 + speck*.55
+			match kind:
+				"wood":
+					var grain := sin(TAU*(u*30.0+sin(v*TAU*2.0)*.48+cloud*.38))
+					var fine := sin(TAU*(u*81.0+sin(v*TAU)*.35))
+					tone = .87+grain*.075+fine*.025+cloud*.06+speck
+					relief = .52+grain*.055+fine*.025
+				"fabric":
+					var weave := sin(TAU*u*64.0)*sin(TAU*v*64.0)
+					tone = .91+weave*.07+speck
+					relief = .5+weave*.10+speck*.5
+				"metal":
+					tone = .95+sin(TAU*u*88.0)*.023+speck*.4
+					relief = .5+sin(TAU*u*88.0)*.022
+				"ceramic":
+					tone = .97+cloud*.025+speck*.20
+					relief = .5+cloud*.02
+				"stone":
+					tone = .87+cloud*.12+speck*1.4
+					relief = .5+cloud*.06+speck
+				"tile":
+					var seam := minf(minf(u,1.0-u),minf(v,1.0-v))
+					var edge := smoothstep(.010,.025,seam)
+					var mottled := .91+cloud*.10+speck*.55+sin(TAU*(u+v)*3.0+cloud*2.0)*.024
+					tone = lerpf(.52,mottled,edge)
+					relief = lerpf(.25,.57+cloud*.025,edge)
+			albedo.set_pixel(x,y,Color(tone,tone,tone))
+			height.set_pixel(x,y,Color(relief,relief,relief))
+	height.bump_map_to_normal_map(1.5)
+	albedo.generate_mipmaps()
+	height.generate_mipmaps(true)
+	var maps := {"albedo":ImageTexture.create_from_image(albedo),"normal":ImageTexture.create_from_image(height)}
+	ultra_maps[kind] = maps
+	return maps
+
+func _ultra_material(paint: Color,kind: String) -> StandardMaterial3D:
+	var key := kind+":"+paint.to_html(false)
+	if ultra_materials.has(key): return ultra_materials[key] as StandardMaterial3D
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = paint
+	var maps := _ultra_texture_set(kind)
+	mat.albedo_texture = maps["albedo"]
+	mat.normal_enabled = true
+	mat.normal_texture = maps["normal"]
+	mat.normal_scale = .65 if kind in ["fabric","wood","tile"] else .26
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	mat.roughness = .90
+	match kind:
+		"metal":
+			mat.metallic = .72
+			mat.roughness = .31
+		"ceramic":
+			mat.roughness = .24
+		"tile":
+			mat.roughness = .55
+			mat.uv1_triplanar = true
+			mat.uv1_scale = Vector3(2.0,2.0,2.0)
+		"wood":
+			mat.roughness = .64
+		"stone":
+			mat.roughness = .73
+	ultra_materials[key] = mat
+	return mat
+
+func _ultra_surface(part: MeshInstance3D,paint: Color,size: Vector3) -> void:
+	if part==null: return
+	part.material_override = _ultra_material(paint,_ultra_kind(paint))
+	# Only larger objects cast additional shadows, not every tiny screw.
+	if maxf(size.x,maxf(size.y,size.z))>=.42 and minf(size.x,minf(size.y,size.z))>=.07:
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+func _ultra_cushion(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> MeshInstance3D:
+	if not _ultra_inside(parent): return _rental_round(parent,at,size,paint)
+	if not ultra_cushions.has(size):
+		var box := BoxMesh.new()
+		box.size = size
+		box.subdivide_width = 18
+		box.subdivide_height = 18
+		box.subdivide_depth = 18
+		var arrays := box.get_mesh_arrays()
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var radius := minf(size.x,minf(size.y,size.z))*.42
+		var inner := size*.5-Vector3.ONE*radius
+		for i in range(vertices.size()):
+			var p := vertices[i]
+			var center := Vector3(clampf(p.x,-inner.x,inner.x),clampf(p.y,-inner.y,inner.y),clampf(p.z,-inner.z,inner.z))
+			var direction := (p-center).normalized()
+			vertices[i] = center+direction*radius
+			normals[i] = direction
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		var rounded := ArrayMesh.new()
+		rounded.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		ultra_cushions[size] = rounded
+	var part := MeshInstance3D.new()
+	part.mesh = ultra_cushions[size] as Mesh
+	part.material_override = _ultra_material(paint,"fabric")
+	parent.add_child(part)
+	part.position = at
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	return part
+
+func _ultra_ring(parent: Node3D,at: Vector3,inside_radius: float,outside_radius: float,scale_z: float,paint: Color,kind: String) -> void:
+	var ring := TorusMesh.new()
+	ring.inner_radius = inside_radius
+	ring.outer_radius = outside_radius
+	ring.rings = 48
+	ring.ring_segments = 16
+	var part := MeshInstance3D.new()
+	part.mesh = ring
+	part.material_override = _ultra_material(paint,kind)
+	parent.add_child(part)
+	part.position = at
+	part.scale.z = scale_z
+	part.scale.y = .45
+
+func _ultra_house_details() -> void:
+	var root := _rental_root(interior,Vector3.ZERO)
+	root.name = "HouseUltraVisualOnly"
+	var wood := Color("#77563e")
+	var steel := Color("#a9b5b5")
+	var ceramic := Color("#efeee6")
+	# Kitchen backsplash behind the existing counter: tiled, with grout.
+	var backsplash := _rental_part(rental_kitchen,Vector3(.25,1.30,-.365),Vector3(2.55,.65,.025),Color("#d5ddd7"))
+	backsplash.material_override = _ultra_material(Color("#d5ddd7"),"tile")
+	# Stainless rolled sink rim stays below the faucet and interaction target.
+	for z in [-.19,.19]:
+		_rental_part(rental_kitchen,Vector3(-.54,.99,float(z)),Vector3(.57,.022,.027),steel)
+	for x in [-.81,-.27]:
+		_rental_part(rental_kitchen,Vector3(float(x),.99,0),Vector3(.026,.022,.38),steel)
+	_rental_cylinder(rental_kitchen,Vector3(-.54,.997,.035),.033,.006,steel)
+	# CRT vent slots and a small non-interactive remote on the stand.
+	for i in range(8):
+		_rental_part(television,Vector3(-.22+float(i)*.052,1.23,-.035),Vector3(.025,.007,.16),Color("#272b29"))
+	var remote := _rental_root(television,Vector3(.43,.735,.09),.15)
+	_rental_part(remote,Vector3.ZERO,Vector3(.075,.023,.18),Color("#454947"))
+	for i in range(6):
+		for x in [-.019,.019]:
+			_rental_round(remote,Vector3(float(x),.016,-.056+float(i)*.021),Vector3(.013,.008,.013),Color("#b4b0a0"))
+	# Toilet seat and basin lips: curved ceramic, not additional collision.
+	_ultra_ring(bath_toilet,Vector3(0,.55,.09),.182,.258,1.24,ceramic,"ceramic")
+	_ultra_ring(bath_sink,Vector3(0,.965,.065),.240,.325,.73,ceramic,"ceramic")
+	_rental_cylinder(bath_sink,Vector3(0,.989,.065),.024,.006,steel)
+	# Glazed tiles on the fixed bathroom partition and towel hem.
+	var tiles := _rental_part(root,Vector3(5.45,.83,-3.425),Vector3(2.55,1.55,.018),Color("#d5ddd7"))
+	tiles.material_override = _ultra_material(Color("#d5ddd7"),"tile")
+	for y in [.94,1.00]:
+		_rental_part(root,Vector3(5.35,float(y),-3.48),Vector3(.46,.017,.009),Color("#788477"))
+	# Period-appropriate wall sockets and switch screws, flush with walls.
+	for p in [Vector3(-6.76,.40,2.0),Vector3(-6.76,.40,-4.9)]:
+		var outlet := _rental_root(root,p,PI*.5)
+		_rental_part(outlet,Vector3.ZERO,Vector3(.105,.12,.025),Color("#d5c3a6"))
+		for x in [-.022,.022]:
+			_rental_part(outlet,Vector3(float(x),0,.016),Vector3(.012,.036,.008),Color("#454947"))
+	# Garage pegboard with tools above the existing work area.
+	var board := _rental_root(root,Vector3(6.71,1.52,-2.2),-PI*.5)
+	_rental_part(board,Vector3.ZERO,Vector3(.82,.63,.035),wood)
+	for y in range(3):
+		for x in range(5):
+			_rental_cylinder(board,Vector3(-.31+float(x)*.15,-.20+float(y)*.19,.022),.009,.007,Color("#454947")).rotation.x = PI*.5
+	_rental_part(board,Vector3(-.20,-.02,.055),Vector3(.055,.36,.04),steel).rotation.z = -.22
+	_rental_part(board,Vector3(.14,-.03,.060),Vector3(.038,.31,.05),Color("#a14e37")).rotation.z = .16
+	# Softened edges and visible joinery on the entry door.
+	for y in [.23,1.96]:
+		_rental_part(guest_door,Vector3(.035,float(y),-.07),Vector3(.055,.12,.035),steel)
+	for x in [.12,1.08]:
+		_rental_part(guest_door,Vector3(float(x),1.1,-.073),Vector3(.025,1.82,.012),wood.darkened(.13))
