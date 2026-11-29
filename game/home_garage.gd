@@ -931,7 +931,7 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 			var blade := _rental_part(root,Vector3(float(side)*width*.25,-.49+float(i)*.14,.085),Vector3(width*.5-.045,.138,.018),glass)
 			blade.material_override = slat_mat
 			blade.rotation.x = -1.22 if window_open else -.30
-			slat_cast_off(blade)
+			blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			slats.append(blade)
 	for x in [-width*.5,width*.5,0.0]:
 		_rental_part(root,Vector3(float(x),0,.065),Vector3(.037,1.20,.065),dark)
@@ -939,20 +939,20 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 		_rental_part(root,Vector3(0,float(y),.065),Vector3(width+.04,.037,.065),dark)
 	# Thin sill, anchored at its back edge; curtains stop above the sill.
 	_rental_part(root,Vector3(0,-.635,.035),Vector3(width+.16,.045,.15),Color("#b9af98"))
-	var rod := _rental_cylinder(root,Vector3(0,.705,.175),.014,width+.24,dark)
+	var rod := _rental_cylinder(root,Vector3(0,.705,.205),.014,width+.24,dark)
 	rod.rotation.z = PI*.5
 	for side in [-1.0,1.0]:
 		var x := float(side)*(width*.5+.07)
 		_rental_part(root,Vector3(x,.705,.000),Vector3(.045,.085,.050),dark)
-		_rental_part(root,Vector3(x,.705,.086),Vector3(.022,.025,.18),dark)
-		_rental_round(root,Vector3(x,.705,.175),Vector3(.050,.045,.045),dark)
+		_rental_part(root,Vector3(x,.705,.102),Vector3(.022,.025,.21),dark)
+		_rental_round(root,Vector3(x,.705,.205),Vector3(.050,.045,.045),dark)
 	var curtains: Array[Node3D] = []
 	var fabric := _natural_bed_material(Color("#d9d1bc"),true)
 	fabric.cull_mode = BaseMaterial3D.CULL_DISABLED
 	fabric.roughness = 1.0
 	fabric.uv1_scale = Vector3(2,3,1)
 	for side in [-1.0,1.0]:
-		var curtain := _rental_root(root,Vector3(float(side)*width*.25,0,.175))
+		var curtain := _rental_root(root,Vector3(float(side)*width*.25,0,.205))
 		_make_window_fabric(curtain,width*.5+.025,fabric)
 		for i in range(5):
 			var loop_x := (float(i)/4.0-.5)*(width*.5-.025)
@@ -963,7 +963,7 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 		curtains.append(curtain)
 	var window_light := SpotLight3D.new()
 	root.add_child(window_light)
-	window_light.position = Vector3(0,.12,.25)
+	window_light.position = Vector3(0,.12,.29)
 	window_light.rotation = Vector3(-.20,PI,0)
 	window_light.spot_range = 7.2
 	window_light.spot_angle = 62.0
@@ -975,9 +975,6 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 	window_light.shadow_normal_bias = .6
 	window_light.hide()
 	home_windows.append({"root":root,"width":width,"slats":slats,"curtains":curtains,"window":window_open,"curtain":curtains_open,"id":window_id,"pane_material":daylight,"room":_home_room_at(at),"daylight_source":window_light})
-
-func slat_cast_off(part: MeshInstance3D) -> void:
-	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _make_window_fabric(parent: Node3D,width: float,mat: Material) -> void:
 	# One continuous cloth surface, with rounded vertical folds, a soft hem
@@ -1218,8 +1215,8 @@ func _decorate_rental_home() -> void:
 	_rental_window(decor,Vector3(-4.45,1.78,-5.76),0.0,1.45)
 	# Keep the east window clear of the bathroom partition and mirror.
 	_rental_window(decor,Vector3(6.76,2.0,2.35),-PI*.5,1.50)
-	_rental_wall_frame(decor,Vector3(-3.4,1.9,-2.18),0.0,Color("#8b9e8b"))
-	_rental_wall_frame(decor,Vector3(-2.72,1.9,-2.18),0.0,Color("#b59872"))
+	_rental_wall_frame(decor,Vector3(-3.4,1.9,-2.196),0.0,Color("#8b9e8b"))
+	_rental_wall_frame(decor,Vector3(-2.72,1.9,-2.196),0.0,Color("#b59872"))
 	# A low woven mat under the living-room area, below the existing
 	# sweepable floor overlay at y=.036.
 	_rental_part(decor,Vector3(-4.1,.012,2.68),Vector3(2.68,.020,2.40),Color("#a49a84"))
