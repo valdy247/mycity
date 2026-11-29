@@ -407,6 +407,7 @@ func touch_action(key: Key) -> void:
 	if home_exit_loading: return
 	if arrival_story!=null and arrival_story.active():
 		if key==KEY_E: arrival_story.interact()
+		elif key==KEY_SPACE: arrival_story.home_side_space()
 		return
 	if touch_blocked(): return
 	var event := InputEventKey.new()
@@ -1025,7 +1026,11 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if arrival_story!=null and arrival_story.active() and event is InputEventKey:
-		if event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E): arrival_story.interact()
+		# Let real UI controls receive keys while a household dialog is open.
+		if business!=null and business.modal_open(): return
+		if event.pressed and not event.echo:
+			if event.keycode==KEY_E or event.physical_keycode==KEY_E: arrival_story.interact()
+			elif event.keycode==KEY_SPACE or event.physical_keycode==KEY_SPACE: arrival_story.home_side_space()
 		get_viewport().set_input_as_handled()
 		return
 	if player!=null and (event is InputEventScreenTouch or event is InputEventScreenDrag):
