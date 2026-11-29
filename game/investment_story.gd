@@ -224,7 +224,12 @@ func _talk_tick(delta: float) -> void:
 	var speaker: Person = clerk if line in [6,7,8] else actor
 	if is_instance_valid(speaker) and speaker.visible:
 		speaker.animate(delta,false)
-		_face(speaker.global_position+Vector3.UP*1.45)
+		_face(speaker.global_position+Vector3.UP*(1.69 if speaker==actor else 1.45))
+		if speaker==actor:
+			var visual := actor.get_node_or_null("AlberticoHumanoid")
+			if is_instance_valid(visual) and visual.has_method("set_airport_face"):
+				var strength := absf(sin(clock*8.5))*.75 if String(LINES[line][0])=="Albertico" and speech_left>0.0 else 0.0
+				visual.call("set_airport_face",sin(clock*1.4)*.045,sin(clock*2.0)*.035,strength)
 		var to_player: Vector3 = game.player.global_position-speaker.global_position
 		speaker.rotation.y = lerp_angle(speaker.rotation.y,atan2(to_player.x,to_player.z),minf(1.0,delta*5.0))
 		if String(LINES[line][0])!="Tú":
@@ -333,12 +338,33 @@ func _separate_actor_position(at: Vector3) -> Vector3:
 			return candidate
 	return Vector3.INF
 
+# Preserve the same dedicated avatar across the second visit, shopping,
+# return trip and permanent stall. Do not replace the actor's motion rig.
+static func _attach_albertico_model(person: Node3D) -> void:
+	if not is_instance_valid(person) or person.has_node("AlberticoHumanoid"): return
+	var adapter_path := "res://daniel_humanoid.gd"
+	var model_path := "res://characters/local/albertico.glb"
+	if not ResourceLoader.exists(adapter_path): return
+	var adapter: Variant = load(adapter_path)
+	if adapter==null or not adapter.available(model_path):
+		push_warning("MyCity Albertico: falta el avatar deportivo albertico.glb.")
+		return
+	var visual: Node3D = adapter.new()
+	visual.name = "AlberticoHumanoid"
+	if not visual.call("attach_airport",person,model_path,true,0):
+		visual.free()
+		return
+	person.scale = Vector3(.89,1.07,.89)
+	for child in person.get_children():
+		if child is Label3D and child.text=="23": child.hide()
+
 func _spawn_actor(at: Vector3) -> void:
 	var created := not is_instance_valid(actor)
 	if created:
 		actor = Person.new()
 		add_child(actor)
 		actor.setup(810)
+		_attach_albertico_model(actor)
 		actor.remove_from_group("social_people")
 		actor.remove_from_group("pedestrian_spacing")
 	var safe := _separate_actor_position(at)
@@ -368,6 +394,7 @@ func _door_return() -> void:
 		actor = Person.new()
 		add_child(actor)
 		actor.setup(810)
+		_attach_albertico_model(actor)
 		actor.remove_from_group("social_people")
 		actor.remove_from_group("pedestrian_spacing")
 	actor.global_position = Vector3(-.7,110,5.5)
@@ -375,7 +402,7 @@ func _door_return() -> void:
 	actor_reposition_pending = false
 	actor.show()
 	game.garage.set_guest_door(true)
-	_face(actor.global_position+Vector3.UP*1.45)
+	_face(actor.global_position+Vector3.UP*1.69)
 	_set_phase("enter_actor")
 
 func _credit() -> void:
@@ -1099,6 +1126,7 @@ static func restore_business(parent_story) -> void:
 	var basis: Basis = parent_story.home.basis
 	business.stand.global_position = Vector3(layout.table)
 	business.stand.rotation.y = basis.get_euler().y
+	_attach_albertico_model(business.albertico)
 	business.albertico.global_position = Vector3(layout.seller)
 	business.albertico.rotation.y = basis.get_euler().y
 	if business.first_story!=null:
@@ -1272,7 +1300,7 @@ func tick(delta: float) -> void:
 			_mark(Vector3(-.7,111.3,4.25))
 			story.subtitle.text = "[E] Abrir puerta" if _near_return_door() else "Acércate a la puerta de entrada."
 		"enter_actor":
-			_face(actor.global_position+Vector3.UP*1.45)
+			_face(actor.global_position+Vector3.UP*1.69)
 			# Same short, authored threshold walk used for the first visit.
 			# The closed wall behind the visual door is not a street route.
 			if actor.walk_to(Vector3(-.7,110,4.7),delta,1.3):
