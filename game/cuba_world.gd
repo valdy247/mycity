@@ -77,6 +77,9 @@ var pedestrian_body := CapsuleShape3D.new()
 var pedestrian_cells: Dictionary = {}
 var pedestrian_cell_frame := -100
 var monte_columns: Dictionary = {}
+var monte_history_edges: Dictionary = {}
+var monte_history_count := 0
+var monte_history_enabled := OS.get_cmdline_user_args().has("--monte-architecture-test")
 var home_local_door := Vector3(0,0,1.65)
 var slots: Array = []
 var box_groups: Dictionary = {}
@@ -2752,7 +2755,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = [derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = [derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3057,6 +3060,8 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 	print("MyCity caché escena compilada: ", "guardada" if written else "no disponible"," · ",Time.get_ticks_msec()-save_started," ms")
 
 func _make_mapped_buildings(public_anchor: Vector3) -> void:
+	if monte_history_enabled: _historic_monte_scope()
+	monte_history_count = 0
 	var palette: Array[Color] = [Color("#a5b2a5"),Color("#c3b49b"),Color("#a2b8ba"),Color("#b19a88"),Color("#c3bc9d"),Color("#a4a29a"),Color("#b8ad99")]
 	var market_pos: Vector3 = geography.project(23.1234716,-82.3659728)
 	var market_poly_id := ""
@@ -3117,7 +3122,16 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if not market and not preserve_home and not avenue_faces.is_empty(): front = avenue_faces[0]
 		if front.is_empty() and not faces.is_empty(): front = faces[0]
 		var monte := not front.is_empty() and _arcade_edge(front.road) and not market
-		var base_color: Color = _monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))
+		var historic := monte_history_enabled and not front.is_empty() and _historic_monte_edge(front.road) and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office")
+		var history_seed := posmod(String(fp.id).hash(),2147483647)
+		if historic and height_source=="estimated":
+			# Three storeys are the default, with occasional two/four storey
+			# buildings. Measured OSM levels/heights remain authoritative.
+			var levels := 3
+			if history_seed%8==0: levels = 2
+			elif history_seed%8==1: levels = 4
+			h = 4.20+float(levels-1)*(3.05+float(history_seed%4)*.13)
+		var base_color: Color = _historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc")))
 		var paint := String(edit.get("paint",""))
 		if Color.html_is_valid(paint):
 			base_color = Color(paint)
@@ -3126,12 +3140,14 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
+		if historic: wall_key = "mapped_wall_historic_"+str(history_seed%16)
 		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
 		var wall := _mat(wall_key,base_color)
 		wall.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var portal := false
 		var portal_depth := 2.85 if monte else 2.25
 		var portal_ceiling := minf(3.4,h-.26) if monte else 3.4
+		if historic and h>=7.0: portal_ceiling = minf(4.02+float(history_seed%5)*.11,h-2.75)
 		var lower := poly
 		var extra: Array = []
 		if not front.is_empty() and bool(edit.get("portal",front.road.portal or monte)) and h>(3.10 if monte else 3.8):
@@ -3161,7 +3177,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 						var candidate := _arcade_cut(lower,face,float(depth))
 						if not candidate.is_empty():
 							lower = candidate
-							portal_ceiling = minf(3.4,h-.26)
+							if not historic: portal_ceiling = minf(3.4,h-.26)
 							face_depth = float(depth)
 							recessed = true
 							break
@@ -3183,20 +3199,27 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if local_dressing and h>=3.0 and h<=15.0 and posmod(String(fp.id).hash(),5)==0:
 			_havana_roof_cistern(poly,center,h)
 		if not front.is_empty():
-			_detail_front(front,h,idx,portal,market,monte,portal_depth,PackedVector2Array() if preserve_home or market or avenue_faces.is_empty() else lower,local_dressing)
+			if historic:
+				monte_history_count += 1
+				_historic_front(front,h,portal_ceiling,history_seed,portal,portal_depth,lower)
+			else:
+				_detail_front(front,h,idx,portal,market,monte,portal_depth,PackedVector2Array() if preserve_home or market or avenue_faces.is_empty() else lower,local_dressing)
 			if monte and portal:
-				_monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color)
-			if not preserve_home and not market and _avenue_edge(front.road):
+				_monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color,history_seed if historic else -1)
+			if not historic and not preserve_home and not market and _avenue_edge(front.road):
 				_avenue_bays(front,h,portal_ceiling,portal_depth,lower,idx,base_color,portal,local_dressing)
 			for entry in extra:
 				var side_front: Dictionary = entry.face
 				var side_portal := bool(entry.portal)
 				var side_arcade := bool(entry.arcade)
 				var side_depth := float(entry.depth)
-				_detail_front(side_front,h,idx,side_portal,false,side_arcade,side_depth,lower,local_dressing)
+				if historic:
+					_historic_front(side_front,h,portal_ceiling,history_seed,side_portal,side_depth,lower)
+				else:
+					_detail_front(side_front,h,idx,side_portal,false,side_arcade,side_depth,lower,local_dressing)
 				if side_portal:
-					_monte_portal(side_front,poly,side_depth,portal_ceiling,idx,base_color)
-				if _avenue_edge(side_front.road): _avenue_bays(side_front,h,portal_ceiling,side_depth,lower,idx,base_color,side_portal,local_dressing)
+					_monte_portal(side_front,poly,side_depth,portal_ceiling,idx,base_color,history_seed if historic else -1)
+				if not historic and _avenue_edge(side_front.road): _avenue_bays(side_front,h,portal_ceiling,side_depth,lower,idx,base_color,side_portal,local_dressing)
 			if market:
 				_market_side_details(poly,front,h)
 			var known: Array = geographic_by_building.get(String(fp.id),[])
@@ -3228,6 +3251,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				var n: Vector3 = front.normal
 				var z: float = -portal_depth+.07 if portal else .08
 				_label(name_value.to_upper(),m+n*z+Vector3.UP*2.85,.010,atan2(n.x,n.z),Color("#f5ead0"))
+	if monte_history_enabled: print("MyCity MONTE HISTORICO | edificios nuevos=",monte_history_count," | segmentos=",monte_history_edges.size())
 	if not market_drawn:
 		print("Cuatro Caminos: no verified market footprint or four safe corners in this OSM extract.")
 	if not geographic_rendered.has("5233654525"):
@@ -3664,7 +3688,7 @@ func _nearest_monte_street(p: Vector3,tangent: Vector3) -> Dictionary:
 			result = edge
 	return result
 
-func _monte_column(p: Vector3,h: float,paint: StandardMaterial3D,angle: float) -> void:
+func _monte_column(p: Vector3,h: float,paint: StandardMaterial3D,angle: float,history_seed: int = -1) -> void:
 	var stone := _mat("monte_stone",Color("#a29d91"))
 	var trim := _mat("monte_capital",Color("#d1c8b7"))
 	_cube(p+Vector3.UP*.12,Vector3(.54,.24,.54),stone,angle,true)
@@ -3676,7 +3700,28 @@ func _monte_column(p: Vector3,h: float,paint: StandardMaterial3D,angle: float) -
 	var key := str(tile)+":"+str(paint.get_instance_id())
 	if not monte_columns.has(key):
 		monte_columns[key] = {"origin":origin,"material":paint,"transforms":[]}
-	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.35,h-.51,.35)),p+Vector3.UP*(h*.5+.025)-origin))
+	if history_seed<0:
+		monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.35,h-.51,.35)),p+Vector3.UP*(h*.5+.025)-origin))
+	else:
+		var upper := _mat("historic_column_cream",Color("#d3cbb8"))
+		var colors: Array[Color] = [Color("#456e81"),Color("#497b8e"),Color("#874d38"),Color("#557663"),Color("#bd8052"),Color("#78877d"),Color("#9f8a6d")]
+		var lower_index := history_seed%colors.size()
+		var lower := _mat("historic_column_base_"+str(lower_index),colors[lower_index])
+		var split := minf(h-.46,1.12+float(history_seed%4)*.12)
+		var low_y := .28
+		var high_y := h-.23
+		var width := .35+float(history_seed%3)*.025
+		if history_seed%4==0:
+			_cube(p+Vector3.UP*((low_y+split)*.5),Vector3(width,split-low_y,width),lower,angle)
+			_cube(p+Vector3.UP*((split+high_y)*.5),Vector3(width,high_y-split,width),upper,angle)
+		else:
+			for band in [{"mat":lower,"lo":low_y,"hi":split},{"mat":upper,"lo":split,"hi":high_y}]:
+				var material: StandardMaterial3D = band.mat
+				var band_key := str(tile)+":"+str(material.get_instance_id())
+				if not monte_columns.has(band_key): monte_columns[band_key] = {"origin":origin,"material":material,"transforms":[]}
+				var bottom: float = band.lo
+				var top: float = band.hi
+				monte_columns[band_key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(width,top-bottom,width)),p+Vector3.UP*((top+bottom)*.5)-origin))
 	var collider := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = .18
@@ -3708,7 +3753,7 @@ func _flush_monte_columns() -> void:
 		node.position = entry.origin
 	monte_columns.clear()
 
-func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceiling: float,idx: int,paint: Color) -> void:
+func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceiling: float,idx: int,paint: Color,history_seed: int = -1) -> void:
 	var a: Vector3 = front.a
 	var b: Vector3 = front.b
 	var n: Vector3 = front.normal
@@ -3727,7 +3772,7 @@ func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceili
 	for i in range(count):
 		var p := a+t*(float(i)+.17)*step-n*.26
 		if Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),poly):
-			_monte_column(p,ceiling,mat,angle)
+			_monte_column(p,ceiling,mat,angle,history_seed)
 		var door := a+t*(float(i)+.5)*step-n*(depth-.40)
 		var walk_depth := minf(1.37,depth*.53)
 		var run_a := a+t*float(i)*step-n*walk_depth
@@ -4653,3 +4698,156 @@ func _update_signal_visuals(delta: float) -> void:
 		entry.last = color
 		for i in range(3):
 			entry.lenses[i].material_override = signal_materials[i] if i==color else _mat("signal_dark",Color("#33383a"))
+
+
+# The pilot uses only connected Monte road segments between the two real
+# named intersections in the current OSM extract. No invented GPS fallback.
+func _historic_edge_key(edge: Dictionary) -> String:
+	var a := String(edge.get("a_id",""))
+	var b := String(edge.get("b_id",""))
+	return a+":"+b if a<b else b+":"+a
+
+func _historic_monte_edge(edge: Dictionary) -> bool:
+	return monte_history_edges.has(_historic_edge_key(edge))
+
+func _historic_monte_scope() -> void:
+	monte_history_edges.clear()
+	var starts: Array[String] = []
+	var ends: Dictionary = {}
+	for node in geography.junctions:
+		var id := String(node)
+		var on_monte := false
+		var castle := false
+		var belascoain := false
+		for edge in geography.junctions[node]:
+			if not bool(edge.driveable): continue
+			on_monte = on_monte or _market_named(edge,"monte")
+			castle = castle or _market_named(edge,"castillo")
+			belascoain = belascoain or _market_named(edge,"belascoain") or _market_named(edge,"padre varela")
+		if not on_monte: continue
+		if castle: starts.append(id)
+		if belascoain: ends[id] = true
+	if starts.is_empty() or ends.is_empty():
+		push_warning("MyCity Monte historico: faltan cruces Castillo/Belascoain en el mapa; sin cambios de zona.")
+		return
+	var queue: Array[String] = []
+	var prev: Dictionary = {}
+	var via: Dictionary = {}
+	for id in starts:
+		queue.append(id)
+		prev[id] = ""
+	var cursor := 0
+	var found := ""
+	while cursor<queue.size():
+		var id := queue[cursor]
+		cursor += 1
+		if ends.has(id):
+			found = id
+			break
+		for edge in geography.junctions.get(id,[]):
+			if not bool(edge.driveable) or not _is_monte_edge(edge): continue
+			var other := String(edge.b_id) if String(edge.a_id)==id else String(edge.a_id)
+			if prev.has(other): continue
+			prev[other] = id
+			via[other] = _historic_edge_key(edge)
+			queue.append(other)
+	while not found.is_empty() and via.has(found):
+		monte_history_edges[via[found]] = true
+		found = String(prev[found])
+	if monte_history_edges.is_empty(): push_warning("MyCity Monte historico: no existe ruta conectada entre los cruces.")
+
+func _historic_paint(seed_value: int) -> Color:
+	var colors: Array[Color] = [Color("#c5c5b6"),Color("#a9b9b1"),Color("#d4c1a1"),Color("#8caab5"),Color("#bdafa0"),Color("#d1c6ad"),Color("#afc0c0"),Color("#b59b87"),Color("#a5a79d"),Color("#cdcfc6"),Color("#bb9b98"),Color("#b0b2a1"),Color("#c4bb97"),Color("#9caeb4"),Color("#c9b3a0"),Color("#c1c8bb")]
+	return colors[seed_value%colors.size()]
+
+func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,portal: bool,depth: float,lower: PackedVector2Array) -> void:
+	var a: Vector3 = front.a
+	var b: Vector3 = front.b
+	var n: Vector3 = front.normal
+	var t := (b-a).normalized()
+	var length := a.distance_to(b)
+	var angle := atan2(n.x,n.z)
+	# Same bay centres and registered thresholds as the existing generator.
+	var count := clampi(roundi(length/2.9),1,48)
+	var step := length/float(count)
+	var offset := -depth+.07 if portal else .045
+	var ground := minf(h,ceiling if portal else (3.8+float(seed_value%4)*.12))
+	var styles: Array[Color] = [Color("#744839"),Color("#4c6860"),Color("#476f7c"),Color("#7f6c52"),Color("#525c50"),Color("#968670"),Color("#b2aaa0"),Color("#5e5150")]
+	var door := _mat("historic_joinery_"+str(seed_value%styles.size()),styles[seed_value%styles.size()])
+	var trim := _mat("facade_trim",Color("#bcb3a0"))
+	var iron := _mat("facade_iron",Color("#393d3a"))
+	var dark := _mat("historic_recess",Color("#454a45"))
+	var worn := _mat("historic_exposed_mortar",Color("#82786a"))
+	var brick := _mat("historic_exposed_brick",Color("#956d53"))
+	var style := seed_value%5
+	var floors := clampi(roundi((h-ground)/3.25),0,12)
+	var story_height := (h-ground)/float(maxi(1,floors))
+	for i in range(count):
+		var p := a+t*(float(i)+.5)*step
+		var q := p+n*offset
+		var w := minf(step*.58,1.5)
+		if lower.is_empty() or _wall_has_opening(lower,q,n):
+			# Street level: only tall doors, no residential windows.
+			var dh := minf(ground-.22,2.85+float(seed_value%5)*.12)
+			var cy := .13+dh*.5
+			_cube(q+Vector3.UP*cy,Vector3(w,dh,.065),door,angle)
+			_register_npc_door(q+n*.04,n,"home",w)
+			for side in [-1.0,1.0]:
+				var x := float(side)*(w*.5+.055)
+				_cube(q+t*x+n*.07+Vector3.UP*cy,Vector3(.11,dh,.115),trim,angle)
+				_cube(q+t*float(side)*w*.24+n*.05+Vector3.UP*(dh*.28),Vector3(w*.34,dh*.36,.025),door,angle)
+			_cube(q+n*.07+Vector3.UP*(dh+.19),Vector3(w+.24,.14,.16),trim,angle)
+			_cube(q+n*.06+Vector3.UP*(dh*.80),Vector3(w*.76,.05,.045),iron,angle)
+			_cube(q+n*.065+Vector3.UP*cy,Vector3(.04,dh-.06,.045),dark,angle)
+			_cube(q+t*w*.15+n*.08+Vector3.UP*1.12,Vector3(.06,.10,.05),iron,angle)
+		for level in range(floors):
+			var y0 := ground+float(level)*story_height
+			var dh := minf(2.5,story_height-.40)
+			if dh<1.3: continue
+			var y := y0+.17+dh*.5
+			var uw := minf(step*.59,1.54)
+			# Tall French doors with old shutters, opening onto balconies.
+			_cube(p+n*.05+Vector3.UP*y,Vector3(uw,dh,.075),dark,angle)
+			for side in [-1.0,1.0]:
+				_cube(p+t*float(side)*uw*.27+n*.097+Vector3.UP*y,Vector3(uw*.40,dh-.10,.045),door,angle)
+			_cube(p+n*.12+Vector3.UP*(y+dh*.5+.06),Vector3(uw+.26,.12,.18),trim,angle)
+			if style==1 or style==3:
+				for side in [-1.0,1.0]:
+					_cube(p+t*float(side)*(uw*.5+.07)+n*.10+Vector3.UP*y,Vector3(.11,dh,.16),trim,angle)
+			var balcony := style!=4 or (i+level)%2==0
+			if balcony:
+				var bw := minf(step-.10,uw+.55)
+				var slab_y := y0+.10
+				_cube(p+n*.28+Vector3.UP*slab_y,Vector3(bw,.17,.56),trim,angle)
+				_cube(p+n*.56+Vector3.UP*(slab_y+.94),Vector3(bw,.06,.08),iron,angle)
+				for k in range(7):
+					var rail := p+t*(float(k)/6.0-.5)*(bw-.10)+n*.56
+					_cube(rail+Vector3.UP*(slab_y+.52),Vector3(.045,.84,.045),iron,angle)
+					if style==2 and k%2==1: _cube(rail+Vector3.UP*(slab_y+.53),Vector3(.13,.13,.045),iron,angle+.0)
+				for side in [-1.0,1.0]:
+					_cube(p+t*float(side)*(bw-.08)*.5+n*.30+Vector3.UP*(slab_y+.94),Vector3(.05,.05,.51),iron,angle)
+				if level==0 and posmod(seed_value+i*7,5)==0:
+					_balcony_laundry(p,t,n,slab_y+1.39,uw,angle,seed_value+i)
+			else:
+				_cube(p+n*.11+Vector3.UP*(y-dh*.5),Vector3(uw+.16,.12,.18),trim,angle)
+		# Localised eroded render, not noise covering the entire building.
+		if posmod(seed_value+i*17,4)==0:
+			var wear_at := q+t*(step*.32)+n*.07+Vector3.UP*.60
+			if lower.is_empty() or _wall_has_opening(lower,wear_at,n):
+				for k in range(4):
+					var shift := float(k%2)*.10
+					_cube(wear_at+t*shift+Vector3.UP*(float(k)*.16),Vector3(.18+float(posmod(seed_value+k,3))*.08,.12,.018),brick if k%2==0 else worn,angle)
+	# Different cornice profiles and floor bands give each address a silhouette.
+	for level in range(floors+1):
+		var y := ground+float(level)*story_height
+		if y>=h-.20: continue
+		_cube((a+b)*.5+n*.06+Vector3.UP*y,Vector3(length,.14 if style%2==0 else .22,.14),trim,angle)
+	_cube((a+b)*.5+n*.08+Vector3.UP*(h-.16),Vector3(length,.24,.20),trim,angle)
+	if style==0 or style==3:
+		_cube((a+b)*.5+n*.045+Vector3.UP*(h-.40),Vector3(length,.11,.14),trim,angle)
+	# Fictional weather damage on some upper corner bays, without moving
+	# buildings, blocking a portal or representing a verified collapse.
+	if seed_value%13==0 and h>7.0:
+		var p := a.lerp(b,.12)+n*.11+Vector3.UP*(h-.77)
+		for k in range(5):
+			_cube(p+t*float(k%3)*.17-Vector3.UP*float(k)*.11,Vector3(.25,.14,.022),brick if k%2==0 else worn,angle)
