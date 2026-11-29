@@ -154,6 +154,7 @@ var driver_return_index := 0
 var driver_ready := false
 var cabin_look := Vector2.ZERO
 var waiting_people: Array[Person] = []
+var outside_people: Array[Person] = []
 var terminal_people: Array[Dictionary] = []
 var ambient_bag_slots: Dictionary = {}
 var ambient_trolley: Node3D
@@ -1313,11 +1314,28 @@ func _make_people() -> void:
 		person.position = Vector3(-28+float(i)*7.7,.03,6.4 if i%2==0 else 8.4)
 		_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
 		person.rotation.y = PI*.5
-		if i%3==1: person.set_bag(true)
+		# No floating proxy bags on exterior passengers. Activities are
+		# assigned after all eight people have been created.
+		person.set_bag(false)
+		person.phone_idle = false
+		outside_people.append(person)
 		if i in [2,6]:
 			walkers.append({"node":person,"origin":person.position,"side":1.0,"pause":float(i)*.45})
 		else:
 			waiting_people.append(person)
+	# Adult male passenger smoking outdoors; separate phone user and a
+	# conversation pair near the taxi rank, clear of the walking lanes.
+	_assign_outside_activity(outside_people[4],"smoke",3.4)
+	_assign_outside_activity(outside_people[3],"phone",1.2)
+	var speaker_a := outside_people[5]
+	var speaker_b := outside_people[7]
+	speaker_a.position = Vector3(12.7,.03,7.0)
+	speaker_b.position = Vector3(13.9,.03,7.15)
+	var facing := speaker_b.position-speaker_a.position
+	speaker_a.rotation.y = atan2(facing.x,facing.z)
+	speaker_b.rotation.y = atan2(-facing.x,-facing.z)
+	_assign_outside_activity(speaker_a,"talk",.8,speaker_b)
+	_assign_outside_activity(speaker_b,"talk",4.5,speaker_a)
 	# The driver stays outside the car footprint and walks along the curb side.
 	driver = Person.new()
 	add_child(driver)
@@ -1479,6 +1497,10 @@ func _tick_bag_collector(item: Dictionary,delta: float) -> void:
 		if person.walk_to(Vector3(5,.03,-15.9),delta,1.0):
 			item.state = 0
 			item.pause = 4.0
+
+func _assign_outside_activity(person: Person,role: String,offset: float,partner: Node3D=null) -> void:
+	var adapter := person.get_node_or_null("AirportHumanoid")
+	if is_instance_valid(adapter): adapter.set_ambient_activity(role,offset,partner)
 
 func _idle_person(person: Person,delta: float,offset: float) -> void:
 	person.animate(delta,false)
