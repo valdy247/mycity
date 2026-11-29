@@ -124,7 +124,6 @@ var fp_clock := 0.0
 var fp_action_time := 0.0
 var fp_action_prop: Node3D
 var fp_prop_tween: Tween
-var fp_bag_cut := false
 var actor_faces: Array[Dictionary] = []
 var mission_panel: PanelContainer
 var cinema_fade: ColorRect
@@ -417,7 +416,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
 	fp_body.transform = body_to_view
-	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut
+	fp_body.visible = using_hands and not is_instance_valid(carried_bag)
 	for i in range(2):
 		var arm: Dictionary = fp_arms[i]
 		var side := -1.0 if i==0 else 1.0
@@ -429,7 +428,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		var joint: MeshInstance3D = arm["elbow"]
 		# The free hand stays outside the first-person view; never display
 		# a detached sleeve or idle fist beside the luggage.
-		var engaged := not fp_bag_cut and (progress.cart_attached or (i==1 and using_hands))
+		var engaged := progress.cart_attached or (i==1 and using_hands)
 		hand.visible = engaged
 		upper.visible = engaged
 		cuff.visible = engaged
@@ -547,6 +546,16 @@ func _finish_passport_storage() -> void:
 	fp_action_time = 0.0
 	fp_action_prop = null
 
+func _bag_transfer_frame(t: float,prop: Node3D,from: Transform3D,destination: Transform3D) -> void:
+	if not is_instance_valid(prop): return
+	var parent := prop.get_parent() as Node3D
+	if parent==null: return
+	var finish := player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.33,-.64,-.31)) if parent==camera else parent.global_transform*destination
+	var pose := from.interpolate_with(finish,smoothstep(0.0,1.0,t))
+	# Small lift clears the rim when moving between the cart and the trunk.
+	pose.origin.y += sin(t*PI)*.12
+	prop.global_transform = pose
+
 func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	if not is_instance_valid(prop): return
 	if fp_prop_tween!=null and fp_prop_tween.is_running(): fp_prop_tween.kill()
@@ -564,19 +573,15 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 			fp_prop_tween.tween_method(_pocket_passport_frame,0.0,1.0,.48)
 			fp_prop_tween.tween_callback(_finish_passport_storage)
 	else:
-		# A short masked cut avoids a floating suitcase and arms stretched
-		# through the cart/trunk. Keep the real saved destination unchanged.
-		fp_bag_cut = true
-		fp_action_time = 0.0
-		fp_prop_tween.tween_property(cinema_fade,"color:a",1.0,.11)
+		# Continuous view: transfer luggage without a blackout or camera cut.
+		# Interpolate in world space and refresh the carried destination
+		# if the camera rotates during pickup.
+		var duration := .32
+		fp_action_time = duration+.04
+		fp_prop_tween.tween_method(_bag_transfer_frame.bind(prop,from,destination),0.0,1.0,duration)
 		fp_prop_tween.tween_callback(func():
-			if is_instance_valid(prop): prop.transform = destination
+			fp_action_time = 0.0
 			fp_action_prop = null
-		)
-		fp_prop_tween.tween_interval(.035)
-		fp_prop_tween.tween_property(cinema_fade,"color:a",0.0,.16)
-		fp_prop_tween.tween_callback(func():
-			fp_bag_cut = false
 			_tick_first_person(0.0,false)
 		)
 	fp_prop_tween.tween_callback(func(): fp_action_prop = null)
@@ -2850,7 +2855,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: look = event.relative
 	elif event is InputEventScreenDrag and mobile: look = event.relative
 	if look!=Vector2.ZERO:
-		if fp_bag_cut: return
 		if progress.stage==Progress.COMPLETE:
 			if boarding_transition or departure_title_clock>=0.0: return
 			cabin_look.x = clampf(cabin_look.x-look.x*.003,-1.15,1.15)
