@@ -55,6 +55,10 @@ var bone_axes: Dictionary = {}
 var human_names: Dictionary = {}
 var detail_visible := false
 var initialized := false
+var suppress_initial_proxy := false
+var dedicated_albertico := false
+var mount_rest := Vector3.ZERO
+var motion_time := 0.0
 var sample_clock := 0.0
 var blink_clock := 0.0
 var last_angles: Array[float] = []
@@ -90,6 +94,10 @@ func _attach(actor: Node3D,path: String,leg_pivots: Array,knee_pivots: Array,arm
 		var mesh := item as MeshInstance3D
 		old_meshes.append(mesh)
 		old_visibility.append(mesh.visible)
+	dedicated_albertico = path.ends_with("/albertico.glb")
+	suppress_initial_proxy = dedicated_albertico or has_meta("city_visual") or name==&"MissionHumanoid"
+	if suppress_initial_proxy:
+		for mesh in old_meshes: mesh.hide()
 	actor.add_child(self)
 	add_to_group("mycity_humanoid_visuals")
 	if OS.get_cmdline_user_args().has("--static-humans"): render_mode = 1
@@ -201,6 +209,7 @@ func _initialize_model() -> void:
 	model_mount = Node3D.new()
 	add_child(model_mount)
 	model_mount.add_child(model)
+	if suppress_initial_proxy: model_mount.hide()
 	var rigs := model.find_children("*","Skeleton3D",true,false)
 	if model is Skeleton3D: rigs.push_front(model)
 	for candidate in rigs:
@@ -306,6 +315,7 @@ func _initialize_model() -> void:
 		print("MyCity aeropuerto suelo: ",source_path," | malla real=",measured_skin," | mínimo=",bounds.position.y," | altura=",height," | escala=",factor)
 	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
 	model_mount.transform = Transform3D(orientation,Vector3.UP*base_offset-orientation*anchor)
+	mount_rest = model_mount.position
 	if airport_role:
 		for mesh in sources:
 			var relative := global_transform.affine_inverse()*mesh.global_transform
@@ -352,6 +362,7 @@ func _initialize_model() -> void:
 	if officer_pose: _pose_officer_arms(1.0)
 	if not ambient_activity.is_empty(): _pose_ambient_activity(0.0)
 	initialized = true
+	model_mount.show()
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
 
@@ -381,6 +392,9 @@ func _relax_arm(side: int) -> void:
 func _abort(reason: String) -> void:
 	print("MyCity humano: respaldo procedural ",source_path," | ",reason)
 	if is_instance_valid(model_mount): model_mount.hide()
+	if suppress_initial_proxy:
+		for i in range(old_meshes.size()):
+			if is_instance_valid(old_meshes[i]): old_meshes[i].visible = old_visibility[i]
 	queue_free()
 
 func _set_detail(value: bool) -> void:
@@ -450,6 +464,13 @@ func _aim_joint(index: int,child: int,direction: Vector3) -> void:
 # Ambient activity runs only for nearby, visible airport humans and uses
 # the same fixed-length skeletal IK as the immigration officer.
 func set_ambient_activity(role: String,offset: float,partner: Node3D=null) -> void:
+	if has_meta("city_visual") and role!=ambient_activity:
+		if is_instance_valid(activity_prop): activity_prop.queue_free()
+		activity_prop = null
+		last_angles.clear()
+		face_yaw = 0.0
+		face_pitch = 0.0
+		speech_strength = 0.0
 	ambient_activity = role
 	activity_offset = offset
 	activity_partner = partner
@@ -491,6 +512,9 @@ func _make_activity_prop() -> void:
 		_activity_box(Vector3(0,.003,-.006),Vector3(.059,.116,.002),Color("#8ea7b6"))
 		_activity_box(Vector3(0,.064,-.007),Vector3(.022,.003,.002),Color("#25292d"))
 		_activity_box(Vector3(0,-.045,-.008),Vector3(.041,.017,.002),Color("#546d7e"))
+	elif ambient_activity=="eat":
+		_activity_box(Vector3(0,.025,0),Vector3(.075,.10,.046),Color("#b78148"))
+		_activity_box(Vector3(0,.025,.023),Vector3(.065,.09,.008),Color("#e0c39a"))
 	else:
 		_activity_cylinder(Vector3(0,.014,0),.028,.0038,Color("#d6b383"))
 		_activity_cylinder(Vector3(0,.047,0),.038,.0038,Color("#e7e2d7"))
@@ -527,6 +551,12 @@ func _activity_arm(side: int,desired: Vector3) -> Vector3:
 func _pose_ambient_activity(delta: float) -> void:
 	activity_clock = fposmod(activity_clock+delta,120.0)
 	var t := activity_clock+activity_offset
+	if ambient_activity=="idle":
+		face_yaw = sin(t*.42)*.16
+		face_pitch = sin(t*.71)*.035
+		speech_strength = 0.0
+		_apply_airport_face()
+		return
 	var right: int = bone_ids.get("1Arm",-1)
 	if right<0 or not bone_ids.has("1Hand"): return
 	if ambient_activity=="trolley":
@@ -558,6 +588,12 @@ func _pose_ambient_activity(delta: float) -> void:
 		desired = low.lerp(raised,draw)
 		face_yaw = sin(t*.42)*.14
 		face_pitch = -.03+draw*.05
+	elif ambient_activity=="eat":
+		var cycle := fposmod(t,11.0)
+		draw = smoothstep(2.0,3.1,cycle)*(1.0-smoothstep(4.0,5.1,cycle))
+		desired = (shoulder+Vector3(.08,-.42,.15)).lerp(mouth+Vector3(.03,-.035,.075),draw)
+		face_pitch = .04+draw*.08
+		speech_strength = draw*.12*absf(sin(t*7.0))
 	elif ambient_activity=="phone":
 		desired = shoulder+Vector3(-.12,-.21,.30+sin(t*.9)*.012)
 		face_yaw = -.05
@@ -576,7 +612,7 @@ func _pose_ambient_activity(delta: float) -> void:
 			var local := to_local(activity_partner.global_position)
 			face_yaw += clampf(atan2(local.x,local.z),-.22,.22)
 	var palm := _activity_arm(1,desired)
-	if palm.is_finite() and ambient_activity in ["smoke","phone"]:
+	if palm.is_finite() and ambient_activity in ["smoke","phone","eat"]:
 		if not is_instance_valid(activity_prop): _make_activity_prop()
 		activity_prop.position = palm
 		if ambient_activity=="smoke":
@@ -659,8 +695,53 @@ func _apply_airport_face() -> void:
 	for i in range(mouth_meshes.size()):
 		mouth_meshes[i].set_blend_shape_value(mouth_indices[i],speech_strength*.55)
 
+# Additional poses only for Albertico; airport characters keep their existing behavior.
+func _pose_albertico_motion(delta: float) -> void:
+	motion_time += delta
+	var seated := bool(person.get_meta("mycity_seated",false))
+	if seated:
+		var hips := _bone("Hips")
+		if hips>=0:
+			rig.force_update_all_bone_transforms()
+			var hip_height := _joint_local(hips).y
+			var desired := (.79-person.position.y)/maxf(.01,person.scale.y)
+			model_mount.position.y += clampf(desired-hip_height,-.25,.25)
+		for side in range(2):
+			var lateral := -1.0 if side==0 else 1.0
+			_activity_arm(side,Vector3(lateral*.15,.88,.28))
+		return
+	var stride := float(person.get("stride_weight"))
+	var walk_phase := float(person.get("phase"))
+	model_mount.position = mount_rest+Vector3(sin(walk_phase)*.012*stride,absf(sin(walk_phase))*.021*stride,0)
+	var spine := _bone("Spine")
+	if spine>=0:
+		if not baseline.has(spine): baseline[spine] = rig.get_bone_pose_rotation(spine)
+		var rest: Quaternion = baseline[spine]
+		rig.set_bone_pose_rotation(spine,rest*Quaternion(Vector3.FORWARD,sin(walk_phase)*.035*stride+sin(motion_time*1.7)*.009)*Quaternion(Vector3.RIGHT,sin(motion_time*1.5)*.012))
+	var grip: Node3D = person.get_meta("mycity_grip_prop",null) as Node3D
+	if not is_instance_valid(grip): grip = person.get("carried") as Node3D
+	if is_instance_valid(grip):
+		var table_mode := bool(person.get_meta("mycity_table_grip",false))
+		for side in range(2):
+			var lateral := -1.0 if side==0 else 1.0
+			var target := grip.to_global(Vector3(lateral*.27,0,-.07))
+			if table_mode:
+				var near_edge := grip.to_local(person.global_position)
+				target = grip.to_global(Vector3(signf(near_edge.x)*.63,-.055,lateral*.22))
+			_activity_arm(side,to_local(target))
+		last_angles.clear()
+	elif stride<.12 and speech_strength<.05:
+		face_yaw = sin(motion_time*.44)*.09
+		face_pitch = sin(motion_time*.67)*.025
+
 func _process(delta: float) -> void:
-	if not initialized or not is_instance_valid(person) or not person.is_visible_in_tree(): return
+	if not is_instance_valid(person): return
+	if not initialized:
+		if suppress_initial_proxy:
+			for mesh in old_meshes:
+				if is_instance_valid(mesh) and mesh.visible: mesh.hide()
+		return
+	if not person.is_visible_in_tree(): return
 	var camera := get_viewport().get_camera_3d()
 	var distance := 0.0
 	if camera!=null and not player_role:
@@ -676,12 +757,14 @@ func _process(delta: float) -> void:
 	sample_clock += delta
 	var interval := SAMPLE_INTERVAL
 	if airport_role and not airport_priority:
-		if distance>24.0 or (camera!=null and not camera.is_position_in_frustum(person.global_position+Vector3.UP)): return
-		interval = 1.0/15.0 if distance<10.0 else 1.0/6.0
+		var limit := 45.0 if has_meta("city_visual") else 24.0
+		if distance>limit or (camera!=null and not camera.is_position_in_frustum(person.global_position+Vector3.UP)): return
+		interval = 1.0/15.0 if distance<(15.0 if has_meta("city_visual") else 10.0) else 1.0/6.0
 	if sample_clock<interval: return
 	var step := sample_clock
 	sample_clock = 0.0
 	_sample_pose()
+	if dedicated_albertico: _pose_albertico_motion(step)
 	if officer_pose: _pose_officer_arms(minf(1.0,step*7.0))
 	if not ambient_activity.is_empty(): _pose_ambient_activity(step)
 	elif airport_priority: _apply_airport_face()
