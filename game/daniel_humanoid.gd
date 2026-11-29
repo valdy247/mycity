@@ -23,6 +23,11 @@ var face_pitch := 0.0
 var mouth_meshes: Array[MeshInstance3D] = []
 var mouth_indices: Array[int] = []
 var speech_strength := 0.0
+var officer_pose := false
+var officer_document := false
+var officer_returning := false
+var officer_grip: Node3D
+var officer_targets: Array[Vector3] = []
 
 var person: Node3D
 var model: Node3D
@@ -62,6 +67,7 @@ func attach_player(actor: Node3D,leg_pivots: Array[Node3D],arm_pivots: Array[Nod
 
 func attach_airport(actor: Node3D,path: String,priority: bool,delay_frames: int) -> bool:
 	airport_role = true
+	officer_pose = path.ends_with("airport_officer.glb")
 	airport_priority = priority
 	airport_delay = delay_frames
 	return _attach(actor,path,actor.get("limbs"),actor.get("knees"),actor.get("arms"),false)
@@ -95,9 +101,9 @@ func _normalized(value: String) -> String:
 func _bone(label: String) -> int:
 	var exact := rig.find_bone(label)
 	if exact>=0: return exact
-	var standard := {"Hips":"hips","Head":"head","LeftUpLeg":"leftUpperLeg","RightUpLeg":"rightUpperLeg","LeftLeg":"leftLowerLeg","RightLeg":"rightLowerLeg","LeftArm":"leftUpperArm","RightArm":"rightUpperArm","LeftForeArm":"leftLowerArm","RightForeArm":"rightLowerArm","LeftFoot":"leftFoot","RightFoot":"rightFoot","LeftToeBase":"leftToes"}
+	var standard := {"Hips":"hips","Head":"head","LeftUpLeg":"leftUpperLeg","RightUpLeg":"rightUpperLeg","LeftLeg":"leftLowerLeg","RightLeg":"rightLowerLeg","LeftArm":"leftUpperArm","RightArm":"rightUpperArm","LeftForeArm":"leftLowerArm","RightForeArm":"rightLowerArm","LeftHand":"leftHand","RightHand":"rightHand","LeftFoot":"leftFoot","RightFoot":"rightFoot","LeftToeBase":"leftToes"}
 	var mapped := _normalized(String(human_names.get(standard.get(label,label),"")))
-	var aliases := {"LeftUpLeg":["lthigh","leftthigh","upperlegl","leftupperleg","lupperleg"],"RightUpLeg":["rthigh","rightthigh","upperlegr","rightupperleg","rupperleg"],"LeftLeg":["lcalf","leftcalf","lowerlegl","leftlowerleg","llowerleg"],"RightLeg":["rcalf","rightcalf","lowerlegr","rightlowerleg","rlowerleg"],"LeftArm":["lupperarm","upperarml","leftupperarm"],"RightArm":["rupperarm","upperarmr","rightupperarm"],"LeftForeArm":["lforearm","leftlowerarm","llowerarm"],"RightForeArm":["rforearm","rightlowerarm","rlowerarm"],"LeftFoot":["lfoot","footl"],"RightFoot":["rfoot","footr"],"LeftToeBase":["ltoe0","lefttoes","toel","ltoes"]}
+	var aliases := {"LeftUpLeg":["lthigh","leftthigh","upperlegl","leftupperleg","lupperleg"],"RightUpLeg":["rthigh","rightthigh","upperlegr","rightupperleg","rupperleg"],"LeftLeg":["lcalf","leftcalf","lowerlegl","leftlowerleg","llowerleg"],"RightLeg":["rcalf","rightcalf","lowerlegr","rightlowerleg","rlowerleg"],"LeftArm":["lupperarm","upperarml","leftupperarm"],"RightArm":["rupperarm","upperarmr","rightupperarm"],"LeftForeArm":["lforearm","leftlowerarm","llowerarm"],"RightForeArm":["rforearm","rightlowerarm","rlowerarm"],"LeftHand":["lhand","handl"],"RightHand":["rhand","handr"],"LeftFoot":["lfoot","footl"],"RightFoot":["rfoot","footr"],"LeftToeBase":["ltoe0","lefttoes","toel","ltoes"]}
 	var keys: Array = [_normalized(label)]
 	keys.append_array(aliases.get(label,[]))
 	if not mapped.is_empty(): keys.push_front(mapped)
@@ -306,7 +312,7 @@ func _initialize_model() -> void:
 		if to_local(rig.to_global(rig.get_bone_global_pose(left).origin)).x>to_local(rig.to_global(rig.get_bone_global_pose(right).origin)).x:
 			sides = ["Right","Left"]
 	for i in range(2):
-		for part in ["UpLeg","Leg","Arm","ForeArm"]:
+		for part in ["UpLeg","Leg","Arm","ForeArm","Hand"]:
 			var index := _bone(sides[i]+part)
 			if index<0: continue
 			bone_ids[str(i)+part] = index
@@ -332,8 +338,13 @@ func _initialize_model() -> void:
 		await get_tree().process_frame
 		if not is_inside_tree(): return
 		if not airport_role: _update_baked()
+	if officer_pose:
+		officer_grip = Node3D.new()
+		officer_grip.name = "RealPassportGrip"
+		add_child(officer_grip)
 	# Apply current seated/standing proxy pose before showing the human.
 	_sample_pose()
+	if officer_pose: _pose_officer_arms(1.0)
 	initialized = true
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
@@ -403,9 +414,75 @@ func _sample_pose() -> bool:
 		var j := i*5
 		_rotate(str(i)+"UpLeg",angles[j],angles[j+1])
 		_rotate(str(i)+"Leg",angles[j+2])
-		_rotate(str(i)+"Arm",angles[j+3],angles[j+4])
-		_rotate(str(i)+"ForeArm",minf(0.0,angles[j+3])*.23)
+		if not officer_pose:
+			_rotate(str(i)+"Arm",angles[j+3],angles[j+4])
+			_rotate(str(i)+"ForeArm",minf(0.0,angles[j+3])*.23)
 	return true
+
+func set_officer_document(has_document: bool,returning: bool) -> void:
+	officer_document = has_document
+	officer_returning = returning
+
+func passport_grip() -> Node3D:
+	if initialized and render_mode!=2 and is_instance_valid(officer_grip) and bone_ids.has("1Hand"):
+		return officer_grip
+	return null
+
+func _joint_local(index: int) -> Vector3:
+	return to_local(rig.to_global(rig.get_bone_global_pose(index).origin))
+
+func _aim_joint(index: int,child: int,direction: Vector3) -> void:
+	var current := _joint_local(child)-_joint_local(index)
+	if current.length_squared()<.000001 or direction.length_squared()<.000001: return
+	var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
+	var from := (basis.inverse()*current.normalized()).normalized()
+	var target := (basis.inverse()*direction.normalized()).normalized()
+	rig.set_bone_pose_rotation(index,(rig.get_bone_pose_rotation(index)*Quaternion(from,target)).normalized())
+	rig.force_update_all_bone_transforms()
+
+func _pose_officer_arms(blend: float) -> void:
+	# Solve a two-segment arm in actor space. The elbow bends down and
+	# slightly outward, never pointing up behind the shoulder.
+	for side in range(2):
+		var upper: int = bone_ids.get(str(side)+"Arm",-1)
+		var elbow: int = bone_ids.get(str(side)+"ForeArm",-1)
+		var hand: int = bone_ids.get(str(side)+"Hand",-1)
+		if upper<0 or elbow<0 or hand<0: continue
+		rig.set_bone_pose_rotation(upper,baseline[upper])
+		rig.set_bone_pose_rotation(elbow,baseline[elbow])
+		rig.set_bone_pose_rotation(hand,baseline[hand])
+		rig.force_update_all_bone_transforms()
+		var shoulder := _joint_local(upper)
+		var a := shoulder.distance_to(_joint_local(elbow))
+		var b := _joint_local(elbow).distance_to(_joint_local(hand))
+		if minf(a,b)<.001: continue
+		var lateral := -1.0 if side==0 else 1.0
+		var desired := shoulder+Vector3(lateral*.035,-.22,.37)
+		if officer_document:
+			if side==1:
+				desired = shoulder+Vector3(-lateral*.075,-.13,.39 if not officer_returning else .53)
+			else:
+				desired = shoulder+Vector3(-lateral*.025,-.24,.32)
+		while officer_targets.size()<=side: officer_targets.append(desired)
+		officer_targets[side] = officer_targets[side].lerp(desired,blend)
+		var offset := officer_targets[side]-shoulder
+		var ray := offset.normalized()
+		var reach := clampf(offset.length(),absf(a-b)+.001,a+b-.001)
+		var wrist_target := shoulder+ray*reach
+		var along := (a*a+reach*reach-b*b)/(2.0*reach)
+		var bend := sqrt(maxf(0.0,a*a-along*along))
+		var pole := Vector3(lateral*.42,-1.0,-.12)
+		var perpendicular := (pole-ray*pole.dot(ray)).normalized()
+		var elbow_target := shoulder+ray*along+perpendicular*bend
+		_aim_joint(upper,elbow,elbow_target-shoulder)
+		_aim_joint(elbow,hand,wrist_target-_joint_local(elbow))
+		# Keep the passport flat above the palm. The socket follows the
+		# actual wrist, not the invisible procedural arm.
+		if side==1 and is_instance_valid(officer_grip):
+			var wrist := _joint_local(hand)
+			var palm_direction := (wrist-_joint_local(elbow)).normalized()
+			officer_grip.position = wrist+palm_direction*.065+Vector3.UP*.026
+			officer_grip.rotation = Vector3(0,0,0)
 
 func _update_baked() -> void:
 	rig.force_update_all_bone_transforms()
@@ -457,6 +534,7 @@ func _process(delta: float) -> void:
 	var step := sample_clock
 	sample_clock = 0.0
 	_sample_pose()
+	if officer_pose: _pose_officer_arms(minf(1.0,step*7.0))
 	if airport_priority: _apply_airport_face()
 	var previous := blink_clock
 	blink_clock = fposmod(blink_clock+step,4.4)
