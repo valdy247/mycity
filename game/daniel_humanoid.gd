@@ -1,276 +1,280 @@
 extends Node3D
-# Experimental visual adapter: keep the original Person pivots and all story
-# logic. A skinned humanoid follows those pivots instead of replacing them.
+# Shared two-character pilot. The original gameplay pivots/colliders remain
+# authoritative. Use the same baked-skin geometry that rendered correctly
+# in the isolated Godot viewer, not the unskinned GLB bind AABB.
 const MODEL_PATH := "res://characters/local/daniel.glb"
+const PLAYER_PATH := "res://characters/local/human_realistic.glb"
 const NEAR_DISTANCE := 16.0
 const FAR_DISTANCE := 21.0
-static var model_scene: PackedScene
-static var attempted := false
-static var last_error := ""
+const SAMPLE_INTERVAL := 1.0/15.0
 
 var person: Node3D
 var model: Node3D
 var model_mount: Node3D
+var snapshot: Node3D
 var rig: Skeleton3D
-var old_meshes: Array[GeometryInstance3D] = []
+var source_path := MODEL_PATH
+var player_role := false
+var base_offset := 0.0
+var old_meshes: Array[MeshInstance3D] = []
+var old_visibility: Array[bool] = []
+var sources: Array[MeshInstance3D] = []
+var copies: Array[MeshInstance3D] = []
+var legs: Array[Node3D] = []
+var knees: Array[Node3D] = []
+var arms: Array[Node3D] = []
+var bone_ids: Dictionary = {}
 var baseline: Dictionary = {}
 var bone_axes: Dictionary = {}
-var leg_bones: Array[int] = []
-var knee_bones: Array[int] = []
-var arm_bones: Array[int] = []
-var elbow_bones: Array[int] = []
+var human_names: Dictionary = {}
+var detail_visible := false
+var initialized := false
+var sample_clock := 0.0
+var blink_clock := 0.0
+var last_angles: Array[float] = []
 var blink_meshes: Array[MeshInstance3D] = []
 var blink_indices: Array[Vector2i] = []
-var detail_visible := false
-var blink_time := 0.0
-var distance_clock := 0.0
 
-static func available() -> bool:
-	return not OS.get_cmdline_user_args().has("--classic-people") and (ResourceLoader.exists(MODEL_PATH) or FileAccess.file_exists(MODEL_PATH))
-
-static func _own_children(root: Node, node: Node) -> void:
-	for child in node.get_children():
-		child.owner = root
-		_own_children(root,child)
-
-static func _load_model() -> Node3D:
-	if model_scene!=null:
-		return model_scene.instantiate() as Node3D
-	var absolute := ProjectSettings.globalize_path(MODEL_PATH)
-	print("MyCity Daniel HD: buscando ",absolute," | existe=",FileAccess.file_exists(absolute))
-	if not available():
-		last_error = "modelo ausente o modo clásico activado"
-		return null
-	# Read the verified local binary directly. Avoid stale editor imports and
-	# do not require a .godot cache to have been generated first.
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	var error := document.append_from_file(absolute,state)
-	if error==OK:
-		var root := document.generate_scene(state)
-		if root is Node3D:
-			_own_children(root,root)
-			var packed := PackedScene.new()
-			if packed.pack(root)==OK: model_scene = packed
-			return root
-		last_error = "GLTFDocument no generó un Node3D"
-	else:
-		last_error = "GLTFDocument error "+str(error)
-	if ResourceLoader.exists(MODEL_PATH):
-		var imported := ResourceLoader.load(MODEL_PATH) as PackedScene
-		if imported!=null:
-			model_scene = imported
-			return model_scene.instantiate() as Node3D
-	print("MyCity Daniel HD: FALLÓ carga: ",last_error)
-	return null
-
-func _normalized_bone(label: String) -> String:
-	return label.to_lower().replace("mixamorig","").replace("bip01","").replace(" ","").replace("_","").replace(".","").replace(":","").replace("-","")
-
-func _bone(label: String) -> int:
-	if not is_instance_valid(rig): return -1
-	var exact := rig.find_bone(label)
-	if exact>=0: return exact
-	var aliases: Dictionary = {
-		"LeftUpLeg":["lthigh","thighl","leftthigh","upperlegl"],
-		"RightUpLeg":["rthigh","thighr","rightthigh","upperlegr"],
-		"LeftLeg":["lcalf","calfl","leftcalf","lowerlegl","shinl"],
-		"RightLeg":["rcalf","calfr","rightcalf","lowerlegr","shinr"],
-		"LeftArm":["lupperarm","upperarml","leftupperarm"],
-		"RightArm":["rupperarm","upperarmr","rightupperarm"],
-		"LeftForeArm":["lforearm","forearml","lowerarml","leftlowerarm"],
-		"RightForeArm":["rforearm","forearmr","lowerarmr","rightlowerarm"],
-		"LeftFoot":["lfoot","footl"],"LeftToeBase":["ltoe0","toel","balll"]
-	}
-	var keys: Array = [_normalized_bone(label)]
-	keys.append_array(aliases.get(label,[]))
-	for index in range(rig.get_bone_count()):
-		var candidate := _normalized_bone(String(rig.get_bone_name(index)))
-		for key in keys:
-			if candidate==String(key) or candidate.ends_with(String(key)): return index
-	return -1
+static func available(path: String = MODEL_PATH) -> bool:
+	return not OS.get_cmdline_user_args().has("--classic-people") and FileAccess.file_exists(ProjectSettings.globalize_path(path))
 
 func attach_to(actor: Node3D) -> bool:
+	return _attach(actor,MODEL_PATH,actor.get("limbs"),actor.get("knees"),actor.get("arms"),false)
+
+func attach_player(actor: Node3D,leg_pivots: Array[Node3D],arm_pivots: Array[Node3D]) -> bool:
+	return _attach(actor,PLAYER_PATH,leg_pivots,[],arm_pivots,true)
+
+func _attach(actor: Node3D,path: String,leg_pivots: Array,knee_pivots: Array,arm_pivots: Array,is_player: bool) -> bool:
+	if not available(path): return false
 	person = actor
-	model = _load_model()
-	if model==null:
-		print("MyCity Daniel HD: respaldo procedural: ",last_error)
-		return false
-	# Capture only the original anatomy; future cuffs, props and labels
-	# remain under the original mission controller.
-	for item in actor.find_children("*","GeometryInstance3D",true,false):
-		var visual := item as GeometryInstance3D
-		if visual!=null and visual.visible: old_meshes.append(visual)
-	# attach_to is called before this adapter is parented; model transforms
-	# are relative to the existing actor once the adapter is in the tree.
+	source_path = path
+	player_role = is_player
+	base_offset = -.80 if player_role else 0.0
+	legs.assign(leg_pivots)
+	knees.assign(knee_pivots)
+	arms.assign(arm_pivots)
+	for item in actor.find_children("*","MeshInstance3D",true,false):
+		var mesh := item as MeshInstance3D
+		old_meshes.append(mesh)
+		old_visibility.append(mesh.visible)
 	actor.add_child(self)
+	_initialize_model.call_deferred()
+	return true
+
+func _normalized(value: String) -> String:
+	return value.to_lower().replace("mixamorig","").replace("bip01","").replace(" ","").replace("_","").replace(".","").replace(":","").replace("-","")
+
+func _bone(label: String) -> int:
+	var exact := rig.find_bone(label)
+	if exact>=0: return exact
+	var standard := {"Hips":"hips","Head":"head","LeftUpLeg":"leftUpperLeg","RightUpLeg":"rightUpperLeg","LeftLeg":"leftLowerLeg","RightLeg":"rightLowerLeg","LeftArm":"leftUpperArm","RightArm":"rightUpperArm","LeftForeArm":"leftLowerArm","RightForeArm":"rightLowerArm","LeftFoot":"leftFoot","RightFoot":"rightFoot","LeftToeBase":"leftToes"}
+	var mapped := _normalized(String(human_names.get(standard.get(label,label),"")))
+	var aliases := {"LeftUpLeg":["lthigh","leftthigh","upperlegl","leftupperleg"],"RightUpLeg":["rthigh","rightthigh","upperlegr","rightupperleg"],"LeftLeg":["lcalf","leftcalf","lowerlegl","leftlowerleg"],"RightLeg":["rcalf","rightcalf","lowerlegr","rightlowerleg"],"LeftArm":["lupperarm","upperarml","leftupperarm"],"RightArm":["rupperarm","upperarmr","rightupperarm"],"LeftForeArm":["lforearm","leftlowerarm"],"RightForeArm":["rforearm","rightlowerarm"],"LeftFoot":["lfoot","footl"],"RightFoot":["rfoot","footr"],"LeftToeBase":["ltoe0","lefttoes","toel"]}
+	var keys: Array = [_normalized(label)]
+	keys.append_array(aliases.get(label,[]))
+	if not mapped.is_empty(): keys.push_front(mapped)
+	for i in range(rig.get_bone_count()):
+		var candidate := _normalized(String(rig.get_bone_name(i)))
+		for key in keys:
+			if candidate==String(key) or candidate.ends_with(String(key)): return i
+	return -1
+
+func _read_humanoid(data: Dictionary) -> void:
+	var ext: Dictionary = data.get("extensions",{})
+	var nodes: Array = data.get("nodes",[])
+	var old: Dictionary = ext.get("VRM",{}).get("humanoid",{})
+	for entry in old.get("humanBones",[]):
+		var i := int(entry.get("node",-1))
+		if i>=0 and i<nodes.size():
+			human_names[String(entry.get("bone",""))] = String(nodes[i].get("name",""))
+	var newer: Dictionary = ext.get("VRMC_vrm",{}).get("humanoid",{}).get("humanBones",{})
+	for name in newer:
+		var i := int(newer[name].get("node",-1))
+		if i>=0 and i<nodes.size(): human_names[name] = String(nodes[i].get("name",""))
+
+func _initialize_model() -> void:
+	if not is_inside_tree(): return
+	var doc := GLTFDocument.new()
+	var gltf := GLTFState.new()
+	var error := doc.append_from_file(ProjectSettings.globalize_path(source_path),gltf)
+	if error!=OK:
+		_abort("GLB error "+str(error))
+		return
+	_read_humanoid(gltf.json)
+	model = doc.generate_scene(gltf) as Node3D
+	if model==null:
+		_abort("no se generó escena")
+		return
 	model_mount = Node3D.new()
 	add_child(model_mount)
 	model_mount.add_child(model)
 	var rigs := model.find_children("*","Skeleton3D",true,false)
 	if model is Skeleton3D: rigs.push_front(model)
-	if rigs.is_empty():
-		_abort("el archivo no contiene Skeleton3D")
-		return false
 	for candidate in rigs:
 		if rig==null or candidate.get_bone_count()>rig.get_bone_count(): rig = candidate as Skeleton3D
-	var bone_names := PackedStringArray()
-	for index in range(rig.get_bone_count()): bone_names.append(String(rig.get_bone_name(index)))
-	print("MyCity Daniel HD: huesos=",rig.get_bone_count()," | nombres=",", ".join(bone_names))
-	# The input is a 1.70 m adult; normalize the visible bounds and feet
-	# to the original 1.83 m proxy. Preserve existing actor scale changes.
+	if rig==null:
+		_abort("sin esqueleto")
+		return
+	for item in model.find_children("*","AnimationPlayer",true,false):
+		var anim := item as AnimationPlayer
+		anim.stop()
+		anim.active = false
+	for item in model.find_children("*","MeshInstance3D",true,false):
+		var mesh := item as MeshInstance3D
+		if mesh.mesh==null: continue
+		if mesh.skin!=null and not is_instance_valid(mesh.get_node_or_null(mesh.skeleton)):
+			mesh.skeleton = mesh.get_path_to(rig)
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sources.append(mesh)
+		if mesh.mesh is ArrayMesh:
+			var array_mesh := mesh.mesh as ArrayMesh
+			var indices := Vector2i(-1,-1)
+			for i in range(array_mesh.get_blend_shape_count()):
+				var name := String(array_mesh.get_blend_shape_name(i)).to_lower()
+				if name=="eyeblinkleft": indices.x = i
+				elif name=="eyeblinkright": indices.y = i
+			if indices.x>=0 or indices.y>=0:
+				blink_meshes.append(mesh)
+				blink_indices.append(indices)
+	# Wait for the skin registration, even if the player avatar is hidden
+	# in first person. No city state is touched here.
+	rig.force_update_all_bone_transforms()
+	await get_tree().process_frame
+	if not is_inside_tree(): return
+	await get_tree().process_frame
+	if not is_inside_tree(): return
+	snapshot = Node3D.new()
+	model_mount.add_child(snapshot)
 	var bounds := AABB()
 	var first := true
-	var meshes: Array[MeshInstance3D] = []
-	for item in model.find_children("*","MeshInstance3D",true,false):
-		var mesh_node := item as MeshInstance3D
-		if mesh_node.mesh==null: continue
-		meshes.append(mesh_node)
-		# Explicitly link the imported skin to its actual skeleton. A missing
-		# skeleton path leaves the GLB in its tiny unskinned bind geometry.
-		if mesh_node.skin!=null and not is_instance_valid(mesh_node.get_node_or_null(mesh_node.skeleton)):
-			mesh_node.skeleton = mesh_node.get_path_to(rig)
-		var box: AABB = (global_transform.affine_inverse()*mesh_node.global_transform)*mesh_node.get_aabb()
-		if box.size.length_squared()<.000001: continue
+	for mesh in sources:
+		var baked: ArrayMesh
+		if mesh.get_skin_reference()!=null:
+			baked = mesh.bake_mesh_from_current_skeleton_pose()
+		var geometry: Mesh = baked if baked!=null else mesh.mesh
+		var relative := model_mount.global_transform.affine_inverse()*mesh.global_transform
+		var box: AABB = relative*geometry.get_aabb()
+		if not box.size.is_finite() or box.size.y<=.000001:
+			_abort("dimensiones de malla inválidas")
+			return
 		bounds = box if first else bounds.merge(box)
 		first = false
-		mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mesh_node.mesh is ArrayMesh:
-			var array_mesh := mesh_node.mesh as ArrayMesh
-			var indices := Vector2i(-1,-1)
-			for shape in range(array_mesh.get_blend_shape_count()):
-				var label := String(array_mesh.get_blend_shape_name(shape)).to_lower()
-				if label=="eyeblinkleft": indices.x = shape
-				elif label=="eyeblinkright": indices.y = shape
-			if indices.x>=0 or indices.y>=0:
-				blink_meshes.append(mesh_node)
-				blink_indices.append(indices)
-	# The imported mesh AABB is in bind coordinates (the Rocketbox GLB
-	# has a centimetre-scaled mesh), not its skinned standing height.
-	# Use the skeleton in actor coordinates and a dedicated normalization
-	# parent so we do not multiply the original GLB root translation.
-	rig.force_update_all_bone_transforms()
-	var head := _bone("Head")
-	var hips := _bone("Hips")
+		var copy := MeshInstance3D.new()
+		copy.mesh = geometry
+		copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		snapshot.add_child(copy)
+		copy.transform = relative
+		for i in range(geometry.get_surface_count()):
+			var material := mesh.get_active_material(i)
+			if material!=null: copy.set_surface_override_material(i,material)
+		copies.append(copy)
+	if first or bounds.size.y<=.000001:
+		_abort("sin geometría")
+		return
 	var foot := _bone("LeftFoot")
-	var other_foot := _bone("RightFoot")
-	if head<0 or hips<0 or foot<0 or other_foot<0:
-		_abort("faltan referencias de escala del esqueleto")
-		return false
-	var head_at := _joint_at(head)
-	var hips_at := _joint_at(hips)
-	var feet_at := (_joint_at(foot)+_joint_at(other_foot))*.5
-	var span := head_at.y-feet_at.y
-	print("MyCity Daniel HD: malla bind=",bounds," | cabeza=",head_at," | cadera=",hips_at," | pies=",feet_at," | tramo=",span)
-	if not is_finite(span) or span<=.00001:
-		_abort("altura de esqueleto inválida")
-		return false
-	# Approximate crown and sole from anatomical landmarks. Typical head
-	# joint to ankle spans 82% of total standing height.
-	var height := span/.82
-	var base_y := feet_at.y-height*.045
-	var factor := 1.82/height
-	# Facing is determined before scaling. Rotate the entire mount, then
-	# translate the rotated feet/hips anchor rather than the imported root.
-	var facing := 0.0
 	var toe := _bone("LeftToeBase")
-	if toe>=0:
-		var forward := _joint_at(toe)-_joint_at(foot)
-		if forward.z<-.00001: facing = PI
+	var facing := 0.0
+	if foot>=0 and toe>=0:
+		var direction: Vector3 = global_basis.inverse()*rig.global_basis*(rig.get_bone_global_pose(toe).origin-rig.get_bone_global_pose(foot).origin)
+		if direction.z<0.0: facing = PI
+	var factor := 1.78/bounds.size.y
 	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
-	var anchor := Vector3(hips_at.x,base_y,hips_at.z)
-	model_mount.transform = Transform3D(orientation,-(orientation*anchor))
-	# A tiny bind-space AABB can cull the animated body. Use a modest
-	# actor-space box transformed into each mesh's local coordinates.
-	for mesh_node in meshes:
-		var relative := global_transform.affine_inverse()*mesh_node.global_transform
-		mesh_node.custom_aabb = relative.affine_inverse()*AABB(Vector3(-.85,-.35,-.85),Vector3(1.7,2.65,1.7))
-	print("MyCity Daniel HD: escala normalizada=",factor," | altura estimada=",height," | cabeza final=",_joint_at(head)," | pies finales=",_joint_at(foot))
-	# Derive left/right from the actual rest positions, not exporter naming.
-	var left_hip := _bone("LeftUpLeg")
-	var right_hip := _bone("RightUpLeg")
+	var anchor := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
+	model_mount.transform = Transform3D(orientation,Vector3.UP*base_offset-orientation*anchor)
+	var left := _bone("LeftUpLeg")
+	var right := _bone("RightUpLeg")
 	var sides: Array[String] = ["Left","Right"]
-	if left_hip>=0 and right_hip>=0:
-		var left_x := to_local(rig.to_global(rig.get_bone_global_pose(left_hip).origin)).x
-		var right_x := to_local(rig.to_global(rig.get_bone_global_pose(right_hip).origin)).x
-		if left_x>right_x: sides = ["Right","Left"]
-	for side in sides:
-		leg_bones.append(_bone(side+"UpLeg"))
-		knee_bones.append(_bone(side+"Leg"))
-		arm_bones.append(_bone(side+"Arm"))
-		elbow_bones.append(_bone(side+"ForeArm"))
-	for indices in [leg_bones,knee_bones,arm_bones,elbow_bones]:
-		for index in indices:
+	if left>=0 and right>=0:
+		if to_local(rig.to_global(rig.get_bone_global_pose(left).origin)).x>to_local(rig.to_global(rig.get_bone_global_pose(right).origin)).x:
+			sides = ["Right","Left"]
+	for i in range(2):
+		for part in ["UpLeg","Leg","Arm","ForeArm"]:
+			var index := _bone(sides[i]+part)
 			if index<0: continue
+			bone_ids[str(i)+part] = index
 			baseline[index] = rig.get_bone_pose_rotation(index)
-			var orientation: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
-			bone_axes[index] = [orientation.inverse()*Vector3.RIGHT,orientation.inverse()*Vector3.BACK]
-	print("MyCity Daniel HD: articulaciones enlazadas=",baseline.size(),"/8")
-	if baseline.size()<8: push_warning("MyCity Daniel HD: faltan articulaciones; se muestra el modelo con movimiento parcial.")
-	# Never play imported clips over the mission's procedural choreography.
-	for node in model.find_children("*","AnimationPlayer",true,false):
-		var player := node as AnimationPlayer
-		player.stop()
-		player.active = false
+			var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
+			bone_axes[index] = [basis.inverse()*Vector3.RIGHT,basis.inverse()*Vector3.BACK]
+	model.hide()
+	initialized = true
 	_set_detail(true)
-	_update_pose()
-	print("MyCity Daniel HD: humanoid activo, huesos=",rig.get_bone_count(),", mallas faciales=",blink_meshes.size())
-	return true
-
-func _joint_at(index: int) -> Vector3:
-	return to_local(rig.to_global(rig.get_bone_global_pose(index).origin))
+	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
 
 func _abort(reason: String) -> void:
-	print("MyCity Daniel HD: respaldo procedural: ",reason)
-	if is_instance_valid(model): model.hide()
+	print("MyCity humano: respaldo procedural ",source_path," | ",reason)
+	if is_instance_valid(model_mount): model_mount.hide()
 	queue_free()
 
 func _set_detail(value: bool) -> void:
 	detail_visible = value
-	model.visible = value
-	for mesh in old_meshes:
-		if is_instance_valid(mesh): mesh.visible = not value
+	snapshot.visible = value
+	for i in range(old_meshes.size()):
+		if is_instance_valid(old_meshes[i]): old_meshes[i].visible = not value and old_visibility[i]
 
-func _rotate(index: int, pitch: float, roll: float = 0.0) -> void:
-	if index<0 or not baseline.has(index): return
+func _rotate(key: String,pitch: float,roll: float = 0.0) -> void:
+	if not bone_ids.has(key): return
+	var index: int = bone_ids[key]
 	var rest: Quaternion = baseline[index]
 	var axes: Array = bone_axes[index]
 	rig.set_bone_pose_rotation(index,rest*Quaternion(Vector3(axes[0]).normalized(),pitch)*Quaternion(Vector3(axes[1]).normalized(),roll))
 
-func _update_pose() -> void:
-	var limbs: Array = person.get("limbs")
-	var knees: Array = person.get("knees")
-	var arms: Array = person.get("arms")
-	if limbs.size()<2 or knees.size()<2 or arms.size()<2: return
+func _sample_pose() -> bool:
+	if legs.size()<2 or arms.size()<2: return false
+	var angles: Array[float] = []
 	for i in range(2):
-		var leg: Node3D = limbs[i]
-		var knee: Node3D = knees[i]
-		var arm: Node3D = arms[i]
-		_rotate(leg_bones[i],leg.rotation.x,leg.rotation.z)
-		_rotate(knee_bones[i],knee.rotation.x)
-		_rotate(arm_bones[i],arm.rotation.x,arm.rotation.z)
-		# A slight elbow bend gives the hands a natural shape during walking
-		# and follows the existing handcuff/gesturing poses approximately.
-		_rotate(elbow_bones[i],minf(0.0,arm.rotation.x)*.23)
+		var knee := knees[i].rotation.x if knees.size()>i else maxf(0.0,-legs[i].rotation.x)*.65
+		angles.append_array([legs[i].rotation.x,legs[i].rotation.z,knee,arms[i].rotation.x,arms[i].rotation.z])
+	var changed := last_angles.size()!=angles.size()
+	if not changed:
+		for i in range(angles.size()):
+			if absf(angles[i]-last_angles[i])>.025:
+				changed = true
+				break
+	if not changed: return false
+	last_angles = angles
+	for i in range(2):
+		var j := i*5
+		_rotate(str(i)+"UpLeg",angles[j],angles[j+1])
+		_rotate(str(i)+"Leg",angles[j+2])
+		_rotate(str(i)+"Arm",angles[j+3],angles[j+4])
+		_rotate(str(i)+"ForeArm",minf(0.0,angles[j+3])*.23)
+	return true
+
+func _update_baked() -> void:
+	rig.force_update_all_bone_transforms()
+	for i in range(sources.size()):
+		var mesh := sources[i]
+		if mesh.get_skin_reference()==null: continue
+		var baked := mesh.bake_mesh_from_current_skeleton_pose()
+		if baked==null: continue
+		copies[i].mesh = baked
+		for j in range(baked.get_surface_count()):
+			var material := mesh.get_active_material(j)
+			if material!=null: copies[i].set_surface_override_material(j,material)
 
 func _process(delta: float) -> void:
-	if not is_instance_valid(model) or not is_instance_valid(rig) or not is_instance_valid(person): return
-	if not person.is_visible_in_tree(): return
-	distance_clock += delta
-	if distance_clock>=.15:
-		distance_clock = 0.0
-		var camera := get_viewport().get_camera_3d()
-		if camera!=null:
-			var distance := camera.global_position.distance_to(person.global_position)
-			var show_detail := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
-			if show_detail!=detail_visible: _set_detail(show_detail)
+	if not initialized or not is_instance_valid(person) or not person.is_visible_in_tree(): return
+	var camera := get_viewport().get_camera_3d()
+	if camera!=null and not player_role:
+		var distance := camera.global_position.distance_to(person.global_position)
+		var near := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
+		if near!=detail_visible: _set_detail(near)
 	if not detail_visible: return
-	_update_pose()
-	blink_time = fposmod(blink_time+delta,4.4)
-	var blink := sin(PI*blink_time/.16) if blink_time<.16 else 0.0
-	for i in range(blink_meshes.size()):
-		var mesh := blink_meshes[i]
-		if not is_instance_valid(mesh): continue
-		var indices := blink_indices[i]
-		if indices.x>=0: mesh.set_blend_shape_value(indices.x,blink)
-		if indices.y>=0: mesh.set_blend_shape_value(indices.y,blink)
+	# Original facial blink code can re-enable a proxy eye. Keep proxy hidden.
+	for mesh in old_meshes:
+		if is_instance_valid(mesh) and mesh.visible: mesh.hide()
+	sample_clock += delta
+	if sample_clock<SAMPLE_INTERVAL: return
+	sample_clock = 0.0
+	var changed := _sample_pose()
+	var previous := blink_clock
+	blink_clock = fposmod(blink_clock+SAMPLE_INTERVAL,4.4)
+	if blink_clock<.16 or previous<.16:
+		var blink := sin(PI*blink_clock/.16) if blink_clock<.16 else 0.0
+		for i in range(blink_meshes.size()):
+			var mesh := blink_meshes[i]
+			var indices := blink_indices[i]
+			if indices.x>=0: mesh.set_blend_shape_value(indices.x,blink)
+			if indices.y>=0: mesh.set_blend_shape_value(indices.y,blink)
+		changed = changed or not blink_meshes.is_empty()
+	if changed: _update_baked()
