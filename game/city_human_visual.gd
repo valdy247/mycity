@@ -78,14 +78,17 @@ func _process(delta: float) -> void:
 		var farthest: Node = null
 		var far_distance := distance+10.0
 		for watcher in get_tree().get_nodes_in_group("city_human_stream_watchers"):
-			if watcher==self or not watcher.counted or not is_instance_valid(watcher.person) or not is_instance_valid(watcher.visual): continue
-			if not bool(watcher.visual.get("initialized")) or watcher.person.has_meta("incident_role"): continue
-			var d: float = watcher.person.global_position.distance_to(cam.global_position)
+			if watcher==self or not bool(watcher.get("counted")): continue
+			var other_person := watcher.get("person") as Node3D
+			var other_visual := watcher.get("visual") as Node3D
+			if not is_instance_valid(other_person) or not is_instance_valid(other_visual): continue
+			if not bool(other_visual.get("initialized")) or other_person.has_meta("incident_role"): continue
+			var d := other_person.global_position.distance_to(cam.global_position)
 			if d>far_distance:
 				far_distance = d
 				farthest = watcher
 		if farthest==null: return
-		farthest.release_ambient_visual()
+		farthest.call("release_ambient_visual")
 	if pending!=null:
 		var other = pending.get_ref()
 		if is_instance_valid(other) and not bool(other.get("initialized")): return
