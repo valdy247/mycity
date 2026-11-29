@@ -4902,10 +4902,10 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 			_cube(q+n*.065+Vector3.UP*cy,Vector3(.04,dh-.06,.045),dark,angle)
 			_cube(q+t*w*.15+n*.08+Vector3.UP*1.12,Vector3(.06,.10,.05),iron,angle)
 			# A separate narrow window beside some doors on wider bays.
-			if step>=3.45 and ground>=2.65 and posmod(seed_value+i,4)==1:
-				var side_window := q+t*(step*.32)
+			if step>=3.85 and ground>=2.65 and posmod(seed_value+i,4)==1:
+				var side_window := q+t*(step*.35)
 				if lower.is_empty() or _wall_has_opening(lower,side_window,n):
-					_historic_window(side_window,t,n,1.72,minf(.76,step*.21),1.22,angle,seed_value+i,door,trim,iron,dark,true)
+					_historic_window(side_window,t,n,1.72,minf(.68,step*.19),1.22,angle,seed_value+i,door,trim,iron,dark,true)
 		for level in range(floors):
 			var y0 := ground+float(level)*story_height
 			var dh := minf(2.5,story_height-.40)
