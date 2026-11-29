@@ -857,9 +857,11 @@ func tick(delta: float) -> void:
 	if _home_side_allowed():
 		# Only household systems; never run commercial sales or future missions.
 		game.garage._tick_rice(delta)
-		if not (phase=="investment" and investment.phase=="clean"):
+		if not (phase=="investment" and investment.phase=="clean" and String(game.garage.state.paint_tool)=="broom"):
 			game.garage._tick_home_paint(delta)
 		game.garage._update_wall_clock()
+		if game.business.life!=null and not game.business.life.state.meal.is_empty():
+			game.business.life.tick(delta,false,false)
 		if game.business.modal_open() or game.business.story_active or _home_motion_locked():
 			game.player.velocity = Vector3.ZERO
 			if game.garage.dining_seated and not game.business.modal_open():
@@ -1228,13 +1230,13 @@ func _home_story_target() -> bool:
 		"morning":
 			match String(morning.phase):
 				"bed": return morning._near(morning._bed_stand(),1.5)
-				"brush","wash": return morning._near(Vector3(5.60,110.86,-4.42),1.1)
-				"door": return morning._near(Vector3(-.7,110.86,5.25),1.45)
+				"brush","wash": return morning._near(Vector3(5.65,110.86,-4.42),1.1)
+				"door": return morning._near(Vector3(-.7,110.86,4.85),1.45)
 		"investment":
 			if investment.phase=="clean": return String(game.garage.state.paint_tool)!="broom" and investment._near_story_broom()
 			if investment.phase=="return_door": return investment._near_return_door()
 			if investment.phase in ["outbound","unload","neighbor"]:
-				return at.distance_to(Vector3(-.7,110.86,5.25))<1.8
+				return investment._near(Vector3(-.7,110.86,4.85),1.8)
 	return false
 
 func _home_motion_locked() -> bool:
