@@ -791,6 +791,8 @@ func _build_interior() -> void:
 		if house_ultra:
 			_ultra_house_details()
 			print("MyCity: HOUSE ULTRA visual benchmark enabled (Compatibility)")
+	if game.adaptation_mode and OS.get_cmdline_user_args().has("--house-ultra-plus"):
+		preload("res://house_ultra_plus.gd").install(self)
 	_refresh_preview()
 
 # The city and interior are separate rooms; the door remains a logical
