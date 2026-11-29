@@ -257,7 +257,9 @@ func _finish_airport_loading() -> void:
 		push_warning("MyCity aeropuerto: algunos modelos no pudieron cargarse; respaldo clásico sin cambios durante la partida.")
 	print("MyCity aeropuerto listo: ",airport_load_finished-airport_load_failures,"/",airport_human_count," humanos preparados")
 	if progress.stage>=16: _start_city_warmup()
-	if progress.stage==2: _migration_line("handover")
+	if progress.stage==2:
+		_place_officer_passport()
+		_migration_line("handover")
 	elif progress.stage==3: _migration_line("thanks")
 	if progress.stage==Progress.COMPLETE: _seat_player()
 	else: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if mobile else Input.MOUSE_MODE_CAPTURED
@@ -491,7 +493,9 @@ func _tick_actor_faces(delta: float) -> void:
 		head.rotation.y = lerpf(head.rotation.y,target_yaw,minf(delta*5.0,1.0))
 		head.rotation.x = lerpf(head.rotation.x,target_pitch+(sin(speech_clock*4.5)*.028 if talking else 0.0),minf(delta*6.0,1.0))
 		var adapter := actor.get_node_or_null("AirportHumanoid")
-		if is_instance_valid(adapter): adapter.set_airport_face(head.rotation.y,head.rotation.x,strength if talking else 0.0)
+		if is_instance_valid(adapter):
+			adapter.set_airport_face(head.rotation.y,head.rotation.x,strength if talking else 0.0)
+			if actor==officer: adapter.set_officer_document(progress.stage==2,spoken_welcome)
 		face["blink"] = float(face["blink"])-delta
 		if float(face["blink"])<=0.0:
 			face["blink"] = 3.4+sin(speech_clock)*.7
@@ -1897,6 +1901,17 @@ func _position_marker() -> void:
 func _near(at: Vector3,radius: float=1.45) -> bool:
 	return Vector2(player.global_position.x,player.global_position.z).distance_to(Vector2(at.x,at.z))<=radius
 
+func _place_officer_passport() -> void:
+	var grip := officer_grip
+	var adapter := officer.get_node_or_null("AirportHumanoid")
+	if is_instance_valid(adapter):
+		adapter.set_officer_document(true,spoken_welcome)
+		var real_grip: Node3D = adapter.passport_grip()
+		if is_instance_valid(real_grip): grip = real_grip
+	if passport.get_parent()!=grip: passport.reparent(grip,false)
+	passport.position = Vector3(0,.009,-.018)
+	passport.rotation = Vector3(0,0,-.08)
+
 func _sync() -> void:
 	var step := progress.stage
 	if previous!=null: previous.visible = step==0
@@ -1909,9 +1924,7 @@ func _sync() -> void:
 	exit_visual.visible = not exit_open
 	if step==2:
 		passport.show()
-		if passport.get_parent()!=officer_grip: passport.reparent(officer_grip,false)
-		passport.position = Vector3(0,.009,-.018)
-		passport.rotation = Vector3(0,0,-.08)
+		_place_officer_passport()
 	elif step<=3:
 		passport.show()
 		if passport.get_parent()!=camera: passport.reparent(camera,false)
@@ -2442,6 +2455,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7:
 		airport_human_mode = (airport_human_mode+1)%3
 		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",airport_human_mode)
+		if progress.stage==2:
+			if fp_prop_tween!=null and fp_prop_tween.is_running(): fp_prop_tween.kill()
+			fp_action_prop = null
+			_place_officer_passport()
 		_notice(["Humanos animados","Humanos estáticos","Personajes clásicos"][airport_human_mode])
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
