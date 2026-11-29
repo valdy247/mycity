@@ -1,3 +1,4 @@
+param([switch]$InstallOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $game = Join-Path $repo 'game'
@@ -33,5 +34,6 @@ if (-not (Test-Glb $target)) {
         @('Microsoft Rocketbox Male Adult 08 - MIT, Copyright (c) 2020 Microsoft','https://github.com/microsoft/Microsoft-Rocketbox','VRM conversion: https://shapeweld.com/free-vrm-models/rocketbox-male-adult-08','See also ../ROCKETBOX_LICENSE.txt') | Set-Content -LiteralPath (Join-Path $local 'human_realistic_source.txt')
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
 }
+if ($InstallOnly) { return }
 Write-Host 'Abriendo visor independiente. No se cargara la partida.'
 & godot --path $game --fullscreen --script res://human_realistic_preview.gd
