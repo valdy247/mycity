@@ -885,20 +885,7 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 			_rental_part(root,Vector3(0,.756,0),Vector3(.36,.012,.67),Color("#d5c3a6"))
 			if body is StaticBody3D: _build_dining_table(root)
 		"cama":
-			_rental_part(root,Vector3(0,.20,0),Vector3(1.5,.26,2.0),wood)
-			for x in [-.62,.62]:
-				for z in [-.87,.87]:
-					_rental_part(root,Vector3(float(x),.065,float(z)),Vector3(.09,.13,.09),dark)
-			_rental_part(root,Vector3(0,.37,0),Vector3(1.45,.19,1.94),Color("#d9d5c7"))
-			var unmade := bool(business.life.state.get("bed_unmade",false))
-			var blanket := _rental_part(root,Vector3(.18,.53,.50) if unmade else Vector3(0,.49,.31),Vector3(1.05,.14,.85) if unmade else Vector3(1.46,.06,1.29),Color("#819b9c"))
-			blanket.rotation.y = .18 if unmade else 0.0
-			_rental_part(root,Vector3(.20,.59,.16) if unmade else Vector3(0,.53,-.28),Vector3(.80,.09,.18) if unmade else Vector3(1.46,.045,.18),Color("#a7b8b4"))
-			for x in [-.35,.35]:
-				_rental_round(root,Vector3(float(x),.55,-.68),Vector3(.62,.18,.40),Color("#eee9d8"))
-			_rental_part(root,Vector3(0,.53,-.95),Vector3(1.50,.87,.085),wood)
-			for x in [-.69,.69]:
-				_rental_part(root,Vector3(float(x),.54,-.95),Vector3(.09,1.04,.12),dark)
+			_model_natural_bed(root,wood,dark)
 		"armario":
 			_rental_part(root,Vector3(0,.99,-.23),Vector3(.95,1.82,.045),wood)
 			for x in [-.455,.455]: _rental_part(root,Vector3(float(x),.99,0),Vector3(.04,1.82,.50),wood)
@@ -4699,7 +4686,7 @@ func _build_house_tools() -> void:
 		if saved_pos.is_finite() and absf(saved_pos.x)<6.8 and absf(saved_pos.z)<5.8 and absf(saved_pos.y)<.2:
 			resting_broom.position = saved_pos
 			resting_broom.rotation = Vector3(-.145,float(saved_broom.get("yaw",0.0)),0)
-	floor_image = Image.create(FLOOR_COLS*3,FLOOR_ROWS*3,false,Image.FORMAT_RGBA8)
+	floor_image = Image.create(FLOOR_COLS*16,FLOOR_ROWS*16,false,Image.FORMAT_RGBA8)
 	floor_image.fill(Color(0,0,0,0))
 	floor_texture = ImageTexture.create_from_image(floor_image)
 	var quad := QuadMesh.new()
@@ -4713,7 +4700,7 @@ func _build_house_tools() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_texture = floor_texture
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	visual.material_override = mat
 	_refresh_floor_marks()
 	_refresh_tools()
@@ -5226,20 +5213,31 @@ func _floor_key(at: Vector3) -> String:
 func _refresh_floor_marks() -> void:
 	if floor_image==null: return
 	floor_image.fill(Color(0,0,0,0))
+	var rng := RandomNumberGenerator.new()
 	for key in state.floor_marks:
 		var index := int(key)
 		if index<0 or index>=FLOOR_COLS*FLOOR_ROWS: continue
 		var kind := String(state.floor_marks[key])
-		var color := Color(PAINT_COLORS.get(kind,"#655548"))
-		color.a = .84 if PAINT_COLORS.has(kind) else .52
-		var x := (index%FLOOR_COLS)*3
-		var y := floori(float(index)/FLOOR_COLS)*3
-		# Irregular low-resolution splashes, not square floor tiles.
-		floor_image.set_pixel(x+1,y+1,color)
-		floor_image.set_pixel(x+posmod(index,2),y+1,color)
-		floor_image.set_pixel(x+1,y+posmod(index,3),color)
-		if posmod(index,3)!=0: floor_image.set_pixel(x+2,y+2,color)
-		if PAINT_COLORS.has(kind): floor_image.set_pixel(x+2,y,color)
+		var painted := PAINT_COLORS.has(kind)
+		var color := Color(PAINT_COLORS.get(kind,"#685849"))
+		rng.seed = 71283+index*193
+		var x := (index%FLOOR_COLS)*16
+		var y := floori(float(index)/FLOOR_COLS)*16
+		var angle := rng.randf_range(0.0,TAU)
+		var rx := rng.randf_range(.60,.98)
+		var ry := rng.randf_range(.42,.86)
+		for py in range(16):
+			for px in range(16):
+				var p := Vector2((float(px)+.5)/8.0-1.0,(float(py)+.5)/8.0-1.0).rotated(angle)
+				var dist := Vector2(p.x/rx,p.y/ry).length()
+				var edge := 1.0-smoothstep(.46,1.0,dist+rng.randf_range(-.14,.14))
+				if edge<=.005: continue
+				var pigment := color.lightened(rng.randf_range(0.0,.12))
+				pigment.a = edge*(.83 if painted else .46)*rng.randf_range(.45,1.0)
+				# A faint broken tread, not a rectangular pixel block.
+				if not painted and index%4==0:
+					pigment.a *= .55 if sin(p.y*15.0+p.x*2.5)>.35 else 1.0
+				floor_image.set_pixel(x+px,y+py,pigment)
 	floor_texture.update(floor_image)
 
 func _floor_mark(at: Vector3,color: String) -> void:
@@ -5338,3 +5336,96 @@ func gps_hint() -> String:
 	var at: Vector3 = game.player.global_position
 	var distance := Vector2(at.x-waypoint_point.x,at.z-waypoint_point.z).length()
 	return "%s · %.0f m" % [waypoint_label,distance]
+
+
+# The existing bed collision, saved position and bed_unmade state stay intact.
+func _model_natural_bed(root: Node3D,wood: Color,dark: Color) -> void:
+	for x in [-.66,.66]:
+		for z in [-.89,.89]:
+			_rental_part(root,Vector3(float(x),.14,float(z)),Vector3(.095,.28,.095),dark)
+	for x in [-.705,.705]:
+		_rental_part(root,Vector3(float(x),.23,0),Vector3(.085,.19,1.90),wood)
+	for z in [-.94,.94]:
+		_rental_part(root,Vector3(0,.23,float(z)),Vector3(1.42,.18,.09),wood)
+	_rental_part(root,Vector3(0,.30,0),Vector3(1.38,.06,1.83),dark)
+	var mattress := _natural_bed_material(Color("#e0d9c9"),true)
+	var sheet := _natural_bed_material(Color("#f1e9d7"),true)
+	var cover := _natural_bed_material(Color("#799596"),true)
+	var seam := _natural_bed_material(Color("#a9b7ae"),true)
+	_natural_bed_soft(root,Vector3(0,.405,0),Vector3(1.44,.23,1.91),.075,0.006,mattress)
+	_natural_bed_soft(root,Vector3(0,.522,0),Vector3(1.45,.035,1.92),.016,.008,sheet)
+	var unmade := bool(business.life.state.get("bed_unmade",false))
+	if unmade:
+		var blanket := _natural_bed_soft(root,Vector3(.16,.555,.43),Vector3(1.10,.09,1.02),.036,.050,cover)
+		blanket.rotation.y = .12
+		_natural_bed_soft(root,Vector3(.18,.59,.12),Vector3(.88,.055,.23),.023,.029,seam).rotation.y = -.12
+	else:
+		_natural_bed_soft(root,Vector3(0,.551,.30),Vector3(1.46,.065,1.27),.026,.013,cover)
+		_natural_bed_soft(root,Vector3(0,.566,-.30),Vector3(1.44,.052,.15),.022,.010,seam)
+		# Draped edges descend naturally instead of forming a thick flat block.
+		for side in [-1.0,1.0]:
+			var drape := _natural_bed_soft(root,Vector3(float(side)*.715,.478,.30),Vector3(.045,.18,1.23),.018,.014,cover)
+			drape.rotation.z = float(side)*.07
+		_natural_bed_soft(root,Vector3(0,.466,.925),Vector3(1.42,.20,.052),.022,.014,cover)
+	for x in [-.35,.35]:
+		var pillow := _natural_bed_soft(root,Vector3(float(x),.60,-.66),Vector3(.61,.16,.39),.072,.016,sheet)
+		pillow.rotation.y = float(x)*.12
+	_rental_part(root,Vector3(0,.66,-.96),Vector3(1.48,.70,.075),wood)
+	for x in [-.69,.69]:
+		_rental_part(root,Vector3(float(x),.58,-.96),Vector3(.09,.96,.12),dark)
+	for x in [-.49,-.16,.16,.49]:
+		_rental_part(root,Vector3(float(x),.70,-.916),Vector3(.025,.55,.014),dark)
+
+var natural_bed_fabric: ImageTexture
+func _natural_bed_material(color: Color,cloth: bool) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = .97
+	if cloth:
+		if natural_bed_fabric==null:
+			var img := Image.create(128,128,false,Image.FORMAT_RGB8)
+			for y in range(128):
+				for x in range(128):
+					var v := .91+.045*sin(float(x)*PI*.5)*sin(float(y)*PI*.5)+.018*sin(float(x+y)*.43)
+					img.set_pixel(x,y,Color(v,v,v))
+			img.generate_mipmaps()
+			natural_bed_fabric = ImageTexture.create_from_image(img)
+		mat.albedo_texture = natural_bed_fabric
+		mat.uv1_scale = Vector3(4,4,1)
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return mat
+
+func _natural_bed_soft(parent: Node3D,at: Vector3,size: Vector3,radius: float,wrinkle: float,mat: Material) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size
+	box.subdivide_width = 24
+	box.subdivide_height = 8
+	box.subdivide_depth = 24
+	var arrays := box.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var r := minf(radius,minf(size.x,minf(size.y,size.z))*.48)
+	var half := size*.5
+	var core := half-Vector3.ONE*r
+	for i in range(vertices.size()):
+		var p := vertices[i]
+		var center := Vector3(clampf(p.x,-core.x,core.x),clampf(p.y,-core.y,core.y),clampf(p.z,-core.z,core.z))
+		var n := (p-center).normalized()
+		p = center+n*r
+		var u := p.x/maxf(half.x,.001)
+		var v := p.z/maxf(half.z,.001)
+		var fold := sin(u*18.0+sin(v*4.0)*1.8)+.35*sin(v*24.0+u*3.0)
+		p.y += wrinkle*fold*.5*(.35+.65*absf(u))*maxf(0.0,n.y)
+		vertices[i] = p
+		normals[i] = n
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.material_override = mat
+	parent.add_child(part)
+	part.position = at
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	return part
