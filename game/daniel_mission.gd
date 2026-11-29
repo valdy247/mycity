@@ -34,6 +34,8 @@ const ENTRY_GRACE_MS := 650
 var preview_pending := false
 var preview_inside := false
 var preview_enabled := false
+var entry_requested := false
+var entry_settle_frames := 0
 var previous_first := false
 var room: Node3D
 var marker: Node3D
@@ -267,8 +269,8 @@ func _test_start() -> void:
 	game.reset_requested = false
 	game.first_person = true
 	if preview_inside:
-		_enter()
-		print("MyCity prueba Daniel: entrada directa al interior.")
+		entry_requested = true
+		print("MyCity prueba Daniel: entrada directa al interior solicitada.")
 		return
 	game.player.global_position = destination
 	var closest := INF
@@ -325,7 +327,9 @@ func interact() -> bool:
 	if action.is_empty(): return false
 	if play.active(): return true
 	if not inside:
-		if game.garage._free_hands() or preview_enabled: _enter()
+		if game.garage._free_hands() or preview_enabled:
+			entry_requested = true
+			game.player.velocity = Vector3.ZERO
 		else:
 			business._notify("Deja o guarda el objeto que llevas antes de entrar a casa de Daniel.")
 			print("MyCity Daniel: entrada bloqueada por manos ocupadas.")
@@ -368,6 +372,9 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	return person
 
 func _enter() -> void:
+	if inside: return
+	entry_requested = false
+	print("MyCity Daniel entrada: iniciando desde ",game.player.global_position)
 	inside = true
 	interaction_after = Time.get_ticks_msec()+ENTRY_GRACE_MS
 	game.interact_requested = false
@@ -402,6 +409,10 @@ func _enter() -> void:
 	_solid(Vector3(0,1.6,5.9),Vector3(12,3.2,.2),wall)
 	_solid(Vector3(0,3.2,0),Vector3(12,.18,12),wall)
 	_solid(Vector3(0,1.05,5.72),Vector3(1.25,2.1,.12),Color("#77584c"))
+	# Move as soon as the safe shell exists, before optional props or NPCs.
+	# A visual asset failure must never strand the player outside.
+	_place_entry_player()
+	print("MyCity Daniel entrada: interior base y jugador colocados")
 	_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
 	for x in [-.65,.65]:
 		for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
@@ -427,7 +438,9 @@ func _enter() -> void:
 	for x in [-.12,.12]:
 		business._box(party_photo,Vector3(x,.045,.052),Vector3(.065,.065,.008),Color("#806047"))
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
+	print("MyCity Daniel entrada: mobiliario listo")
 	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
+	print("MyCity Daniel entrada: Daniel creado")
 	daniel_actor.rotation.y = 1.4
 	if gathering=="Cumpleaños":
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
@@ -462,23 +475,30 @@ func _enter() -> void:
 	speaker.max_distance = 25.0
 	speaker.volume_db = -7.0
 	speaker.finished.connect(_next_track)
+	_place_entry_player()
+	_build_guest_nav()
+	play.rebuild_table()
+	_refresh_party_phase()
+	_play_track()
+	print("MyCity Daniel entrada: terminada | jugador=",game.player.global_position)
+	if not bool(state.get("welcomed",false)):
+		state.welcomed = true
+		_save()
+		business._open("¡Sorpresa!","Daniel: ¡Asere! Hoy no se habla de trabajo. Ven, que estamos entre amigos. Hay dominó, baile, comida y música.")
+		business._button("¡Vamos a pasarla bien!",business.close)
+
+func _place_entry_player() -> void:
 	game.player.global_position = ROOM+Vector3(0,.86,3.8)
 	game.player.velocity = Vector3.ZERO
 	game.first_person = true
 	game.yaw = 0.0
 	game.pitch = -.08
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+	game.play_camera.make_current()
 	game._apply_camera_mode()
+	game.player.reset_physics_interpolation()
 	game._update_visual_lighting(true)
-	_build_guest_nav()
-	play.rebuild_table()
-	_refresh_party_phase()
-	_play_track()
-	if not bool(state.get("welcomed",false)):
-		state.welcomed = true
-		_save()
-		business._open("¡Sorpresa!","Daniel: ¡Asere! Hoy no se habla de trabajo. Ven, que estamos entre amigos. Hay dominó, baile, comida y música.")
-		business._button("¡Vamos a pasarla bien!",business.close)
+	entry_settle_frames = 2
 
 func _activity(key: String) -> void:
 	state.activities[key] = true
@@ -800,6 +820,8 @@ func _exit() -> void:
 	business.close()
 	play.end_session(false)
 	inside = false
+	entry_requested = false
+	entry_settle_frames = 0
 	dance_active = false
 	smoking = 0.0
 	drink_time = 0.0
@@ -834,6 +856,16 @@ func reset() -> bool:
 	return true
 
 func tick(delta: float) -> void:
+	if entry_requested:
+		_enter()
+		return
+	if inside and entry_settle_frames>0:
+		entry_settle_frames -= 1
+		if game.player.global_position.distance_to(ROOM)>12.0:
+			game.player.global_position = ROOM+Vector3(0,.86,3.8)
+			game.player.velocity = Vector3.ZERO
+			game.player.reset_physics_interpolation()
+		return
 	if preview_pending and not game.home_exit_loading and (game.arrival_story==null or not game.arrival_story.active()):
 		_test_start()
 		return
