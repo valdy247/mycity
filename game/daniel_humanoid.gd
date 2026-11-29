@@ -59,6 +59,8 @@ var suppress_initial_proxy := false
 var dedicated_albertico := false
 var mount_rest := Vector3.ZERO
 var motion_time := 0.0
+var luggage_rest_feet: Array[Vector3] = []
+var luggage_feet: Array[int] = []
 var sample_clock := 0.0
 var blink_clock := 0.0
 var last_angles: Array[float] = []
@@ -342,6 +344,12 @@ func _initialize_model() -> void:
 		baseline[index] = rig.get_bone_pose_rotation(index)
 		var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
 		bone_axes[index] = [basis.inverse()*Vector3.RIGHT,basis.inverse()*Vector3.BACK]
+	if dedicated_albertico:
+		for name_value in ["LeftFoot","RightFoot"]:
+			var foot_id := _bone(name_value)
+			if foot_id>=0:
+				luggage_feet.append(foot_id)
+				luggage_rest_feet.append(_joint_local(foot_id))
 	face_head = _bone("Head")
 	if face_head>=0: face_rest = rig.get_bone_pose_rotation(face_head)
 	if player_role or airport_role:
@@ -696,8 +704,47 @@ func _apply_airport_face() -> void:
 		mouth_meshes[i].set_blend_shape_value(mouth_indices[i],speech_strength*.55)
 
 # Additional poses only for Albertico; airport characters keep their existing behavior.
+# The luggage stays upright; each wrist tracks its own handle in world space.
+func _pose_luggage_pickup() -> void:
+	var bend := clampf(float(person.get_meta("mycity_luggage_bend",0.0)),0.0,1.0)
+	var reach := clampf(float(person.get_meta("mycity_luggage_reach",1.0)),0.0,1.0)
+	model_mount.position = mount_rest
+	var spine := _bone("Spine")
+	if spine>=0:
+		if not baseline.has(spine): baseline[spine] = rig.get_bone_pose_rotation(spine)
+		var rest: Quaternion = baseline[spine]
+		rig.set_bone_pose_rotation(spine,rest)
+		rig.force_update_all_bone_transforms()
+		var axis: Vector3 = ((global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(spine).basis).orthonormalized().inverse()*Vector3.RIGHT).normalized()
+		rig.set_bone_pose_rotation(spine,rest*Quaternion(axis,.53*bend))
+	rig.force_update_all_bone_transforms()
+	# Compensate for the shortened legs so crouching lowers the pelvis
+	# rather than lifting the shoes away from the floor.
+	if bend>.001 and not luggage_feet.is_empty():
+		var shift := Vector3.ZERO
+		for i in range(luggage_feet.size()):
+			shift += luggage_rest_feet[i]-_joint_local(luggage_feet[i])
+		shift /= float(luggage_feet.size())
+		model_mount.position += Vector3(0,clampf(shift.y,-.46,.10),clampf(shift.z,-.24,.24))
+		rig.force_update_all_bone_transforms()
+	var grips: Array = person.get_meta("mycity_luggage_grips",[])
+	for side in range(mini(2,grips.size())):
+		var bag := grips[side] as Node3D
+		if not is_instance_valid(bag): continue
+		var hand: int = bone_ids.get(str(side)+"Hand",-1)
+		if hand<0: continue
+		var handle := to_local(bag.to_global(Vector3(0,.506,0)))
+		var wrist := handle+Vector3(0,.045,-.018)
+		_activity_arm(side,_joint_local(hand).lerp(wrist,reach))
+	last_angles.clear()
+	face_pitch = .30*bend
+	face_yaw = 0.0
+
 func _pose_albertico_motion(delta: float) -> void:
 	motion_time += delta
+	if person.has_meta("mycity_luggage_grips"):
+		_pose_luggage_pickup()
+		return
 	var seated := bool(person.get_meta("mycity_seated",false))
 	if seated:
 		var hips := _bone("Hips")
