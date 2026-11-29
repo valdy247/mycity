@@ -1487,11 +1487,11 @@ func _tick_ambient_people(delta: float) -> void:
 			item.side = -float(item.side)
 			item.pause = 2.2+float(posmod(person.style_id,4))*.7
 
-func _driver_walk_route(points: Array[Vector3],index: int,delta: float) -> int:
+func _driver_walk_route(points: Array[Vector3],index: int,delta: float,speed: float=1.55) -> int:
 	if index>=points.size(): return index
 	var at := taxi.to_global(points[index])
 	driver.rotation.z = lerpf(driver.rotation.z,0.0,minf(delta*5.0,1.0))
-	if driver.walk_to(at,delta,1.55): return index+1
+	if driver.walk_to(at,delta,speed): return index+1
 	return index
 
 func _make_player() -> void:
@@ -2677,26 +2677,28 @@ func _physics_process(delta: float) -> void:
 			if not progress.cart_attached and _cart_at_taxi() and not driver_opening:
 				driver_opening = true
 				driver_exchange = 1
-				# Greet the player before walking to the trunk.
+				driver_route_index = 0
+				# Conversation and walking run concurrently. Keep the original
+				# recordings, and allow the head to glance at the player.
 				_migration_line("taxi_greeting")
-			if driver_opening and driver_exchange in [1,2]:
-				var talking := active_speaker=="Chofer" and migration_remaining>.2
-				driver.arms[1].rotation.x = lerpf(driver.arms[1].rotation.x,-.42-.17*sin(speech_clock*5.0) if talking else 0.0,minf(delta*5.0,1.0))
-				driver.arms[1].rotation.z = lerpf(driver.arms[1].rotation.z,.20 if talking else 0.0,minf(delta*5.0,1.0))
-				var facing := player.global_position-driver.global_position
-				if Vector2(facing.x,facing.z).length()>.15:
-					driver.rotation.y = lerp_angle(driver.rotation.y,atan2(facing.x,facing.z),minf(delta*5.0,1.0))
-				if migration_remaining<=0.0:
+			if driver_opening:
+				var route: Array[Vector3] = [Vector3(1.65,0,-2.90),Vector3(.85,0,-2.90)]
+				if driver_route_index<route.size():
+					driver_route_index = _driver_walk_route(route,driver_route_index,delta,1.25)
+				else:
+					driver.animate(delta,false)
+					var trunk_direction := taxi.to_global(Vector3(0,.0,-1.95))-driver.global_position
+					if Vector2(trunk_direction.x,trunk_direction.z).length()>.1:
+						driver.rotation.y = lerp_angle(driver.rotation.y,atan2(trunk_direction.x,trunk_direction.z),minf(delta*6.0,1.0))
+				if driver_exchange in [1,2] and migration_remaining<=0.0:
 					if driver_exchange==1:
 						driver_exchange = 2
 						_migration_line("taxi_reply")
 					else:
 						driver_exchange = 3
 						dialogue.text = ""
-			if driver_opening and driver_exchange==3:
-				var route: Array[Vector3] = [Vector3(1.65,0,-2.90),Vector3(.85,0,-2.90)]
-				driver_route_index = _driver_walk_route(route,driver_route_index,delta)
-				if driver_route_index>=route.size() and not progress.cart_attached and _cart_at_taxi():
+				# Never open the lid before reaching it or interrupt the reply.
+				if driver_exchange==3 and driver_route_index>=route.size() and not progress.cart_attached and _cart_at_taxi():
 					var old := lid.rotation.x
 					if _advance("driver_open"):
 						lid.rotation.x = old
@@ -2751,7 +2753,7 @@ func _physics_process(delta: float) -> void:
 		if progress.cart_attached:
 			prompt.text = "[E] Soltar carrito junto al taxi" if _cart_can_park() else "Lleva el carrito a un espacio libre junto al maletero."
 		else:
-			prompt.text = "Conversando con el chofer…" if driver_exchange in [1,2] else "Espera a que el chofer abra el maletero."
+			prompt.text = "El chofer va hacia el maletero…" if driver_exchange in [1,2] else "Espera a que el chofer abra el maletero."
 		return
 	if progress.stage==16 and not driver_ready:
 		prompt.text = "Espera al chofer."
