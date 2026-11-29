@@ -1874,7 +1874,11 @@ func _exit() -> void:
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 	game.first_person = previous_first
 	game._apply_camera_mode()
-	if game.adaptation_mode: game.begin_home_exit_loading()
+	# The already-resident city only needs its exterior lighting restored.
+	if game.adaptation_mode and game.cuba_world!=null and not game.cuba_world.infrastructure_ready:
+		game.begin_home_exit_loading()
+	else:
+		game._update_visual_lighting(true)
 
 func _aimed_furniture() -> String:
 	var cam: Camera3D = game.play_camera
