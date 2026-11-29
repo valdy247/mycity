@@ -2774,7 +2774,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["photo_home_v2",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
+	var inputs: Array = ["photo_home_v3",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3162,7 +3162,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if history_seed%8==0: levels = 2
 			elif history_seed%8==1: levels = 4
 			h = 4.20+float(levels-1)*(3.05+float(history_seed%4)*.13)
-		if photo_home: h = maxf(h,5.10)
+		if photo_home: h = maxf(h,5.48)
 		var base_color: Color = Color("#8b8c84") if photo_home else (_historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))))
 		var paint := String(edit.get("paint",""))
 		if not photo_home and Color.html_is_valid(paint):
@@ -3182,7 +3182,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if photo_home and not photo_target.is_empty(): portal_depth = float(photo_target.depth)
 		var portal_ceiling := minf(3.4,h-.26) if monte else 3.4
 		if historic and h>=7.0: portal_ceiling = minf(4.02+float(history_seed%5)*.11,h-2.75)
-		if photo_home: portal_ceiling = 4.30
+		if photo_home: portal_ceiling = 4.68
 		var lower := poly
 		var extra: Array = []
 		if not front.is_empty() and (photo_home or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
@@ -5122,12 +5122,12 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	var basis := Basis(Vector3.UP,angle)
 	var count := clampi(roundi(length/2.9),1,48)
 	var step := length/float(count)
-	var gray := _mat("mapped_wall_historic_photo_cornice",Color("#777d79"))
-	var stone := _mat("mapped_wall_historic_photo_stone",Color("#a29e92"))
-	var dark := _mat("photo_home_dark",Color("#262b29"))
-	var yellow := _mat("mapped_wall_historic_photo_yellow",Color("#c59a24"))
-	var rose := _mat("mapped_wall_historic_photo_rose",Color("#aa7772"))
-	var blue := _mat("mapped_wall_historic_photo_blue",Color("#294d79"))
+	var gray := _mat("mapped_wall_historic_photo_cornice",Color("#535e60"))
+	var stone := _mat("mapped_wall_historic_photo_stone",Color("#898781"))
+	var dark := _mat("photo_home_dark",Color("#171e20"))
+	var yellow := _mat("photo_home_ochre",Color("#b98b14"))
+	var rose := _mat("photo_home_rose",Color("#936761"))
+	var blue := _mat("mapped_wall_historic_photo_blue",Color("#1e3d69"))
 	var iron := _mat("photo_home_iron",Color("#303633"))
 	var white := _mat("photo_home_gate",Color("#aeb1a4"))
 	var exposed := _mat("photo_home_exposed",Color("#6d6558"))
@@ -5145,15 +5145,20 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 		var material := yellow if x>gate_x else gray
 		var foot := rose if x<=gate_x else yellow
 		_cube(p+Vector3.UP*.12,Vector3(.64,.24,.64),foot,angle,true)
-		_cube(p+Vector3.UP*.27,Vector3(.54,.12,.54),foot,angle)
-		_photo_home_shaft(p,.33,1.55,.45,foot)
-		_photo_home_shaft(p,1.55,ceiling-.31,.45,material)
-		_cube(p+Vector3.UP*(ceiling-.25),Vector3(.55,.18,.55),material,angle)
-		_cube(p+Vector3.UP*(ceiling-.10),Vector3(.68,.13,.66),material,angle)
+		_photo_home_shaft(p,.24,.31,.57,foot)
+		_photo_home_shaft(p,.31,.39,.49,foot)
+		_photo_home_shaft(p,.39,1.55,.47,foot)
+		_photo_home_shaft(p,1.55,ceiling-.45,.47,material)
+		_photo_home_shaft(p,ceiling-.45,ceiling-.36,.51,material)
+		_photo_home_shaft(p,ceiling-.36,ceiling-.28,.57,material)
+		_photo_home_shaft(p,ceiling-.28,ceiling-.18,.62,material)
+		_cube(p+Vector3.UP*(ceiling-.09),Vector3(.68,.18,.66),material,angle)
 		# Small worn spots on the visible face of each column.
-		for k in range(8):
-			var y := rng.randf_range(.37,ceiling-.48)
-			_cube(p+n*.225+right*rng.randf_range(-.09,.09)+Vector3.UP*y,Vector3(rng.randf_range(.025,.10),rng.randf_range(.035,.16),.012),stone,angle,false,true)
+		for k in range(4):
+			var y := rng.randf_range(.40,1.45 if x<=gate_x else 2.5)
+			var dx := rng.randf_range(-.10,.10)
+			var face := sqrt(maxf(.0,.235*.235-dx*dx))
+			_cube(p+n*(face+.002)+right*dx+Vector3.UP*y,Vector3(rng.randf_range(.025,.07),rng.randf_range(.045,.12),.006),stone,angle,false,true)
 	# Recessed wall: blue residential bay and yellow grilled shop bay.
 	for i in range(count):
 		var x := -length*.5+(float(i)+.5)*step
@@ -5164,29 +5169,42 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 		var is_gate := absf(x-gate_x)<step*.48
 		var is_shop := x>gate_x+step*.48 and x<gate_x+step*1.55
 		var paint := yellow if is_shop else (blue if is_gate else gray)
-		_cube(q+n*.011+Vector3.UP*1.76,Vector3(step-.055,3.38,.035),paint,angle)
+		_cube(q+n*.011+Vector3.UP*1.76,Vector3(step-.055,3.55,.035),paint,angle)
 		var opening := minf(step*.78,2.25) if is_shop else w
 		_cube(q+n*.038+Vector3.UP*1.53,Vector3(opening,2.90,.055),dark,angle)
 		if is_shop:
-			_cube(q+n*.076+Vector3.UP*1.55,Vector3(opening-.13,2.72,.025),iron,angle)
+			_cube(q+n*.076+Vector3.UP*1.55,Vector3(opening-.13,2.72,.025),dark,angle)
+			# Solid lower door panels and display counter behind the grille.
+			_cube(q+n*.094+right*opening*.19+Vector3.UP*.60,Vector3(opening*.47,.90,.024),gray,angle)
+			_cube(q+n*.091+right*opening*.18+Vector3.UP*1.14,Vector3(opening*.43,.12,.035),white,angle)
 			for k in range(9):
 				_cube(q+n*.11+right*(float(k)/8.0-.5)*(opening-.10)+Vector3.UP*1.55,Vector3(.034,2.72,.045),white,angle)
 			for y in [.23,1.05,2.25,2.90]:
 				_cube(q+n*.11+Vector3.UP*float(y),Vector3(opening,.045,.045),white,angle)
 			_cube(q+n*.065+Vector3.UP*3.13,Vector3(opening,.36,.055),yellow,angle)
-			var sign := _label("KING KONG",q+n*.11+Vector3.UP*3.16,minf(.007,opening/270.0),angle,Color("#2c2419"))
+			var sign := _label("KING KONG",q+n*.11+Vector3.UP*3.23,minf(.006,opening/310.0),angle,Color("#2c2419"))
 			sign.outline_size = 0
+			var motto := _label("PALANTE Y PALANTE",q+n*.11+Vector3.UP*3.07,minf(.0035,opening/475.0),angle,Color("#2c2419"))
+			motto.outline_size = 0
 		elif is_gate:
 			# Maintain the actual residential entry at its original threshold.
-			_cube(q+n*.075+Vector3.UP*1.53,Vector3(w-.09,2.82,.026),blue,angle)
+			_cube(q+n*.075+Vector3.UP*1.53,Vector3(w-.09,2.82,.026),dark,angle)
 			for k in range(5):
 				_cube(q+n*.105+right*(float(k)/4.0-.5)*(w-.09)+Vector3.UP*1.55,Vector3(.036,2.81,.04),iron,angle)
 			for y in [.19,.90,1.63,2.30,2.91]:
 				_cube(q+n*.11+Vector3.UP*float(y),Vector3(w,.04,.04),iron,angle)
 		else:
 			_cube(q+n*.07+Vector3.UP*1.53,Vector3(w-.08,2.80,.04),gray,angle)
+		# Narrow metallic shutter beside the residence, kept out of its threshold.
+		if is_gate and step>=2.5:
+			var sw := minf(.51,step*.18)
+			var sx := w*.5+sw*.5+.10
+			if sx+sw*.5<step*.49:
+				_cube(q+right*sx+n*.075+Vector3.UP*1.35,Vector3(sw,2.48,.045),white,angle)
+				for slat in range(12):
+					_cube(q+right*sx+n*.103+Vector3.UP*(.18+float(slat)*.20),Vector3(sw-.03,.026,.025),gray,angle)
 		# Deep dark high transoms shown in the reference.
-		_cube(q+n*.06+Vector3.UP*3.79,Vector3(minf(step*.59,1.65),.68,.065),dark,angle)
+		_cube(q+n*.06+Vector3.UP*(ceiling-.70),Vector3(minf(step*.59,1.65),.73,.065),dark,angle)
 		for k in range(5):
 			var xx := rng.randf_range(-step*.43,step*.43)
 			_cube(q+n*.045+right*xx+Vector3.UP*rng.randf_range(.20,.57),Vector3(rng.randf_range(.09,.24),rng.randf_range(.08,.21),.015),exposed,angle,false,true)
@@ -5196,11 +5214,8 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	for i in range(columns-1):
 		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
 		var next_x := lerpf(-length*.5+.32,length*.5-.32,float(i+1)/float(columns-1))
-		for side in [-1.0,1.0]:
-			var edge_x := x+.25 if side<0.0 else next_x-.25
-			for k in range(4):
-				var shift := float(k)*.075
-				_cube(mid+right*(edge_x-shift*float(side))-n*.22+Vector3.UP*(ceiling-.12-shift),Vector3(.095,.12,.22),gray,angle)
+		var arch_center := mid+right*(x+next_x)*.5-n*.09
+		_photo_home_arch(arch_center,right,n,next_x-x-.40,ceiling,gray)
 	# Rooftop balustrade with stepped masonry piers, anchored to the slab.
 	var roof := h
 	var pier_count := maxi(2,mini(columns,6))
@@ -5208,7 +5223,7 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	for i in range(pier_count):
 		var x := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))
 		var p := mid+right*x-n*.24
-		_cube(p+Vector3.UP*(roof+.58),Vector3(.55,.96,.46),stone,angle)
+		_cube(p+Vector3.UP*(roof+.58),Vector3(.49,.96,.46),stone,angle)
 		_cube(p+Vector3.UP*(roof+1.03),Vector3(.64,.17,.53),gray,angle)
 		_cube(p+Vector3.UP*(roof+1.16),Vector3(.47,.12,.41),stone,angle)
 		_cube(p+Vector3.UP*(roof+1.25),Vector3(.31,.08,.29),gray,angle)
@@ -5288,3 +5303,41 @@ func _photo_home_target(pin: Vector3) -> Dictionary:
 				best = score
 				chosen = {"id":String(fp.id),"front":front,"depth":depth,"door":door}
 	return chosen
+
+
+# Segment the curved soffit into a small shared mesh, rather than stair
+# step blocks. Its top joins the existing solid roof and its ends sit
+# over the column capitals. No additional gameplay colliders.
+func _photo_home_arch(center: Vector3,t: Vector3,n: Vector3,width: float,ceiling: float,mat: StandardMaterial3D) -> void:
+	if width<.60: return
+	var tile := Vector2i(floori(center.x/96.0),floori(center.z/96.0))
+	var key := "photo_arch:"+str(tile)+":"+str(mat.get_instance_id())
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if not map_surfaces.has(key):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(mat)
+		map_surfaces[key] = surface
+	var st: SurfaceTool = map_surfaces[key]
+	var radius := minf(.35,width*.22)
+	var half := width*.5
+	var span := 20
+	var inset := n*.45
+	for i in range(span):
+		var x0 := lerpf(-half,half,float(i)/float(span))
+		var x1 := lerpf(-half,half,float(i+1)/float(span))
+		var h0 := ceiling-.13-radius+sqrt(maxf(0.0,radius*radius-pow(maxf(0.0,absf(x0)-half+radius),2.0)))
+		var h1 := ceiling-.13-radius+sqrt(maxf(0.0,radius*radius-pow(maxf(0.0,absf(x1)-half+radius),2.0)))
+		var a := center+t*x0+Vector3.UP*h0
+		var b := center+t*x1+Vector3.UP*h1
+		var c := center+t*x1+Vector3.UP*(ceiling+.04)
+		var d := center+t*x0+Vector3.UP*(ceiling+.04)
+		for v in [a,b,c,a,c,d]:
+			st.set_normal(n)
+			st.add_vertex(v)
+		for v in [a-inset,c-inset,b-inset,a-inset,d-inset,c-inset]:
+			st.set_normal(-n)
+			st.add_vertex(v)
+		for v in [a,b,b-inset,a,b-inset,a-inset]:
+			st.set_normal(Vector3.DOWN)
+			st.add_vertex(v)
