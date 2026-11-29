@@ -25,6 +25,7 @@ static func watch(actor: Node3D) -> void:
 	actor.add_child(watcher)
 
 func _enter_tree() -> void:
+	add_to_group("city_human_stream_watchers")
 	if counted: active_count += 1
 
 func _exit_tree() -> void:
@@ -45,7 +46,7 @@ func _process(delta: float) -> void:
 	var style := int(person.get("style_id"))
 	priority_actor = bool(person.get("story_character")) or style==915
 	if is_instance_valid(visual):
-		if distance>55.0 and not priority_actor and not person.has_meta("incident_role"):
+		if (distance>52.0 or not person.is_visible_in_tree()) and not priority_actor and not person.has_meta("incident_role"):
 			# Unload the realistic mesh without showing the hidden motion rig.
 			if pending!=null and pending.get_ref()==visual: pending = null
 			visual.queue_free()
@@ -69,8 +70,22 @@ func _process(delta: float) -> void:
 		if not selected_path.is_empty(): failed_paths[selected_path] = true
 		retry_after = Time.get_ticks_msec()+4000
 	if Time.get_ticks_msec()<retry_after: return
-	if failed or distance>(65.0 if priority_actor else 45.0) or not person.is_visible_in_tree(): return
-	if not priority_actor and active_count>=MAX_MODELS: return
+	if failed or distance>(65.0 if priority_actor else 48.0) or not person.is_visible_in_tree(): return
+	if not priority_actor and active_count>=MAX_MODELS:
+		# Reclaim distant ambient slots rather than keeping the nearest
+		# sidewalk actors invisible while offscreen models occupy the budget.
+		if distance>32.0: return
+		var farthest: Node = null
+		var far_distance := distance+10.0
+		for watcher in get_tree().get_nodes_in_group("city_human_stream_watchers"):
+			if watcher==self or not watcher.counted or not is_instance_valid(watcher.person) or not is_instance_valid(watcher.visual): continue
+			if not bool(watcher.visual.get("initialized")) or watcher.person.has_meta("incident_role"): continue
+			var d: float = watcher.person.global_position.distance_to(cam.global_position)
+			if d>far_distance:
+				far_distance = d
+				farthest = watcher
+		if farthest==null: return
+		farthest.release_ambient_visual()
 	if pending!=null:
 		var other = pending.get_ref()
 		if is_instance_valid(other) and not bool(other.get("initialized")): return
@@ -131,3 +146,13 @@ func _process(delta: float) -> void:
 	if counted: active_count += 1
 	pending = weakref(visual)
 	if active_count<=2: print("MyCity peatones: cargando modelo real ",path," | activos=",active_count)
+
+func release_ambient_visual() -> void:
+	if not counted or not is_instance_valid(visual): return
+	if pending!=null and pending.get_ref()==visual: pending = null
+	visual.queue_free()
+	visual = null
+	attempted = false
+	counted = false
+	active_count = maxi(0,active_count-1)
+	retry_after = Time.get_ticks_msec()+2500
