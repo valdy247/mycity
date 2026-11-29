@@ -844,6 +844,11 @@ var mission_tracker_clock := 0.0
 
 func begin_home_exit_loading() -> void:
 	if home_exit_loading or not adaptation_mode: return
+	# The exterior stays resident while inside the rental. Only cover an exit
+	# when the one-time street infrastructure actually needs preparation.
+	if cuba_world==null or cuba_world.infrastructure_ready:
+		_update_visual_lighting(true)
+		return
 	home_exit_loading = true
 	interact_requested = false
 	context_requested = false
