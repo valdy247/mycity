@@ -62,6 +62,9 @@ const TASKS := ["Espera tu turno en migración.","Acércate a la agente y entreg
 var progress := Progress.new()
 var mats: Dictionary = {}
 var unit_box := BoxMesh.new()
+var outdoor_palm_mesh: ArrayMesh
+var outdoor_groundcover_mesh: ArrayMesh
+var outdoor_plant_material: StandardMaterial3D
 var contact_shadow_mesh: PlaneMesh
 var contact_shadow_material: StandardMaterial3D
 var player: CharacterBody3D
@@ -80,6 +83,10 @@ var menu: PanelContainer
 var hud: CanvasLayer
 var yaw := PI
 var pitch := -.08
+# Limit the view before the procedural upper-arm ends enter the frame.
+const CART_LOOK_DOWN := -.52 # about 30 degrees
+const BAG_LOOK_DOWN := -.61 # about 35 degrees
+const WALK_LOOK_DOWN := -.78 # about 45 degrees
 var menu_open := false
 var touch_keys: Dictionary = {}
 var mobile := false
@@ -380,11 +387,22 @@ func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) ->
 	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
 	_fp_segment(part,a,b,width)
 
+func _look_down_limit() -> float:
+	if progress.cart_attached: return CART_LOOK_DOWN
+	if progress.stage in [6,8,12,14]: return BAG_LOOK_DOWN
+	return WALK_LOOK_DOWN
+
+func _limit_airport_pitch() -> void:
+	if progress.stage==Progress.COMPLETE or not is_instance_valid(camera): return
+	pitch = clampf(pitch,_look_down_limit(),1.25)
+	camera.rotation.x = pitch
+
 func _tick_first_person(delta: float,moving: bool) -> void:
 	if not is_instance_valid(fp_rig): return
 	var step := progress.stage
 	fp_rig.visible = step!=Progress.COMPLETE
 	if not fp_rig.visible: return
+	_limit_airport_pitch()
 	fp_clock += delta*(8.5 if moving else 2.0)
 	fp_action_time = maxf(0.0,fp_action_time-delta)
 	var carried_bag: Node3D
@@ -399,7 +417,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
 	fp_body.transform = body_to_view
-	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut and pitch>-.72
+	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut
 	for i in range(2):
 		var arm: Dictionary = fp_arms[i]
 		var side := -1.0 if i==0 else 1.0
@@ -957,13 +975,7 @@ func _make_terminal() -> void:
 	_box(self,Vector3(42,1,1),Vector3(.3,2,22),concrete,true)
 	_box(self,Vector3(42,1,24.5),Vector3(.3,2,3),concrete,true)
 	_make_departure_landscape()
-	_box(self,Vector3(0,1,26),Vector3(84,2,.3),concrete,true)
-	for x in [-28.0,-15.0,25.0,35.0]:
-		_box(self,Vector3(x,.24,23.4),Vector3(2.5,.48,1.5),Color("#a5a89b"))
-		_box(self,Vector3(x,1.6,23.4),Vector3(.21,2.5,.21),Color("#7e6c50"))
-		for leaf in [-1.0,1.0]:
-			var v := _box(self,Vector3(x+float(leaf)*.70,2.96,23.4),Vector3(1.8,.16,.62),Color("#668453"))
-			v.rotation.z = float(leaf)*-.25
+	_make_outdoor_gardens(concrete)
 
 func _make_baggage_carousel(metal: Color,cream: Color) -> void:
 	# The belt runs through two real openings into a screened service area.
@@ -1215,6 +1227,181 @@ func _make_taxi_interior(root: Node3D,rear_door: Node3D) -> void:
 	_label3(root,"TAXI",Vector3(-.04,1.185,.70),.0017,black).rotation.y = PI
 
 # A lightweight original road and countryside, only for the airport prologue.
+# Original tropical vegetation: a palm is one cached, vertex-coloured
+# mesh, including the segmented trunk, ribs and individually tapered leaflets.
+# No transparency, textures, wind shader, or extra dynamic shadows.
+func _plant_triangle(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,color: Color,normal: Vector3=Vector3.ZERO) -> void:
+	var n := normal
+	if n.length_squared()<.000001:
+		n = (c-a).cross(b-a).normalized()
+		if n.y<0.0: n = -n
+	for v in [a,b,c]:
+		st.set_color(color)
+		st.set_normal(n)
+		st.add_vertex(v)
+
+func _plant_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,color: Color,normal: Vector3=Vector3.ZERO) -> void:
+	_plant_triangle(st,a,b,c,color,normal)
+	_plant_triangle(st,a,c,d,color,normal)
+
+func _plant_material() -> StandardMaterial3D:
+	if outdoor_plant_material==null:
+		outdoor_plant_material = StandardMaterial3D.new()
+		outdoor_plant_material.vertex_color_use_as_albedo = true
+		outdoor_plant_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		outdoor_plant_material.roughness = .88
+	return outdoor_plant_material
+
+func _palm_center(t: float) -> Vector3:
+	return Vector3(.18*t*t,3.35*t,.08*sin(t*PI))
+
+func _palm_frond_point(t: float,angle: float,length: float,rise: float) -> Vector3:
+	var forward := Vector3(cos(angle),0,sin(angle))
+	return _palm_center(1.0)+forward*(length*t)+Vector3.UP*(rise*sin(t*PI)-.68*t*t)
+
+func _build_outdoor_palm() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# A tapered trunk with subtle growth scars rather than a square post.
+	for ring in range(24):
+		var t0 := float(ring)/24.0
+		var t1 := float(ring+1)/24.0
+		var r0 := lerpf(.145,.085,t0)+.028*pow(1.0-t0,9.0)
+		var r1 := lerpf(.145,.085,t1)+.028*pow(1.0-t1,9.0)
+		var color := Color("#9a917a").darkened(.13 if ring%3==0 else .02+float(ring%4)*.018)
+		for j in range(10):
+			var a := TAU*float(j)/10.0
+			var b := TAU*float(j+1)/10.0
+			var d0 := Vector3(cos(a),0,sin(a))
+			var d1 := Vector3(cos(b),0,sin(b))
+			_plant_quad(st,_palm_center(t0)+d0*r0,_palm_center(t1)+d0*r1,_palm_center(t1)+d1*r1,_palm_center(t0)+d1*r0,color,(d0+d1).normalized())
+	# Two uneven layers of arching fronds. Split leaves give the distinctive
+	# feathered silhouette of a tropical palm, even against a bright sky.
+	for frond in range(10):
+		var angle := float(frond)*2.399963
+		var length := 1.75+float(frond%4)*.13
+		var rise := .42+float(frond%3)*.17
+		if frond>=7:
+			length *= .68
+			rise += .42
+		var forward := Vector3(cos(angle),0,sin(angle))
+		var lateral := Vector3(-forward.z,0,forward.x)
+		var color := Color("#4d7737").lightened(float(frond%3)*.07)
+		for k in range(10):
+			var u := float(k)/10.0
+			var v := float(k+1)/10.0
+			var a := _palm_frond_point(u,angle,length,rise)
+			var b := _palm_frond_point(v,angle,length,rise)
+			var width := lerpf(.026,.004,u)
+			_plant_quad(st,a-lateral*width,a+lateral*width,b+lateral*width*.86,b-lateral*width*.86,Color("#778c3c"),Vector3.UP)
+			var span := (.13+.37*sin(PI*(u*.92+.06)))*(1.0-u*.27)
+			for side in [-1.0,1.0]:
+				var out := lateral*float(side)
+				var base := a+out*.012
+				var shoulder := base+out*span*.53+forward*.10-Vector3.UP*.065
+				var tip := base+out*span+forward*(.18-.07*u)-Vector3.UP*(.14+.10*u)
+				var edge := shoulder+forward*.077
+				var back := shoulder-forward*.067
+				_plant_triangle(st,base,edge,tip,color.lightened(.035))
+				_plant_triangle(st,base,tip,back,color.darkened(.12))
+	return st.commit()
+
+func _build_outdoor_groundcover() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Small grass clumps and long ornamental leaves share one mesh.
+	for i in range(36):
+		var angle := float(i)*2.399963
+		var origin := Vector3(cos(angle)*(.08+float(i%5)*.04),0,sin(angle)*(.08+float(i%5)*.04))
+		var direction := Vector3(cos(angle),0,sin(angle))
+		var cross := Vector3(-direction.z,0,direction.x)
+		var middle := origin+direction*.10+Vector3.UP*(.12+float(i%4)*.032)
+		var tip := origin+direction*(.23+float(i%4)*.035)+Vector3.UP*(.11+float(i%3)*.035)
+		var color := Color("#517543").lightened(float(i%4)*.065)
+		_plant_triangle(st,origin,middle-cross*.028,tip,color)
+		_plant_triangle(st,origin,tip,middle+cross*.028,color.darkened(.08))
+	return st.commit()
+
+func _place_outdoor_palm(parent: Node3D,at: Vector3,height_scale: float,angle: float) -> void:
+	if outdoor_palm_mesh==null: outdoor_palm_mesh = _build_outdoor_palm()
+	var palm := MeshInstance3D.new()
+	palm.mesh = outdoor_palm_mesh
+	palm.material_override = _plant_material()
+	palm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(palm)
+	palm.position = at
+	palm.scale = Vector3(height_scale,height_scale,height_scale)
+	palm.rotation.y = angle
+
+func _place_outdoor_grass(parent: Node3D,at: Vector3,size: float,angle: float) -> void:
+	if outdoor_groundcover_mesh==null: outdoor_groundcover_mesh = _build_outdoor_groundcover()
+	var grass := MeshInstance3D.new()
+	grass.mesh = outdoor_groundcover_mesh
+	grass.material_override = _plant_material()
+	grass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(grass)
+	grass.position = at
+	grass.scale = Vector3.ONE*size
+	grass.rotation.y = angle
+
+func _make_outdoor_gardens(concrete: Color) -> void:
+	var garden := Node3D.new()
+	garden.name = "AirportTropicalForecourt"
+	add_child(garden)
+	var stone := Color("#b7b5a7")
+	var coping := Color("#d2cdbb")
+	var soil := Color("#67543a")
+	# Preserve the old perimeter collider and road width.
+	_architectural_finish(_box(garden,Vector3(0,1,26),Vector3(84,2,.3),concrete,true),"plaster",Color("#d0cbbb"))
+	_box(garden,Vector3(0,2.025,26),Vector3(84,.10,.38),coping)
+	_box(garden,Vector3(0,.13,25.79),Vector3(84,.20,.08),Color("#a4a296"))
+	for x in range(-40,41,8):
+		_architectural_finish(_box(garden,Vector3(float(x),1.03,25.81),Vector3(.25,2.06,.12),stone),"concrete",stone)
+	# Distant greenery breaks up the blank skyline behind the wall.
+	_box(garden,Vector3(0,-.15,31.8),Vector3(84,.25,11.3),Color("#75844d"))
+	for i in range(9):
+		var x := -39.0+float(i)*9.3
+		_place_outdoor_palm(garden,Vector3(x,0,29.1+float(i%3)*1.5),1.05+float(i%4)*.13,float(i)*.83)
+	for i in range(4):
+		var x: float = [-28.0,-15.0,25.0,35.0][i]
+		var at := Vector3(x,.025,23.4)
+		# Solid planter base, recessed soil, and a narrow stone rim.
+		_architectural_finish(_box(garden,at+Vector3(0,.19,0),Vector3(2.5,.38,1.5),stone,true),"concrete",stone)
+		_box(garden,at+Vector3(0,.389,0),Vector3(2.24,.025,1.24),soil)
+		for side in [-1.0,1.0]:
+			var k := float(side)
+			_box(garden,at+Vector3(0,.414,k*.68),Vector3(2.5,.09,.14),coping)
+			_box(garden,at+Vector3(k*1.18,.414,0),Vector3(.14,.09,1.24),coping)
+			for j in range(3):
+				_place_outdoor_grass(garden,at+Vector3(k*(.43+float(j%2)*.44),.41,-.40+float(j)*.40),.78+float(j%2)*.18,float(i+j)*1.3)
+		_place_outdoor_palm(garden,at+Vector3(0,.405,0),.93+float(i%3)*.09,float(i)*1.76)
+		_make_contact_shadow(garden,at+Vector3(0,.008,0),Vector2(3.4,2.3))
+		_make_contact_shadow(garden,at+Vector3(0,.413,0),Vector2(1.3,1.1))
+	# Low curb and sidewalk joints along the far side only: no obstructions
+	# in the taxi's exit lane or the player's luggage route.
+	_box(garden,Vector3(0,.085,24.88),Vector3(82,.14,.16),coping)
+	_architectural_finish(_box(garden,Vector3(0,.068,25.28),Vector3(82,.09,.65),stone),"concrete",stone)
+	for x in range(-39,40,3):
+		_box(garden,Vector3(float(x),.117,25.28),Vector3(.012,.006,.62),Color("#8e8c80"))
+	# A few street lamps on the perimeter, without real-time light/shadow cost.
+	for x in [-35.0,-8.0,17.0,39.0]:
+		var at := Vector3(x,.13,25.0)
+		_box(garden,at+Vector3(0,.09,0),Vector3(.32,.18,.32),stone)
+		var pole := MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = .035
+		mesh.bottom_radius = .057
+		mesh.height = 4.0
+		mesh.radial_segments = 10
+		pole.mesh = mesh
+		pole.material_override = _mat(Color("#687474"))
+		pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		garden.add_child(pole)
+		pole.position = at+Vector3(0,2.0,0)
+		_box(garden,at+Vector3(0,3.97,-.35),Vector3(.07,.07,.76),Color("#687474"))
+		_box(garden,at+Vector3(0,3.96,-.76),Vector3(.29,.10,.40),Color("#687474"))
+		_box(garden,at+Vector3(0,3.902,-.76),Vector3(.23,.025,.31),Color("#e2e1c9"))
+
 func _make_departure_landscape() -> void:
 	var land := Node3D.new()
 	land.name = "AirportDepartureRoad"
@@ -1235,11 +1422,7 @@ func _make_departure_landscape() -> void:
 			patch.rotation.y = float(i)*.4
 			if i%3==0:
 				var pos := Vector3(x+3,0,z*.82+18.4*.18)
-				_box(land,pos+Vector3(0,1.65,0),Vector3(.19,3.3,.19),Color("#76654b"))
-				for k in range(5):
-					var angle := float(k)*TAU/5.0
-					var frond := _fp_rounded(land,pos+Vector3(cos(angle)*.72,3.38,sin(angle)*.72),Vector3(1.7,.18,.55),Color("#466b3f"))
-					frond.rotation.y = -angle
+				_place_outdoor_palm(land,pos,.92+float(i%4)*.10,float(i)*.64+float(side))
 
 func _make_taxi() -> void:
 	taxi = Node3D.new()
@@ -2202,6 +2385,7 @@ func _toggle_cart(value: bool) -> void:
 		progress.cart_angle = old_angle
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return
+	_limit_airport_pitch()
 	_refresh_objective()
 	_airport_effect("latch",-19.0)
 	if value: _notice("Carrito recogido.")
@@ -2674,7 +2858,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera.rotation = Vector3(cabin_look.y-.06,PI+cabin_look.x,0)
 			return
 		yaw -= look.x*.003
-		pitch = clampf(pitch-look.y*.003,-1.25,1.25)
+		pitch = clampf(pitch-look.y*.003,_look_down_limit(),1.25)
 		player.rotation.y = yaw
 		camera.rotation.x = pitch
 		_tick_first_person(0.0,false)
