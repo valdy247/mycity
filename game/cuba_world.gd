@@ -417,7 +417,7 @@ func _detail_stream_update(focus: Vector3) -> void:
 
 func _process(delta: float) -> void:
 	if monte_history_enabled:
-		var pressed := Input.is_physical_key_pressed(KEY_F10)
+		var pressed := Input.is_physical_key_pressed(KEY_F12)
 		if pressed and not architecture_audit_key_down: _architecture_inspect_view()
 		architecture_audit_key_down = pressed
 	if not detail_stream_enabled: return
@@ -3006,6 +3006,8 @@ func _compiled_restore(snapshot: Dictionary) -> bool:
 	real_facade_sites = data.landmark_sites
 	mapped_buildings = int(data.mapped)
 	market_drawn = bool(data.get("market_drawn",false))
+	monte_history_count = int(data.get("history_count",0))
+	architecture_rejected = int(data.get("architecture_rejected",0))
 	detail_stream_clock = 0.0
 	return true
 
@@ -3036,6 +3038,7 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 		return
 	var started := Time.get_ticks_msec()
 	if _compiled_restore(CompiledCache.read(key)):
+		if monte_history_enabled: print("MyCity MONTE HISTORICO cache | edificios nuevos=",monte_history_count," | piezas sin soporte omitidas=",architecture_rejected)
 		print("MyCity edificios compilados: HIT · ",mapped_buildings," edificios · ",Time.get_ticks_msec()-started," ms")
 		return
 	print("MyCity edificios compilados: MISS")
@@ -3072,7 +3075,7 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 		return
 	var kept: Array = []
 	for fp in kept_footprints: kept.append(String(fp.id))
-	var data := {"materials":compiled_materials,"details":details,"editable":editable_buildings,"rendered":geographic_rendered,"services":incident_services,"heights":height_sources,"npc_doors":npc_doorways,"walkways":monte_walkways,"kept":kept,"landmark_sites":real_facade_sites,"mapped":mapped_buildings,"market_drawn":market_drawn}
+	var data := {"materials":compiled_materials,"details":details,"editable":editable_buildings,"rendered":geographic_rendered,"services":incident_services,"heights":height_sources,"npc_doors":npc_doorways,"walkways":monte_walkways,"kept":kept,"landmark_sites":real_facade_sites,"mapped":mapped_buildings,"market_drawn":market_drawn,"history_count":monte_history_count,"architecture_rejected":architecture_rejected}
 	var save_started := Time.get_ticks_msec()
 	var written := CompiledCache.write(key,packed,data)
 	print("MyCity caché escena compilada: ", "guardada" if written else "no disponible"," · ",Time.get_ticks_msec()-save_started," ms")
@@ -3220,7 +3223,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		editable_buildings[String(fp.id)] = {"poly":poly,"center":center,"height":h,"height_source":height_source,"name":String(tags.get("name","Edificio")),"protected":market or String(fp.id)==alborada_poly_id or geographic_by_building.has(String(fp.id)),"front":front}
 		# Audit only ordinary generated decorative pieces, not special
 		# landmarks, signage, collision, or the player's saved structures.
-		if not market and not preserve_home and edit.is_empty():
+		if monte_history_enabled and not market and not preserve_home and edit.is_empty():
 			architecture_owner_poly = poly
 			architecture_owner_height = h
 			architecture_owner_id = String(fp.id)
@@ -4794,16 +4797,20 @@ func _historic_monte_scope() -> void:
 			if not exact_ends and _historic_crossing_near(node_id,"belascoain"): ends.append(node_id)
 	var best := INF
 	var chosen := PackedInt64Array()
+	var chosen_has_matadero := false
 	for first in starts:
 		for last in ends:
 			var path := graph.get_id_path(int(ids[first]),int(ids[last]))
 			if path.size()<2: continue
 			var total := 0.0
-			for i in range(path.size()-1):
-				total += graph.get_point_position(path[i]).distance_to(graph.get_point_position(path[i+1]))
-			if total<best:
+			var path_has_matadero := false
+			for i in range(path.size()):
+				if _historic_crossing_near(String(reverse[path[i]]),"matadero"): path_has_matadero = true
+				if i+1<path.size(): total += graph.get_point_position(path[i]).distance_to(graph.get_point_position(path[i+1]))
+			if (path_has_matadero and not chosen_has_matadero) or (path_has_matadero==chosen_has_matadero and total<best):
 				best = total
 				chosen = path
+				chosen_has_matadero = path_has_matadero
 	if chosen.size()<2:
 		push_warning("MyCity Monte historico: no hay ruta Castillo-Belascoain; candidatos Castillo=%d Belascoain=%d" % [starts.size(),ends.size()])
 		return
@@ -4974,7 +4981,7 @@ func _architecture_attached(at: Vector3,size: Vector3,angle: float) -> bool:
 		if best>.85: return false
 	return true
 
-# F10 looks along the current camera ray. This is a read-only diagnostic
+# F12 looks along the current camera ray. This is a read-only diagnostic
 # even for cosmetic objects without physics. It does not delete anything.
 func _architecture_inspect_view() -> void:
 	var camera := get_viewport().get_camera_3d()
@@ -5019,4 +5026,4 @@ func _architecture_inspect_view() -> void:
 				if distance>=nearest: continue
 				nearest = distance
 				description = "mesh=%s hit=%s bounds=%s material=%s" % [node.name,str(world),str(node.get_aabb()),str(node.material_override)]
-	print("MyCity F10 ARQUITECTURA | ",description if not description.is_empty() else "sin geometria urbana en la mira"," | camera=",origin)
+	print("MyCity F12 ARQUITECTURA | ",description if not description.is_empty() else "sin geometria urbana en la mira"," | camera=",origin)
