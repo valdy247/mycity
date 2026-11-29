@@ -293,7 +293,11 @@ func _textured(base: StandardMaterial3D,at: Vector3) -> StandardMaterial3D:
 		if mats[key]!=base:
 			continue
 		var k := String(key)
-		if k.begins_with("mapped_wall") or k.begins_with("custom_wall") or k.begins_with("monte_shaded_mapped_wall_monte_phase2_") or k.begins_with("phase2_avenue_bay_") or k.begins_with("plaster") or k in ["home_old","alborada_wall","market_wall"]:
+		if k.begins_with("mapped_wall_historic_") or k.begins_with("monte_shaded_mapped_wall_historic_"):
+			kind = "historic_plaster"
+		elif k.begins_with("historic_joinery_"):
+			kind = "wood"
+		elif k.begins_with("mapped_wall") or k.begins_with("custom_wall") or k.begins_with("monte_shaded_mapped_wall_monte_phase2_") or k.begins_with("phase2_avenue_bay_") or k.begins_with("plaster") or k in ["home_old","alborada_wall","market_wall"]:
 			kind = "plaster"
 		elif k in ["asphalt_cuba"]:
 			kind = "asphalt"
@@ -3122,7 +3126,10 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if not market and not preserve_home and not avenue_faces.is_empty(): front = avenue_faces[0]
 		if front.is_empty() and not faces.is_empty(): front = faces[0]
 		var monte := not front.is_empty() and _arcade_edge(front.road) and not market
-		var historic := monte_history_enabled and not front.is_empty() and _historic_monte_edge(front.road) and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office")
+		var on_history := not front.is_empty() and _historic_monte_edge(front.road)
+		for face in faces:
+			if _historic_monte_edge(face.road): on_history = true
+		var historic := monte_history_enabled and on_history and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office")
 		var history_seed := posmod(String(fp.id).hash(),2147483647)
 		if historic and height_source=="estimated":
 			# Three storeys are the default, with occasional two/four storey
@@ -3698,9 +3705,9 @@ func _monte_column(p: Vector3,h: float,paint: StandardMaterial3D,angle: float,hi
 	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
 	var origin := Vector3(float(tile.x)*96.0,0,float(tile.y)*96.0)
 	var key := str(tile)+":"+str(paint.get_instance_id())
-	if not monte_columns.has(key):
-		monte_columns[key] = {"origin":origin,"material":paint,"transforms":[]}
 	if history_seed<0:
+		if not monte_columns.has(key):
+			monte_columns[key] = {"origin":origin,"material":paint,"transforms":[]}
 		monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.35,h-.51,.35)),p+Vector3.UP*(h*.5+.025)-origin))
 	else:
 		var upper := _mat("historic_column_cream",Color("#d3cbb8"))
@@ -4782,6 +4789,16 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 	var style := seed_value%5
 	var floors := clampi(roundi((h-ground)/3.25),0,12)
 	var story_height := (h-ground)/float(maxi(1,floors))
+	var continuous := style==0 or style==3
+	if continuous:
+		for level in range(floors):
+			var slab_y := ground+float(level)*story_height+.10
+			_cube((a+b)*.5+n*.28+Vector3.UP*slab_y,Vector3(length-.12,.18,.56),trim,angle)
+			_cube((a+b)*.5+n*.56+Vector3.UP*(slab_y+.94),Vector3(length-.12,.065,.08),iron,angle)
+			var bars := maxi(3,roundi(length/.25))
+			for k in range(bars):
+				var q := a+t*(.12+float(k)/float(bars-1)*(length-.24))+n*.56
+				_cube(q+Vector3.UP*(slab_y+.52),Vector3(.045,.84,.045),iron,angle)
 	for i in range(count):
 		var p := a+t*(float(i)+.5)*step
 		var q := p+n*offset
@@ -4815,7 +4832,7 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 				for side in [-1.0,1.0]:
 					_cube(p+t*float(side)*(uw*.5+.07)+n*.10+Vector3.UP*y,Vector3(.11,dh,.16),trim,angle)
 			var balcony := style!=4 or (i+level)%2==0
-			if balcony:
+			if balcony and not continuous:
 				var bw := minf(step-.10,uw+.55)
 				var slab_y := y0+.10
 				_cube(p+n*.28+Vector3.UP*slab_y,Vector3(bw,.17,.56),trim,angle)
@@ -4828,8 +4845,10 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 					_cube(p+t*float(side)*(bw-.08)*.5+n*.30+Vector3.UP*(slab_y+.94),Vector3(.05,.05,.51),iron,angle)
 				if level==0 and posmod(seed_value+i*7,5)==0:
 					_balcony_laundry(p,t,n,slab_y+1.39,uw,angle,seed_value+i)
-			else:
+			elif not balcony:
 				_cube(p+n*.11+Vector3.UP*(y-dh*.5),Vector3(uw+.16,.12,.18),trim,angle)
+			elif level==0 and posmod(seed_value+i*7,5)==0:
+				_balcony_laundry(p,t,n,y0+1.49,uw,angle,seed_value+i)
 		# Localised eroded render, not noise covering the entire building.
 		if posmod(seed_value+i*17,4)==0:
 			var wear_at := q+t*(step*.32)+n*.07+Vector3.UP*.60
@@ -4848,6 +4867,15 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 	# Fictional weather damage on some upper corner bays, without moving
 	# buildings, blocking a portal or representing a verified collapse.
 	if seed_value%13==0 and h>7.0:
+		# A damaged roof parapet has an actual missing upper section. Keep
+		# every piece above the roof and inside the building perimeter.
+		var segments := maxi(3,roundi(length/1.15))
+		var run := length/float(segments)
+		for k in range(segments):
+			if k==1: continue
+			var ph := .19 if k==0 or k==2 else .48
+			var at := a+t*(float(k)+.5)*run-n*.09
+			_cube(at+Vector3.UP*(h+ph*.5),Vector3(run-.035,ph,.17),worn if ph<.25 else trim,angle)
 		var p := a.lerp(b,.12)+n*.11+Vector3.UP*(h-.77)
 		for k in range(5):
 			_cube(p+t*float(k%3)*.17-Vector3.UP*float(k)*.11,Vector3(.25,.14,.022),brick if k%2==0 else worn,angle)
