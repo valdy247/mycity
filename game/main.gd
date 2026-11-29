@@ -68,6 +68,7 @@ var pilar_editor: PilarEditor
 var context_requested := false
 var cuba_world: CubaWorld
 var first_person := false
+var human_render_mode := 0
 var reticle: Label
 var performance_label: Label
 var diagnostics_panel: PanelContainer
@@ -982,6 +983,15 @@ func _open_city_map() -> void:
 	city_navigation.open()
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7 and OS.get_cmdline_user_args().has("--test-humans"):
+		human_render_mode = (human_render_mode+1)%3
+		get_tree().set_meta("mycity_human_render_mode",human_render_mode)
+		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",human_render_mode)
+		var mode_name: String = ["Humanos animados","Humanos estáticos","Personajes clásicos"][human_render_mode]
+		print("MyCity rendimiento humano: ",mode_name," | FPS antes del cambio=",Engine.get_frames_per_second())
+		if business!=null: business._notify("F7 · "+mode_name)
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
 		if event is InputEventMouseMotion: daniel_mission.night.handle_look(event.relative)
 		get_viewport().set_input_as_handled()
