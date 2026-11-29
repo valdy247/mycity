@@ -1,5 +1,6 @@
 extends Node3D
 const Shoe = preload("res://character_shoe.gd")
+const DanielHumanoid = preload("res://daniel_humanoid.gd")
 # A shared low-poly articulated human for sidewalk life and municipal crews.
 # All limbs reuse a small set of primitive meshes and materials.
 static var meshes: Dictionary = {}
@@ -250,6 +251,16 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		social_context = "worker"
 		_part(self,"box",Vector3(0,1.14,.14),Vector3(.38,.075,.018),Color("#eee0a0"))
 		_part(self,"box",Vector3(0,1.14,-.14),Vector3(.38,.075,.018),Color("#eee0a0"))
+
+	# Pilot only: keep the old anatomy available if no verified model is installed.
+	if style==915 and not worker and not ambient and DanielHumanoid.available():
+		_attach_daniel_humanoid.call_deferred()
+
+func _attach_daniel_humanoid() -> void:
+	if not is_inside_tree() or is_queued_for_deletion() or has_node("DanielHumanoid"): return
+	var adapter := DanielHumanoid.new()
+	adapter.name = "DanielHumanoid"
+	if not adapter.attach_to(self) and adapter.get_parent()==null: adapter.free()
 
 # Ambient pedestrians only. Keep story characters and municipal uniforms intact.
 # Hair silhouettes use the existing shared sphere; tiny decorations use the
