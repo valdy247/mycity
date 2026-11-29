@@ -28,6 +28,11 @@ var officer_document := false
 var officer_returning := false
 var officer_grip: Node3D
 var officer_targets: Array[Vector3] = []
+var ambient_activity := ""
+var activity_clock := 0.0
+var activity_prop: Node3D
+var activity_offset := 0.0
+var activity_partner: Node3D
 
 var person: Node3D
 var model: Node3D
@@ -220,7 +225,7 @@ func _initialize_model() -> void:
 			for i in range(array_mesh.get_blend_shape_count()):
 				var name := String(array_mesh.get_blend_shape_name(i)).to_lower()
 				if name=="jawopen" or name.ends_with("jawopen") or name=="viseme_aa":
-					if airport_priority and not mouth_meshes.has(mesh):
+					if (airport_priority or ambient_activity=="talk") and not mouth_meshes.has(mesh):
 						mouth_meshes.append(mesh)
 						mouth_indices.append(i)
 				if name=="eyeblinkleft": indices.x = i
@@ -345,6 +350,7 @@ func _initialize_model() -> void:
 	# Apply current seated/standing proxy pose before showing the human.
 	_sample_pose()
 	if officer_pose: _pose_officer_arms(1.0)
+	if not ambient_activity.is_empty(): _pose_ambient_activity(0.0)
 	initialized = true
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
@@ -382,6 +388,7 @@ func _set_detail(value: bool) -> void:
 	var use_human := value and render_mode!=2
 	model.visible = use_human and (render_mode==0 or airport_role)
 	snapshot.visible = use_human and render_mode==1 and not airport_role
+	if is_instance_valid(activity_prop): activity_prop.visible = use_human
 	for i in range(old_meshes.size()):
 		if is_instance_valid(old_meshes[i]): old_meshes[i].visible = not use_human and old_visibility[i]
 
@@ -439,6 +446,129 @@ func _aim_joint(index: int,child: int,direction: Vector3) -> void:
 	var target := (basis.inverse()*direction.normalized()).normalized()
 	rig.set_bone_pose_rotation(index,(rig.get_bone_pose_rotation(index)*Quaternion(from,target)).normalized())
 	rig.force_update_all_bone_transforms()
+
+# Ambient activity runs only for nearby, visible airport humans and uses
+# the same fixed-length skeletal IK as the immigration officer.
+func set_ambient_activity(role: String,offset: float,partner: Node3D=null) -> void:
+	ambient_activity = role
+	activity_offset = offset
+	activity_partner = partner
+
+func _activity_box(at: Vector3,size: Vector3,color: Color) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var item := MeshInstance3D.new()
+	item.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = .62
+	item.material_override = mat
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	activity_prop.add_child(item)
+	item.position = at
+
+func _activity_cylinder(at: Vector3,height: float,radius: float,color: Color) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.height = height
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.radial_segments = 8
+	var item := MeshInstance3D.new()
+	item.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	item.material_override = mat
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	activity_prop.add_child(item)
+	item.position = at
+
+func _make_activity_prop() -> void:
+	activity_prop = Node3D.new()
+	activity_prop.name = "AmbientHandProp"
+	add_child(activity_prop)
+	if ambient_activity=="phone":
+		_activity_box(Vector3.ZERO,Vector3(.068,.137,.011),Color("#25292d"))
+		_activity_box(Vector3(0,.003,-.006),Vector3(.059,.116,.002),Color("#8ea7b6"))
+		_activity_box(Vector3(0,.064,-.007),Vector3(.022,.003,.002),Color("#25292d"))
+		_activity_box(Vector3(0,-.045,-.008),Vector3(.041,.017,.002),Color("#546d7e"))
+	else:
+		_activity_cylinder(Vector3(0,.014,0),.028,.0038,Color("#d6b383"))
+		_activity_cylinder(Vector3(0,.047,0),.038,.0038,Color("#e7e2d7"))
+		_activity_cylinder(Vector3(0,.069,0),.006,.0038,Color("#53514a"))
+
+func _activity_arm(side: int,desired: Vector3) -> Vector3:
+	var upper: int = bone_ids.get(str(side)+"Arm",-1)
+	var elbow: int = bone_ids.get(str(side)+"ForeArm",-1)
+	var hand: int = bone_ids.get(str(side)+"Hand",-1)
+	if upper<0 or elbow<0 or hand<0: return Vector3.INF
+	rig.set_bone_pose_rotation(upper,baseline[upper])
+	rig.set_bone_pose_rotation(elbow,baseline[elbow])
+	rig.set_bone_pose_rotation(hand,baseline[hand])
+	rig.force_update_all_bone_transforms()
+	var shoulder := _joint_local(upper)
+	var a := shoulder.distance_to(_joint_local(elbow))
+	var b := _joint_local(elbow).distance_to(_joint_local(hand))
+	if minf(a,b)<.001: return Vector3.INF
+	var offset := desired-shoulder
+	if offset.length_squared()<.000001: return Vector3.INF
+	var ray := offset.normalized()
+	var reach := clampf(offset.length(),absf(a-b)+.001,a+b-.001)
+	var along := (a*a+reach*reach-b*b)/(2.0*reach)
+	var bend := sqrt(maxf(0.0,a*a-along*along))
+	var lateral := -1.0 if side==0 else 1.0
+	var pole := Vector3(lateral*.48,-1.0,-.15)
+	var perpendicular := (pole-ray*pole.dot(ray)).normalized()
+	if perpendicular.length_squared()<.001: perpendicular = Vector3(lateral,0,0)
+	_aim_joint(upper,elbow,shoulder+ray*along+perpendicular*bend-shoulder)
+	_aim_joint(elbow,hand,shoulder+ray*reach-_joint_local(elbow))
+	var wrist := _joint_local(hand)
+	return wrist+(wrist-_joint_local(elbow)).normalized()*.055
+
+func _pose_ambient_activity(delta: float) -> void:
+	activity_clock = fposmod(activity_clock+delta,120.0)
+	var t := activity_clock+activity_offset
+	var right: int = bone_ids.get("1Arm",-1)
+	if right<0 or not bone_ids.has("1Hand"): return
+	var shoulder := _joint_local(right)
+	var head := _joint_local(face_head) if face_head>=0 else Vector3(0,1.58,0)
+	var desired := shoulder+Vector3(.045,-.46,.16)
+	var mouth := Vector3(head.x,head.y+.045,head.z+.115)
+	var draw := 0.0
+	if ambient_activity=="smoke":
+		var cycle := fposmod(t,14.0)
+		draw = smoothstep(3.0,4.2,cycle)*(1.0-smoothstep(5.8,7.0,cycle))
+		var low := shoulder+Vector3(.09,-.46,.12)
+		var raised := mouth+Vector3(.055,-.048,.095)
+		desired = low.lerp(raised,draw)
+		face_yaw = sin(t*.42)*.14
+		face_pitch = -.03+draw*.05
+	elif ambient_activity=="phone":
+		desired = shoulder+Vector3(-.12,-.21,.30+sin(t*.9)*.012)
+		face_yaw = -.05
+		face_pitch = .25+sin(t*.7)*.025
+		if bone_ids.has("0Arm"):
+			var left: int = bone_ids["0Arm"]
+			var tap := .5+.5*sin(t*3.2)
+			_activity_arm(0,_joint_local(left)+Vector3(.12,-.25,.28+tap*.045))
+	elif ambient_activity=="talk":
+		var speaking := maxf(0.0,sin(t*.85))
+		desired = shoulder+Vector3(.08,-.49+.22*speaking,.09+.17*speaking)
+		face_yaw = sin(t*.68)*.07
+		face_pitch = sin(t*2.0)*.035
+		speech_strength = speaking*(.28+.25*sin(t*17.0))
+		if is_instance_valid(activity_partner):
+			var local := to_local(activity_partner.global_position)
+			face_yaw += clampf(atan2(local.x,local.z),-.22,.22)
+	var palm := _activity_arm(1,desired)
+	if palm.is_finite() and ambient_activity in ["smoke","phone"]:
+		if not is_instance_valid(activity_prop): _make_activity_prop()
+		activity_prop.position = palm
+		if ambient_activity=="smoke":
+			var direction := Vector3(.55,.35,.65).normalized().lerp((mouth-palm).normalized(),draw).normalized()
+			if direction.length_squared()>.001: activity_prop.quaternion = Quaternion(Vector3.UP,direction)
+		else:
+			activity_prop.rotation = Vector3(-.27,0,-.08)
+	_apply_airport_face()
 
 func _pose_officer_arms(blend: float) -> void:
 	# Solve a two-segment arm in actor space. The elbow bends down and
@@ -537,7 +667,8 @@ func _process(delta: float) -> void:
 	sample_clock = 0.0
 	_sample_pose()
 	if officer_pose: _pose_officer_arms(minf(1.0,step*7.0))
-	if airport_priority: _apply_airport_face()
+	if not ambient_activity.is_empty(): _pose_ambient_activity(step)
+	elif airport_priority: _apply_airport_face()
 	var previous := blink_clock
 	blink_clock = fposmod(blink_clock+step,4.4)
 	if blink_clock<.16 or previous<.16:
