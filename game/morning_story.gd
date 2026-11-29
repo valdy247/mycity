@@ -378,18 +378,16 @@ func _spawn_visitor() -> void:
 
 func _attach_visitor_visual() -> void:
 	# Same skeletal and facial animation adapter used by the airport.
-	# Prefer the character's own outfit; use an installed airport male until
-	# the dedicated Albertico GLB is available.
+	# Albertico has his own athletic model, not an unrelated airport outfit.
 	var adapter_path := "res://daniel_humanoid.gd"
 	if not ResourceLoader.exists(adapter_path): return
 	var adapter_script: Variant = load(adapter_path)
 	if adapter_script==null: return
 	var model_path := "res://characters/local/albertico.glb"
 	visitor_using_custom_asset = adapter_script.available(model_path)
-	if not visitor_using_custom_asset: model_path = "res://characters/local/airport_male_02.glb"
-	if not adapter_script.available(model_path):
-		model_path = "res://characters/local/airport_male_16.glb"
-	if not adapter_script.available(model_path): return
+	if not visitor_using_custom_asset:
+		push_warning("MyCity: falta el modelo deportivo local albertico.glb.")
+		return
 	visitor_visual = adapter_script.new()
 	if not visitor_visual.call("attach_airport",actor,model_path,true,0):
 		visitor_visual.free()
@@ -398,10 +396,9 @@ func _attach_visitor_visual() -> void:
 	actor.scale = Vector3(.89,1.07,.89)
 	# The adapter captures procedural meshes but not the fallback jersey labels.
 	for child in actor.get_children():
-		if child.name==&"AlberticoJerseyNumber" or String(child.name).begins_with("AlberticoJerseyNumber"):
+		if child is Label3D and child.text=="23":
 			child.hide()
-	if not visitor_using_custom_asset:
-		print("MyCity Albertico: usando avatar del aeropuerto; vestuario propio pendiente de GLB.")
+	print("MyCity Albertico: modelo deportivo dedicado solicitado.")
 
 func _open_visitor() -> void:
 	phase = "visitor_enter"
