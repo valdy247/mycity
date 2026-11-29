@@ -18,19 +18,22 @@ static func watch(actor: Node3D) -> void:
 	watcher.person = actor
 	actor.add_child(watcher)
 
+func _enter_tree() -> void:
+	if counted: active_count += 1
+
 func _exit_tree() -> void:
 	if counted: active_count = maxi(0,active_count-1)
 
 func _process(delta: float) -> void:
 	wait -= delta
 	if wait>0.0: return
-	wait = .35+float(posmod(person.get_instance_id(),7))*.025
 	if not is_instance_valid(person): return
+	wait = .35+float(posmod(person.get_instance_id(),7))*.025
 	var cam := get_viewport().get_camera_3d()
 	if cam==null: return
 	var distance := person.global_position.distance_to(cam.global_position)
 	if is_instance_valid(visual):
-		if distance>75.0 and not person.has_meta("incident_role"):
+		if distance>55.0 and not person.has_meta("incident_role"):
 			# Restore the original proxy outside the active visual area.
 			if pending!=null and pending.get_ref()==visual: pending = null
 			visual.queue_free()
