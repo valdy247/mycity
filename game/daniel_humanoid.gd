@@ -718,7 +718,8 @@ func _pose_albertico_motion(delta: float) -> void:
 		if not baseline.has(spine): baseline[spine] = rig.get_bone_pose_rotation(spine)
 		var rest: Quaternion = baseline[spine]
 		rig.set_bone_pose_rotation(spine,rest*Quaternion(Vector3.FORWARD,sin(walk_phase)*.035*stride+sin(motion_time*1.7)*.009)*Quaternion(Vector3.RIGHT,sin(motion_time*1.5)*.012))
-	var grip: Node3D = person.get_meta("mycity_grip_prop",null) as Node3D
+	var grip: Node3D
+	if person.has_meta("mycity_grip_prop"): grip = person.get_meta("mycity_grip_prop") as Node3D
 	if not is_instance_valid(grip): grip = person.get("carried") as Node3D
 	if is_instance_valid(grip):
 		var table_mode := bool(person.get_meta("mycity_table_grip",false))
