@@ -39,11 +39,29 @@ func _process(delta: float) -> void:
 	# An explicit mission/airport adapter owns its visual. Never attach a
 	# second skeleton to the same person, including queued airport loads.
 	for child in person.get_children():
-		if child!=visual and child.is_in_group("mycity_humanoid_visuals"): return
+		if child!=visual and child.is_in_group("mycity_humanoid_visuals"):
+			if int(person.get("style_id"))==810:
+				for label in person.find_children("AlberticoJerseyNumber*","Label3D",true,false):
+					(label as Label3D).layers = 0
+					(label as Label3D).hide()
+				for label in person.get_children():
+					if label is Label3D and label.text=="Albertico": label.visible = bool(child.get("initialized"))
+			return
 	var cam := get_viewport().get_camera_3d()
 	if cam==null: return
 	var distance := person.global_position.distance_to(cam.global_position)
 	var style := int(person.get("style_id"))
+	if style==810:
+		# Legacy local revisions may still expose the jersey label even when
+		# all primitive body parts are disabled. Never display that proxy.
+		for item in person.find_children("AlberticoJerseyNumber*","Label3D",true,false):
+			(item as Label3D).layers = 0
+			(item as Label3D).hide()
+		var ready_model := is_instance_valid(visual) and bool(visual.get("initialized"))
+		for child in person.get_children():
+			if child.is_in_group("mycity_humanoid_visuals") and bool(child.get("initialized")): ready_model = true
+		for child in person.get_children():
+			if child is Label3D and child.text=="Albertico": child.visible = ready_model
 	priority_actor = bool(person.get("story_character")) or style==915
 	if is_instance_valid(visual):
 		if (distance>52.0 or not person.is_visible_in_tree()) and not priority_actor and not person.has_meta("incident_role"):
