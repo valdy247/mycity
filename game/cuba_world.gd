@@ -4462,6 +4462,7 @@ func reset_interaction(avatar: Node3D,legs: Array) -> void:
 	avatar.position.y = 0.0
 
 func _load_inventory() -> void:
+	if OS.get_cmdline_user_args().has("--replay-home-arrival"): return
 	if not FileAccess.file_exists(inventory_path):
 		return
 	var file := FileAccess.open(inventory_path,FileAccess.READ)
@@ -4516,9 +4517,10 @@ func inspect_product(camera: Camera3D,player: CharacterBody3D) -> bool:
 		inventory[id] = String(item.get_meta("product"))
 		item.queue_free()
 		prompt = "Recogiste: "+String(inventory[id])+" | Inventario: "+str(inventory.size())
-		var file := FileAccess.open(inventory_path,FileAccess.WRITE)
-		if file!=null:
-			file.store_string(JSON.stringify(inventory))
+		if not OS.get_cmdline_user_args().has("--replay-home-arrival"):
+			var file := FileAccess.open(inventory_path,FileAccess.WRITE)
+			if file!=null:
+				file.store_string(JSON.stringify(inventory))
 	else:
 		prompt = "Vendedor: Tengo "+String(item.get_meta("product"))+". Compra disponible cuando incorporemos dinero."
 	prompt_time = 4.0
