@@ -114,9 +114,11 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 				skin = Color("#e5b99b")
 				shirt = Color("#983c3e")
 				pants = Color("#373b42")
-			810: # Albertico: green polo, dark blue trousers.
-				shirt = Color("#638e77")
+			810: # Albertico: young, light-skinned, lean basketball fan.
+				skin = Color("#e6bb9e")
+				shirt = Color("#243f72")
 				pants = Color("#384b5c")
+				shorts = true
 			813:
 				shirt = Color("#8196b0")
 				pants = Color("#414950")
@@ -134,6 +136,10 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		torso_width = .46
 		hip_width = .37
 		depth = .31
+	if style==810 and story_character:
+		torso_width = .35
+		hip_width = .30
+		depth = .22
 	var height := 0.94+float(posmod(style,5))*.035
 	if ambient and posmod(variant,13)==0:
 		age_group = "menor"
@@ -143,6 +149,7 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		age_group = "mayor"
 		height *= .94
 		gait = .76
+	if style==810 and story_character: height = 1.07
 	scale = Vector3(height,height,height)
 	# A rounded chest instead of a hard cylinder only on featured characters.
 	_part(self,"portrait" if story_character else "limb",Vector3(0,1.18,0),Vector3(torso_width,.58,depth),shirt)
@@ -187,7 +194,24 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		elif style==807:
 			_part(self,"box",Vector3(.10,1.26,depth*.49),Vector3(.040,.028,.012),Color("#cbbca9"),true)
 		elif style==810:
-			_part(self,"box",Vector3(0,1.38,depth*.47),Vector3(.06,.13,.016),shirt.darkened(.22),true)
+			# Sleeveless jersey: white neckline and side piping, original number.
+			var front := depth*.53
+			for side in [-1.0,1.0]:
+				var trim := _part(self,"box",Vector3(float(side)*.052,1.40,front*.80),Vector3(.018,.11,.012),Color("#edeae0"),true)
+				trim.rotation.z = -float(side)*.48
+			for side in [-1.0,1.0]:
+				_part(self,"box",Vector3(float(side)*.155,1.18,0),Vector3(.017,.36,.024),Color("#c45146"),true)
+			for side in [-1.0,1.0]:
+				var number := Label3D.new()
+				number.text = "23"
+				number.font_size = 48
+				number.pixel_size = .0024
+				number.modulate = Color("#f0e9d8")
+				number.outline_size = 0
+				number.position = Vector3(0,1.23,float(side)*(front+.008))
+				number.rotation.y = 0.0 if side>0 else PI
+				number.name = "AlberticoJerseyNumber"
+				add_child(number)
 	var shoe: Color = Color("#393832") if worker or outfit==0 else (Color("#e1ddd4") if outfit%2==1 else Color("#464b50"))
 	for side in [-1.0,1.0]:
 		var x := float(side)
@@ -215,7 +239,9 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		arm.position = Vector3(x*(torso_width*.42+.012),1.37,0)
 		arms.append(arm)
 		# Rounded shoulder overlaps the chest instead of leaving a cylinder cap.
-		_part(arm,"head",Vector3(x*.012,-.085,0),Vector3(.175,.31,.18),shirt if worker or outfit!=3 or story_character else skin)
+		var upper_color := skin if style==810 and story_character else (shirt if worker or outfit!=3 or story_character else skin)
+		var upper_size := Vector3(.125,.30,.13) if style==810 and story_character else Vector3(.175,.31,.18)
+		_part(arm,"head",Vector3(x*.012,-.085,0),upper_size,upper_color)
 		_part(arm,"limb",Vector3(0,-.34,0),Vector3(.105,.22,.11),skin)
 		_part(arm,"head",Vector3(0,-.49,0),Vector3(.105,.13,.11),skin)
 	if female:
