@@ -24,6 +24,13 @@ var airport_human_mode := 0
 var airport_human_queue: Array[Node3D] = []
 var airport_human_loading: Node3D
 var airport_next_load_ms := 0
+var airport_preparing := false
+var airport_loading_layer: CanvasLayer
+var airport_loading_label: Label
+var airport_loading_bar: ProgressBar
+var airport_load_started_ms := 0
+var airport_load_finished := 0
+var airport_load_failures := 0
 const Lights = preload("res://vehicle_lights.gd")
 const DESK := Vector3(-2.7,0,-24.4)
 const GATE := Vector3(0,0,-20)
@@ -203,8 +210,52 @@ func _ready() -> void:
 	var male_voices := DisplayServer.tts_get_voices_for_language("es")
 	if male_voices.size()>1: protagonist_voice_id = male_voices[1]
 	_sync()
-	# Do not compete with the avatar imports for CPU/RAM at migration.
-	airport_next_load_ms = Time.get_ticks_msec()+500
+	# Keep the entire prologue stopped behind a loading cover until the
+	# human models are ready. No visible classic-to-human replacement.
+	if not airport_human_queue.is_empty():
+		_begin_airport_loading()
+	else:
+		_finish_airport_loading()
+
+func _begin_airport_loading() -> void:
+	airport_preparing = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	airport_loading_layer = CanvasLayer.new()
+	airport_loading_layer.layer = 100
+	add_child(airport_loading_layer)
+	var cover := ColorRect.new()
+	airport_loading_layer.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cover.color = Color("#151a21")
+	var center := CenterContainer.new()
+	cover.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var stack := VBoxContainer.new()
+	center.add_child(stack)
+	stack.custom_minimum_size.x = 420
+	stack.add_theme_constant_override("separation",16)
+	var heading := Label.new()
+	stack.add_child(heading)
+	heading.text = "MYCITY"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size",40)
+	airport_loading_label = Label.new()
+	stack.add_child(airport_loading_label)
+	airport_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	airport_loading_label.text = "Preparando el aeropuerto…"
+	airport_loading_bar = ProgressBar.new()
+	stack.add_child(airport_loading_bar)
+	airport_loading_bar.custom_minimum_size.y = 12
+	airport_loading_bar.max_value = airport_human_count
+	airport_loading_bar.show_percentage = false
+	airport_next_load_ms = Time.get_ticks_msec()+350
+
+func _finish_airport_loading() -> void:
+	airport_preparing = false
+	if is_instance_valid(airport_loading_layer): airport_loading_layer.queue_free()
+	if airport_load_failures>0 or (airport_human_count<18 and not OS.get_cmdline_user_args().has("--classic-people")):
+		push_warning("MyCity aeropuerto: algunos modelos no pudieron cargarse; respaldo clásico sin cambios durante la partida.")
+	print("MyCity aeropuerto listo: ",airport_load_finished-airport_load_failures,"/",airport_human_count," humanos preparados")
 	if progress.stage>=16: _start_city_warmup()
 	if progress.stage==2: _migration_line("handover")
 	elif progress.stage==3: _migration_line("thanks")
@@ -1081,39 +1132,47 @@ func _airport_human(person: Person,asset: String,priority: bool=false) -> void:
 	else: adapter.free()
 
 func _tick_airport_human_queue() -> void:
-	if airport_human_mode==2 or not is_instance_valid(camera): return
-	if is_instance_valid(airport_human_loading):
-		if not airport_human_loading.initialized: return
+	if not airport_preparing: return
+	if airport_load_started_ms>0:
+		if is_instance_valid(airport_human_loading) and not airport_human_loading.initialized:
+			if Time.get_ticks_msec()-airport_load_started_ms<25000: return
+			push_warning("MyCity aeropuerto: tiempo de carga agotado para "+str(airport_human_loading.source_path))
+			airport_human_loading.queue_free()
+			airport_load_failures += 1
+		elif not is_instance_valid(airport_human_loading):
+			airport_load_failures += 1
 		airport_human_loading = null
-		airport_next_load_ms = Time.get_ticks_msec()+450
+		airport_load_started_ms = 0
+		airport_load_finished += 1
+		airport_loading_bar.value = airport_load_finished
+		airport_loading_label.text = "Preparando personajes · %d/%d" % [airport_load_finished,airport_human_count]
+		airport_next_load_ms = Time.get_ticks_msec()+80
 		return
 	if Time.get_ticks_msec()<airport_next_load_ms: return
-	# Prefer the actor in front of the player rather than loading the outside
-	# crowd first. Import only one at a time and stop if the frame budget drops.
-	var best := -1
+	if airport_human_queue.is_empty():
+		_finish_airport_loading()
+		return
+	# Sequential preload, nearest/essential characters first. The cover
+	# remains opaque and gameplay is paused even on slow hardware.
+	var best := 0
 	var score := INF
-	var fps := Engine.get_frames_per_second()
 	for i in range(airport_human_queue.size()):
 		var adapter: Node3D = airport_human_queue[i]
 		if not is_instance_valid(adapter): continue
 		var actor: Node3D = adapter.get_parent()
-		if not is_instance_valid(actor) or not actor.is_visible_in_tree(): continue
-		var distance := camera.global_position.distance_to(actor.global_position)
-		if distance>23.0: continue
-		if fps<20 and not (adapter.airport_priority and distance<12.0): continue
-		var weight := distance
-		if adapter.airport_priority: weight -= 8.0
-		if camera.is_position_in_frustum(actor.global_position+Vector3.UP): weight -= 6.0
-		if actor==previous and progress.stage==0: weight -= 8.0
+		if not is_instance_valid(actor): continue
+		var weight := camera.global_position.distance_to(actor.global_position)
+		if adapter.airport_priority: weight -= 60.0
+		if actor==previous: weight -= 40.0
 		if weight<score:
 			score = weight
 			best = i
-	if best<0: return
 	airport_human_loading = airport_human_queue[best]
 	airport_human_queue.remove_at(best)
-	airport_human_loading.set_render_mode(airport_human_mode)
-	airport_human_loading.begin_airport_load()
-	airport_next_load_ms = Time.get_ticks_msec()+450
+	airport_load_started_ms = Time.get_ticks_msec()
+	if is_instance_valid(airport_human_loading):
+		airport_human_loading.set_render_mode(airport_human_mode)
+		airport_human_loading.begin_airport_load()
 
 func _make_people() -> void:
 	for i in range(8):
@@ -2001,6 +2060,7 @@ func _advance(action: String,bag_id: int=-1) -> bool:
 	return true
 
 func _interact() -> void:
+	if airport_preparing: return
 	var step := progress.stage
 	if menu_open or step in [0,3,15,Progress.COMPLETE]: return
 	# Avoid interrupting a transfer while the visible prop is moving into place.
@@ -2378,6 +2438,7 @@ func _exit_tree() -> void:
 	if not voice_id.is_empty(): DisplayServer.tts_stop()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if airport_preparing: return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7:
 		airport_human_mode = (airport_human_mode+1)%3
 		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",airport_human_mode)
@@ -2412,7 +2473,9 @@ func _pressed(key: Key,touch: String) -> bool:
 
 func _physics_process(delta: float) -> void:
 	if player==null or objective==null: return
-	_tick_airport_human_queue()
+	if airport_preparing:
+		_tick_airport_human_queue()
+		return
 	if is_instance_valid(airport_fps):
 		airport_fps_clock += delta
 		if airport_fps_clock>=.4:
