@@ -25,6 +25,8 @@ var clock := 0.0
 var speech_left := 0.0
 var line := -1
 var actor: Person
+var visitor_visual: Node3D
+var visitor_using_custom_asset := false
 var ambience: AudioStreamPlayer
 var effects: AudioStreamPlayer
 var knock: AudioStreamWAV
@@ -368,10 +370,38 @@ func _spawn_visitor() -> void:
 	actor = Person.new()
 	add_child(actor)
 	actor.setup(810)
+	_attach_visitor_visual()
 	actor.remove_from_group("social_people")
 	actor.remove_from_group("pedestrian_spacing")
 	actor.global_position = Vector3(-.7,110.0,5.55)
 	actor.rotation.y = PI
+
+func _attach_visitor_visual() -> void:
+	# Same skeletal and facial animation adapter used by the airport.
+	# Prefer the character's own outfit; use an installed airport male until
+	# the dedicated Albertico GLB is available.
+	var adapter_path := "res://daniel_humanoid.gd"
+	if not ResourceLoader.exists(adapter_path): return
+	var adapter_script: Variant = load(adapter_path)
+	if adapter_script==null: return
+	var model_path := "res://characters/local/albertico.glb"
+	visitor_using_custom_asset = adapter_script.available(model_path)
+	if not visitor_using_custom_asset: model_path = "res://characters/local/airport_male_02.glb"
+	if not adapter_script.available(model_path):
+		model_path = "res://characters/local/airport_male_16.glb"
+	if not adapter_script.available(model_path): return
+	visitor_visual = adapter_script.new()
+	if not visitor_visual.call("attach_airport",actor,model_path,true,0):
+		visitor_visual.free()
+		visitor_visual = null
+		return
+	actor.scale = Vector3(.89,1.07,.89)
+	# The adapter captures procedural meshes but not the fallback jersey labels.
+	for child in actor.get_children():
+		if child.name==&"AlberticoJerseyNumber" or String(child.name).begins_with("AlberticoJerseyNumber"):
+			child.hide()
+	if not visitor_using_custom_asset:
+		print("MyCity Albertico: usando avatar del aeropuerto; vestuario propio pendiente de GLB.")
 
 func _open_visitor() -> void:
 	phase = "visitor_enter"
@@ -382,7 +412,7 @@ func _open_visitor() -> void:
 	game.garage.set_guest_door(true)
 	_spawn_visitor()
 	game.player.global_position = Vector3(-.72,110.86,3.35)
-	_face(actor.global_position+Vector3.UP*1.48)
+	_face(actor.global_position+Vector3.UP*1.69)
 	visitor_path = [Vector3(-.70,110.0,4.7),Vector3(-.70,110.0,4.15)]
 	walk_index = 0
 
@@ -396,8 +426,10 @@ func _visitor_talk(delta: float) -> void:
 	actor.animate(delta,false)
 	var d: Vector3 = game.player.global_position-actor.global_position
 	actor.rotation.y = lerp_angle(actor.rotation.y,atan2(d.x,d.z),minf(delta*5.0,1.0))
-	_face(actor.global_position+Vector3.UP*1.53)
+	_face(actor.global_position+Vector3.UP*1.69)
 	var talking := line>=2 and line<LINES.size() and String(LINES[line][0])=="Albertico"
+	if is_instance_valid(visitor_visual) and visitor_visual.has_method("set_airport_face"):
+		visitor_visual.call("set_airport_face",sin(clock*1.4)*.045,sin(clock*2.0)*.035,absf(sin(clock*8.5))*.75 if talking else 0.0)
 	actor.arms[1].rotation.x = lerpf(actor.arms[1].rotation.x,-.35+.12*sin(clock*6.0) if talking else 0.0,minf(delta*5.0,1.0))
 
 func _give_bag(i: int) -> void:
@@ -417,6 +449,7 @@ func _finish_visit() -> void:
 	for bag in handed_bags:
 		if is_instance_valid(bag): bag.queue_free()
 	if is_instance_valid(actor): actor.queue_free()
+	visitor_visual = null
 	game.garage.set_guest_door(false)
 	state.bags_given_to_albertico = true
 	state.albertico_sale_pending = true
