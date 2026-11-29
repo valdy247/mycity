@@ -152,6 +152,12 @@ func setup(city: World,taxi_service: Taxi,actor: CharacterBody3D,vehicle: Charac
 	if adaptation_mode:
 		ledger.save_path = "user://mycity_adaptation_v1.json"
 		ledger.cash = 0
+		if OS.get_cmdline_user_args().has("--replay-home-arrival"):
+			# Replay is a fresh in-memory narrative, before any scene, HUD,
+			# garage or mission reads the ledger. Keep adaptation pricing.
+			ledger.persistence_enabled = false
+			ledger.life_data = {"adaptation":{"step":0,"dropped":[false,false]},"garage":{"bathroom":{"door":PI*.5,"need":18.0,"rate":.35,"hands_dirty":false,"flush":false}}}
+			print("MyCity llegada: partida de prueba en memoria; guardado real protegido.")
 	ledger.load_game()
 	box_mesh.size = Vector3.ONE
 	_make_ui()
@@ -1754,6 +1760,13 @@ func _sync_visuals() -> void:
 	if adaptation_mode and ledger.stage==4 and not daily_phase.is_empty():
 		albertico.visible = daily_phase!="rest"
 		stand.visible = daily_phase!="rest"
+	# A saved commercial stage alone cannot authorize a future story prop.
+	if adaptation_mode:
+		var chapter: Dictionary = ledger.life_data.get("adaptation",{})
+		if int(chapter.get("step",0))<2 or not bool(chapter.get("morning_complete",false)) or not bool(chapter.get("investment_complete",false)):
+			albertico.hide()
+			stand.hide()
+			arrow.hide()
 	var tier := stall_tier(ledger.sold) if ledger.stage==4 else 0
 	for i in range(stall_growth.size()): stall_growth[i].visible = tier>=i+1
 	if adaptation_mode and ledger.stage==4 and not daily_phase.is_empty(): _daily_apply_packing()
