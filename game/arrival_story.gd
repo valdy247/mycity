@@ -52,6 +52,9 @@ var cinematic_clock := 0.0
 var title_clock := 0.0
 var arrival_wait := 0.0
 var carry := -1
+var carry_walk_clock := 0.0
+const BAG_CARRY_POSITION := Vector3(.39,-.69,-.70)
+const BAG_CARRY_ROTATION := Vector3(-.08,-.13,-.10)
 var dropped: Array = [false,false]
 var look := Vector2.ZERO
 var busy := false
@@ -559,6 +562,7 @@ func _house_near() -> bool:
 	return game.garage.rental_entry_near(game.player.global_position)
 
 func _action() -> String:
+	if busy: return "Moviendo maleta…"
 	var count := int(dropped[0])+int(dropped[1])
 	objective.text = "CAPÍTULO 1 · LA ADAPTACIÓN\nMaletas dentro de la casa: %d/2" % count
 	if game.garage.inside:
@@ -581,12 +585,7 @@ func interact() -> void:
 	if phase!="unload" or busy: return
 	if game.garage.inside:
 		if carry>=0 and game.player.global_position.distance_to(Vector3(-2.15+float(carry)*.55,110.86,4.35))<1.45:
-			var i := carry
-			carry = -1
-			dropped[i] = true
-			_place_bag_home(i)
-			_save()
-			if dropped[0] and dropped[1]: _begin_fare()
+			_lower_bag(carry)
 		elif carry<0 and game.player.global_position.distance_to(Vector3(-.7,110.86,5.25))<1.8:
 			game.garage._exit()
 		return
@@ -598,13 +597,50 @@ func interact() -> void:
 		return
 	for i in range(2):
 		if dropped[i]: continue
-		carry = i
-		var bag := bags[i]
-		bag.reparent(game.play_camera,false)
-		bag.position = Vector3(.34,-.65,-.65)
-		bag.rotation = Vector3.ZERO
-		if dropped[1-i]: lid.rotation.x = 0.0
+		_pick_up_bag(i)
 		break
+
+func _pick_up_bag(i: int) -> void:
+	busy = true
+	carry = i
+	carry_walk_clock = 0.0
+	var bag := bags[i]
+	# Retain the trunk transform; the case travels into the carrying position.
+	bag.reparent(game.play_camera,true)
+	var tween := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(bag,"position",BAG_CARRY_POSITION,.52)
+	tween.tween_property(bag,"rotation",BAG_CARRY_ROTATION,.52)
+	if dropped[1-i] and is_instance_valid(lid):
+		tween.tween_property(lid,"rotation:x",0.0,.30).set_delay(.52)
+	await tween.finished
+	busy = false
+
+func _lower_bag(i: int) -> void:
+	busy = true
+	var bag := bags[i]
+	bag.reparent(self,true)
+	var target := Vector3(-2.15+float(i)*.55,110.03,4.35)
+	var tween := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(bag,"global_position",target,.48)
+	tween.tween_property(bag,"rotation",Vector3.ZERO,.48)
+	await tween.finished
+	carry = -1
+	dropped[i] = true
+	_place_bag_home(i)
+	_save()
+	busy = false
+	if dropped[0] and dropped[1]: _begin_fare()
+
+func _update_carried_bag(delta: float, walking: bool) -> void:
+	if busy or carry<0: return
+	var bag := bags[carry]
+	if bag.get_parent()!=game.play_camera: return
+	if walking: carry_walk_clock += delta*8.0
+	var sway := Vector3(sin(carry_walk_clock)*.018,absf(sin(carry_walk_clock))*.020,cos(carry_walk_clock)*.009) if walking else Vector3.ZERO
+	var tilt := Vector3(0,0,sin(carry_walk_clock)*.025) if walking else Vector3.ZERO
+	var blend := minf(delta*12.0,1.0)
+	bag.position = bag.position.lerp(BAG_CARRY_POSITION+sway,blend)
+	bag.rotation = bag.rotation.lerp(BAG_CARRY_ROTATION+tilt,blend)
 
 func _begin_fare() -> void:
 	if phase!="unload" or not dropped[0] or not dropped[1]: return
@@ -825,6 +861,7 @@ func handle_look(relative: Vector2) -> void:
 	elif phase=="morning" and morning!=null:
 		morning.handle_look(relative)
 	elif phase=="unload":
+		if busy: return
 		game.yaw -= relative.x*.003
 		game.pitch = clampf(game.pitch-relative.y*.003,-1.05,.35)
 		game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
@@ -875,7 +912,7 @@ func tick(delta: float) -> void:
 				if not game.garage.inside: game.garage._enter()
 				_begin_fare()
 				return
-			var direction: Vector2 = game._read_controls()
+			var direction: Vector2 = Vector2.ZERO if busy else game._read_controls()
 			var move := Vector3(direction.x,0,direction.y).normalized().rotated(Vector3.UP,game.yaw)
 			var speed := 3.2 if carry>=0 else (7.0 if game.control_pressed(KEY_SHIFT) else 4.2)
 			game.player.velocity.x = move.x*speed
@@ -883,6 +920,7 @@ func tick(delta: float) -> void:
 			if not game.player.is_on_floor(): game.player.velocity.y -= 18.0*delta
 			else: game.player.velocity.y = 0.0
 			game.player.move_and_slide()
+			_update_carried_bag(delta,move.length_squared()>.01)
 			subtitle.text = _action()
 			if game.player.global_position.y< -12:
 				var basis: Basis = home.basis
@@ -1110,9 +1148,8 @@ func _car_shell(root: Node3D,paint: Color,interactive: bool,police: bool = false
 		else: ClassicTaxi.refine(root,paint,false)
 
 func _rounded_luggage_mesh() -> ArrayMesh:
-	# Rounded rectangle extruded through depth; all seven bags share one mesh.
+	# Beveled hard shell, shared by both suitcases. Clockwise Godot winding.
 	var points: Array[Vector2] = []
-	var radius := .048
 	for i in range(4):
 		var corner := Vector2(.152,.162)
 		if i==1: corner.x = -corner.x
@@ -1120,27 +1157,35 @@ func _rounded_luggage_mesh() -> ArrayMesh:
 		elif i==3: corner.y = -corner.y
 		for j in range(5):
 			var angle := (float(i)+float(j)/4.0)*PI*.5
-			points.append(corner+Vector2(cos(angle),sin(angle))*radius)
+			points.append(corner+Vector2(cos(angle),sin(angle))*.048)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var depths: Array[float] = [-.115,-.095,.095,.115]
+	var scales: Array[float] = [.89,1.0,1.0,.89]
 	for i in range(points.size()):
 		var a := points[i]
 		var b := points[(i+1)%points.size()]
-		for z in [-.115,.115]:
-			var depth := float(z)
-			var vertices: Array[Vector3] = [Vector3(0,0,depth),Vector3(b.x,b.y,depth),Vector3(a.x,a.y,depth)]
-			if depth<0.0:
-				vertices.reverse()
-			for v in vertices:
-				surface.set_normal(Vector3(0,0,signf(depth)))
+		for sign_value in [-1.0,1.0]:
+			var z := float(sign_value)*.115
+			var face: Array[Vector3] = [Vector3(0,0,z),Vector3(b.x*.89,b.y*.89,z),Vector3(a.x*.89,a.y*.89,z)]
+			if z<0: face.reverse()
+			for v in face:
+				surface.set_normal(Vector3(0,0,signf(z)))
 				surface.add_vertex(v)
-		var edge := b-a
-		var normal := Vector3(edge.y,-edge.x,0).normalized()
-		var sides: Array[Vector3] = [Vector3(a.x,a.y,-.115),Vector3(b.x,b.y,.115),Vector3(b.x,b.y,-.115),Vector3(a.x,a.y,-.115),Vector3(a.x,a.y,.115),Vector3(b.x,b.y,.115)]
-		for v in sides:
-			surface.set_normal(normal)
-			surface.add_vertex(v)
+		for ring in range(3):
+			var p := Vector3(a.x*scales[ring],a.y*scales[ring],depths[ring])
+			var q := Vector3(b.x*scales[ring],b.y*scales[ring],depths[ring])
+			var u := Vector3(a.x*scales[ring+1],a.y*scales[ring+1],depths[ring+1])
+			var v := Vector3(b.x*scales[ring+1],b.y*scales[ring+1],depths[ring+1])
+			var normal := (q-p).cross(v-p).normalized()
+			for vertex in [p,v,q,p,u,v]:
+				surface.set_normal(normal)
+				surface.add_vertex(vertex)
 	return surface.commit()
+
+func _bag_box(surface: SurfaceTool, at: Vector3, dims: Vector3) -> void:
+	# Bake static details into material batches instead of separate draw calls.
+	surface.append_from(unit_box,0,Transform3D(Basis.from_scale(dims),at))
 
 func _suitcase(color: Color) -> Node3D:
 	var bag := Node3D.new()
@@ -1152,28 +1197,58 @@ func _suitcase(color: Color) -> Node3D:
 	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	bag.add_child(shell)
 	shell.position.y = .255
-	# Zipper seam, molded ribs, wheel housings, grip and retracted telescopic handle.
-	var dark := Color("#303638")
-	for x in [-.14,.14]:
-		_box(bag,Vector3(float(x),.26,.118),Vector3(.014,.30,.009),color.darkened(.18))
-		_box(bag,Vector3(float(x),.055,0),Vector3(.08,.075,.10),dark)
-		var wheel := MeshInstance3D.new()
-		var tire := CylinderMesh.new()
-		tire.top_radius = .034
-		tire.bottom_radius = .034
-		tire.height = .032
-		tire.radial_segments = 10
-		tire.rings = 0
-		wheel.mesh = tire
-		wheel.material_override = _mat(dark)
-		wheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		bag.add_child(wheel)
-		wheel.position = Vector3(float(x),.035,.015)
-		wheel.rotation.z = PI*.5
-	for x in [-.073,.073]:
-		_box(bag,Vector3(float(x),.476,0),Vector3(.028,.048,.045),dark)
-		_box(bag,Vector3(float(x),.29,-.119),Vector3(.018,.29,.010),Color("#a3a9ab"))
-	_box(bag,Vector3(0,.503,0),Vector3(.17,.025,.047),dark)
-	_box(bag,Vector3(0,.254,.120),Vector3(.36,.012,.010),color.darkened(.42))
-	_box(bag,Vector3(.13,.27,.13),Vector3(.025,.036,.009),Color("#c2c3bd"))
+	var dark := Color("#292e32")
+	var rubber := SurfaceTool.new()
+	var trim := SurfaceTool.new()
+	var metal := SurfaceTool.new()
+	for batch in [rubber,trim,metal]:
+		batch.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Three molded ribs on each face, plus a continuous side zipper seam.
+	for x in [-.105,0.0,.105]:
+		for z in [-.117,.117]:
+			_bag_box(trim,Vector3(float(x),.255,float(z)),Vector3(.024,.31,.012))
+	for x in [-.199,.199]:
+		_bag_box(rubber,Vector3(float(x),.255,0),Vector3(.009,.32,.018))
+	_bag_box(rubber,Vector3(0,.466,0),Vector3(.29,.009,.018))
+	_bag_box(rubber,Vector3(0,.044,0),Vector3(.29,.009,.018))
+	# Recessed grip with a visible gap and a stowed telescopic handle.
+	for x in [-.075,.075]:
+		_bag_box(rubber,Vector3(float(x),.478,0),Vector3(.028,.046,.044))
+		_bag_box(metal,Vector3(float(x),.295,-.119),Vector3(.014,.27,.009))
+	_bag_box(rubber,Vector3(0,.506,0),Vector3(.174,.024,.046))
+	_bag_box(rubber,Vector3(.203,.29,0),Vector3(.030,.11,.034))
+	for y in [.237,.343]:
+		_bag_box(rubber,Vector3(.192,float(y),0),Vector3(.030,.024,.034))
+	# Low-poly dual wheels and hubs, baked into the same material surfaces.
+	var tire := CylinderMesh.new()
+	tire.top_radius = .032
+	tire.bottom_radius = .032
+	tire.height = .032
+	tire.radial_segments = 10
+	tire.rings = 0
+	var hub := CylinderMesh.new()
+	hub.top_radius = .017
+	hub.bottom_radius = .017
+	hub.height = .004
+	hub.radial_segments = 10
+	hub.rings = 0
+	for x in [-.145,.145]:
+		for z in [-.074,.074]:
+			_bag_box(rubber,Vector3(float(x),.059,float(z)),Vector3(.063,.045,.052))
+			rubber.append_from(tire,0,Transform3D(Basis(Vector3.FORWARD,PI*.5),Vector3(float(x),.032,float(z))))
+			metal.append_from(hub,0,Transform3D(Basis(Vector3.FORWARD,PI*.5),Vector3(float(x)+signf(float(x))*.017,.032,float(z))))
+	# Zipper pulls and a small brushed-metal luggage plate.
+	_bag_box(metal,Vector3(-.202,.342,.016),Vector3(.010,.034,.015))
+	_bag_box(metal,Vector3(-.202,.299,.016),Vector3(.010,.034,.015))
+	_bag_box(metal,Vector3(.107,.385,.125),Vector3(.047,.019,.006))
+	rubber.set_material(_mat(dark))
+	trim.set_material(_mat(color.darkened(.16)))
+	metal.set_material(_mat(Color("#a9afb3")))
+	var details := ArrayMesh.new()
+	for batch in [rubber,trim,metal]:
+		batch.commit(details)
+	var detail_node := MeshInstance3D.new()
+	detail_node.mesh = details
+	detail_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bag.add_child(detail_node)
 	return bag
