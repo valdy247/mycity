@@ -33,6 +33,8 @@ var interaction_after := 0
 const ENTRY_GRACE_MS := 650
 var preview_pending := false
 var preview_inside := false
+var preview_humans := false
+var human_fps: Label
 var preview_enabled := false
 var entry_requested := false
 var entry_settle_frames := 0
@@ -81,7 +83,8 @@ func setup(controller) -> void:
 	if not life.has("daniel_party"): life.daniel_party = {"stage":0,"activities":{},"drinks":0,"domino":{},"contacts":{},"track":0}
 	state = life.daniel_party
 	var args := OS.get_cmdline_user_args()
-	preview_inside = args.has("--test-daniel-inside")
+	preview_humans = args.has("--test-humans")
+	preview_inside = args.has("--test-daniel-inside") or preview_humans
 	preview_enabled = (preview_inside or args.has("--test-daniel-house")) and game.adaptation_mode
 	preview_pending = preview_enabled
 	night = Night.new()
@@ -413,6 +416,21 @@ func _enter() -> void:
 	# A visual asset failure must never strand the player outside.
 	_place_entry_player()
 	print("MyCity Daniel entrada: interior base y jugador colocados")
+	# Create the two-character test before optional party decoration.
+	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
+	if is_instance_valid(daniel_actor): daniel_actor.rotation.y = 1.4
+	print("MyCity Daniel entrada: Daniel creado")
+	if preview_humans:
+		var overlay := CanvasLayer.new()
+		room.add_child(overlay)
+		overlay.layer = 19
+		human_fps = Label.new()
+		overlay.add_child(human_fps)
+		human_fps.position = Vector2(22,128)
+		human_fps.add_theme_font_size_override("font_size",18)
+		human_fps.add_theme_color_override("font_outline_color",Color.BLACK)
+		human_fps.add_theme_constant_override("outline_size",4)
+		human_fps.text = "Prueba de dos personajes · V: cambiar cámara"
 	_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
 	for x in [-.65,.65]:
 		for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
@@ -439,9 +457,6 @@ func _enter() -> void:
 		business._box(party_photo,Vector3(x,.045,.052),Vector3(.065,.065,.008),Color("#806047"))
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
 	print("MyCity Daniel entrada: mobiliario listo")
-	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
-	print("MyCity Daniel entrada: Daniel creado")
-	daniel_actor.rotation.y = 1.4
 	if gathering=="Cumpleaños":
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
 		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
@@ -488,11 +503,12 @@ func _enter() -> void:
 		business._button("¡Vamos a pasarla bien!",business.close)
 
 func _place_entry_player() -> void:
-	game.player.global_position = ROOM+Vector3(0,.86,3.8)
+	game.player.global_position = ROOM+(Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8))
 	game.player.velocity = Vector3.ZERO
-	game.first_person = true
-	game.yaw = 0.0
-	game.pitch = -.08
+	game.first_person = not preview_humans
+	game.yaw = .55 if preview_humans else 0.0
+	game.pitch = -.12 if preview_humans else -.08
+	if preview_humans: game.avatar.rotation.y = -1.32
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 	game.play_camera.make_current()
 	game._apply_camera_mode()
@@ -890,6 +906,7 @@ func tick(delta: float) -> void:
 			elif not exterior.playing: exterior.play()
 		elif exterior.playing: exterior.stop()
 	if not inside: return
+	if is_instance_valid(human_fps): human_fps.text = "Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second()
 	elapsed += delta
 	play.tick(delta)
 	if food_time>0.0:
