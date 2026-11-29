@@ -230,6 +230,11 @@ func _talk_tick(delta: float) -> void:
 			if is_instance_valid(visual) and visual.has_method("set_airport_face"):
 				var strength := absf(sin(clock*8.5))*.75 if String(LINES[line][0])=="Albertico" and speech_left>0.0 else 0.0
 				visual.call("set_airport_face",sin(clock*1.4)*.045,sin(clock*2.0)*.035,strength)
+		elif speaker==clerk:
+			var clerk_visual := clerk.get_node_or_null("MissionHumanoid")
+			if is_instance_valid(clerk_visual) and clerk_visual.has_method("set_airport_face"):
+				var speech := absf(sin(clock*8.5))*.7 if String(LINES[line][0])=="Vendedor" and speech_left>0.0 else 0.0
+				clerk_visual.call("set_airport_face",sin(clock*1.4)*.04,sin(clock*2.0)*.03,speech)
 		var to_player: Vector3 = game.player.global_position-speaker.global_position
 		speaker.rotation.y = lerp_angle(speaker.rotation.y,atan2(to_player.x,to_player.z),minf(1.0,delta*5.0))
 		if String(LINES[line][0])!="Tú":
@@ -357,6 +362,22 @@ static func _attach_albertico_model(person: Node3D) -> void:
 	person.scale = Vector3(.89,1.07,.89)
 	for child in person.get_children():
 		if child is Label3D and child.text=="23": child.hide()
+
+# Reuse locally installed airport models without changing the airport.
+static func _attach_mission_human(person: Node3D,asset: String,priority: bool) -> void:
+	if not is_instance_valid(person) or person.has_node("MissionHumanoid") or person.has_meta("mission_human_requested"): return
+	person.set_meta("mission_human_requested",true)
+	var adapter_path := "res://daniel_humanoid.gd"
+	var model_path := "res://characters/local/airport_"+asset+".glb"
+	if not ResourceLoader.exists(adapter_path): return
+	var adapter: Variant = load(adapter_path)
+	if adapter==null or not adapter.available(model_path):
+		push_warning("MyCity: falta el modelo humano "+model_path)
+		return
+	var visual: Node3D = adapter.new()
+	visual.name = "MissionHumanoid"
+	if not visual.call("attach_airport",person,model_path,priority,0):
+		visual.free()
 
 func _spawn_actor(at: Vector3) -> void:
 	var created := not is_instance_valid(actor)
@@ -506,6 +527,7 @@ func _build_cabin(body: CharacterBody3D) -> void:
 	ride_driver.remove_from_group("social_people")
 	ride_driver.remove_from_group("pedestrian_spacing")
 	_seat(ride_driver,Vector3(.39,.17,.19))
+	_attach_mission_human(ride_driver,"driver",false)
 
 func _seat(person: Person,at: Vector3) -> void:
 	person.position = at
@@ -591,7 +613,9 @@ func _ride_tick(delta: float) -> void:
 
 func _shop_clerk() -> Person:
 	for n in get_tree().get_nodes_in_group("mission_merchant_visuals"):
-		if n is Person and n.style_id==813: return n
+		if n is Person and n.style_id==813:
+			_attach_mission_human(n,"male_16",true)
+			return n
 	return null
 
 func _box_states() -> Dictionary:
@@ -599,6 +623,11 @@ func _box_states() -> Dictionary:
 	return state.investment_boxes
 
 func _purchase() -> void:
+	if is_instance_valid(clerk):
+		var clerk_visual := clerk.get_node_or_null("MissionHumanoid")
+		if is_instance_valid(clerk_visual):
+			clerk_visual.call("set_airport_face",0.0,0.0,0.0)
+			clerk_visual.set("airport_priority",false)
 	if not bool(state.get("investment_paid",false)):
 		if ledger.cash<133000:
 			_set_phase("shop","shop")
@@ -1326,6 +1355,7 @@ func tick(delta: float) -> void:
 				else: _task("Esperando una parada segura para el taxi.")
 		"ride": _ride_tick(delta)
 		"shop":
+			if not is_instance_valid(clerk): clerk = _shop_clerk()
 			_actor_follow(delta)
 			_mark(Vector3(world.food_factory.counter)+Vector3.UP*.7)
 			story.subtitle.text = "[E] Hablar con el vendedor" if _near(world.food_factory.counter,2.0) else ""
