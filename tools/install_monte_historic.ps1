@@ -2,7 +2,7 @@ param([string]$Repo = 'C:\mycity')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $Repo
 $old = '4a137f60ae7516208464fcc4fd7fef2697cb9b7a^'
-$new = '7e4cdece89dc0a0f10682729abe75705aeba0931'
+$new = 'd54cdfcc63c766434f45689d05f1149c68915614'
 $worldText = [IO.File]::ReadAllText((Join-Path $Repo 'game\cuba_world.gd'))
 $textureText = [IO.File]::ReadAllText((Join-Path $Repo 'game\havana_textures.gd'))
 $hasWorld = $worldText.Contains('func _historic_monte_scope(')
@@ -12,6 +12,8 @@ if ($hasWorld -ne $hasTexture) {
     exit 1
 }
 if ($hasWorld) { $old = '43e8135e862d97cd48246f9c7b0ec723881d1a52' }
+if ($worldText.Contains('func _historic_calzada(')) { $old = '7e4cdece89dc0a0f10682729abe75705aeba0931' }
+if ($worldText.Contains('func _historic_window(')) { $old = $new }
 $paths = @('game/cuba_world.gd','game/havana_textures.gd')
 $work = Join-Path $env:TEMP ('mycity-monte-historic-'+[guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $work
