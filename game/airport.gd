@@ -1009,6 +1009,10 @@ func _wheel(root: Node3D,p: Vector3) -> void:
 	wheel.rotation.z = PI*.5
 
 func _car_shell(root: Node3D,paint: Color,interactive: bool) -> void:
+	# Background cars use exterior geometry only; do not allocate the old shell.
+	if not interactive:
+		ClassicTaxi.refine(root,paint,false)
+		return
 	var glass := Color("#536b73")
 	var dark := Color("#333a3c")
 	var chrome := Color("#b9beb8")
