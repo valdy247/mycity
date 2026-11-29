@@ -210,11 +210,9 @@ func setup(builder: Builder) -> void:
 	park_sites = parks.sites
 	park_walkways = parks.walkways
 	_make_signal_visuals()
-	# The street network and mission buildings are required immediately; cosmetic infrastructure is not.
-	if bool(get_tree().get_meta("mycity_adaptation",false)) or OS.get_cmdline_user_args().has("--replay-home-arrival"):
-		_build_late_infrastructure.call_deferred()
-	else:
-		_build_infrastructure_now()
+	# Finish street infrastructure during the initial city load, before any
+	# arrival gameplay. The rental exit must never be a second loading phase.
+	_build_infrastructure_now()
 	var frontage_ms := Time.get_ticks_msec()
 	_flush_city_boxes()
 	_flush_monte_columns()
