@@ -33,6 +33,7 @@ var airport_load_finished := 0
 var airport_load_failures := 0
 const Lights = preload("res://vehicle_lights.gd")
 const DESK := Vector3(-2.7,0,-24.4)
+const PASSPORT_INTERACTION := Vector3(-2.7,0,-24.15)
 # Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
 # z=-23.53±.215. Include the document corner radius (~.10 m).
 const PASSPORT_COUNTER_TOP := 1.09
@@ -82,6 +83,7 @@ var lid_tween: Tween
 var officer: Person
 var previous: Person
 var passport: Node3D
+var passport_putting_away := false
 var officer_grip: Node3D
 var cart: Node3D
 var gate_visual: MeshInstance3D
@@ -352,9 +354,9 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	if is_instance_valid(carried_bag) and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
 		carried_bag.transform = _carried_bag_transform()
 	var body_to_view := camera.global_transform.affine_inverse()*player.global_transform
-	if step<=3 and passport.get_parent()==camera and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
+	if step<=1 and passport.visible and passport.get_parent()==camera and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
 		_update_held_passport()
-	var passport_held := step<=3 and passport.get_parent()==camera
+	var passport_held := step<=3 and passport.visible and passport.get_parent()==camera
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
 	fp_body.transform = body_to_view
@@ -392,7 +394,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
 			holding_bag = true
-		elif i==1 and step<=3 and passport.get_parent()==camera:
+		elif i==1 and passport_held:
 			target = player.to_local(passport.to_global(Vector3(.048,-.016,.015)))
 			angle = Vector3(-.72,0,-.18)
 		if i==1 and fp_action_time>0.0 and is_instance_valid(fp_action_prop):
@@ -472,6 +474,22 @@ func _passport_transfer_frame(t: float,from: Transform3D,destination: Transform3
 	pose.origin = at
 	passport.global_transform = _passport_clear_counter(pose)
 
+func _pocket_passport_frame(t: float) -> void:
+	if not is_instance_valid(passport): return
+	# Lower the received book toward the right trouser pocket in body
+	# space, so looking down does not expose a camera-relative teleport.
+	var held := camera.global_transform*Transform3D(Basis.from_euler(PASSPORT_ANGLE),PASSPORT_HELD)
+	held = _passport_clear_counter(held)
+	var pocket := player.global_transform*Transform3D(Basis.from_euler(Vector3(PI*.5,0,-.15)),Vector3(.23,-.19,-.10))
+	var pose := held.interpolate_with(pocket,smoothstep(0.0,1.0,t))
+	passport.global_transform = _passport_clear_counter(pose)
+
+func _finish_passport_storage() -> void:
+	passport.hide()
+	passport_putting_away = false
+	fp_action_time = 0.0
+	fp_action_prop = null
+
 func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	if not is_instance_valid(prop): return
 	if fp_prop_tween!=null and fp_prop_tween.is_running(): fp_prop_tween.kill()
@@ -483,6 +501,11 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	if prop==passport:
 		fp_action_time = .75
 		fp_prop_tween.tween_method(_passport_transfer_frame.bind(from,destination),0.0,1.0,.68)
+		if passport_putting_away:
+			fp_action_time = 1.40
+			fp_prop_tween.tween_interval(.16)
+			fp_prop_tween.tween_method(_pocket_passport_frame,0.0,1.0,.48)
+			fp_prop_tween.tween_callback(_finish_passport_storage)
 	else:
 		fp_prop_tween.tween_property(prop,"transform",destination,.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	fp_prop_tween.tween_callback(func(): fp_action_prop = null)
@@ -808,12 +831,19 @@ func _make_terminal() -> void:
 	var migration_sign := _label3(self,"MIGRACIÓN  •  01",booth+Vector3(0,2.29,-1.07),.004)
 	migration_sign.rotation.y = PI
 	migration_sign.double_sided = false
-	# Desk equipment and chair, leaving the officer's head visible in the window.
-	_box(self,booth+Vector3(-.65,1.22,-.66),Vector3(.42,.36,.09),Color("#333b40"))
-	_box(self,booth+Vector3(-.65,1.08,-.60),Vector3(.40,.035,.22),Color("#363b3f"))
-	_box(self,booth+Vector3(0,.48,.20),Vector3(.48,.10,.48),Color("#343a3e"))
-	_box(self,booth+Vector3(0,.81,.47),Vector3(.48,.65,.09),Color("#343a3e"))
-	_box(self,booth+Vector3(0,.24,.20),Vector3(.09,.45,.09),metal)
+	# A lower side desk leaves knee room and an unobstructed exchange
+	# window. The laptop faces the seated officer, not the passenger.
+	var desk_color := Color("#a2a6a4")
+	_box(self,booth+Vector3(-.75,.74,-.49),Vector3(.52,.06,.72),desk_color)
+	for z in [-.76,-.22]:
+		_box(self,booth+Vector3(-.91,.36,float(z)),Vector3(.055,.72,.055),metal)
+	_box(self,booth+Vector3(-.75,.789,-.51),Vector3(.37,.035,.27),Color("#363b3f"))
+	_box(self,booth+Vector3(-.75,.94,-.65),Vector3(.37,.29,.035),Color("#333b40")).rotation.x = -.12
+	_box(self,booth+Vector3(-.75,.94,-.628),Vector3(.33,.245,.012),Color("#596f7d")).rotation.x = -.12
+	# Shift the chair and officer 45 cm toward the service counter.
+	_box(self,booth+Vector3(0,.48,-.25),Vector3(.48,.10,.48),Color("#343a3e"))
+	_box(self,booth+Vector3(0,.81,.02),Vector3(.48,.65,.09),Color("#343a3e"))
+	_box(self,booth+Vector3(0,.24,-.25),Vector3(.09,.45,.09),metal)
 	_terminal_sign("CONTROL DE PASAPORTES",Vector3(0,3.40,-20.23),Vector2(5.4,.65),.0065,false,PI)
 	for side in [-1.0,1.0]:
 		_box(self,Vector3(float(side)*1.7,.55,-20),Vector3(.32,1.10,.55),metal,true)
@@ -1535,7 +1565,7 @@ func _make_arrivals_props() -> void:
 	add_child(officer)
 	officer.setup(331)
 	_airport_human(officer,"officer",true)
-	officer.position = Vector3(-2.7,-.33,-22.30)
+	officer.position = Vector3(-2.7,-.33,-22.75)
 	officer.rotation.y = PI
 	officer.scale = Vector3(.94,.94,.94)
 	for leg in officer.limbs: leg.rotation.x = -PI*.5
@@ -1858,7 +1888,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 	if was_speaking:
 		if migration_voice.playing: migration_voice.stop()
 		active_speaker = ""
-	if progress.stage==1 and not migration_greeted and _near(DESK,1.75):
+	if progress.stage==1 and not migration_greeted and _near(PASSPORT_INTERACTION,1.35):
 		migration_greeted = true
 		_migration_line("greeting")
 	elif progress.stage==2 and not spoken_welcome:
@@ -1884,6 +1914,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 				spoken_welcome = true
 				dialogue.text = ""
 	elif progress.stage==3 and not migration_thanked:
+		if passport_putting_away: return
 		migration_thanked = true
 		dialogue.text = ""
 		_sync()
@@ -1891,7 +1922,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 		var opening := create_tween()
 		opening.tween_property(gate_visual,"position:y",1.6,.55)
 		opening.tween_callback(gate_visual.hide)
-		_notice("Pasaporte recuperado. Continúa por el paso verde.")
+		_notice("Pasaporte guardado. Continúa por el paso verde.")
 	elif progress.stage==1 and migration_greeted:
 		dialogue.text = ""
 
@@ -1925,7 +1956,7 @@ func _nearest_belt_bag() -> int:
 func _target() -> Vector3:
 	match progress.stage:
 		0: return Progress.SPAWN
-		1,2: return DESK
+		1,2: return PASSPORT_INTERACTION
 		3: return GATE+Vector3.FORWARD*-2.0
 		4: return bags[_nearest_belt_bag()].global_position
 		5: return cart.global_position if progress.cart_attached else bags[_nearest_belt_bag()].global_position
@@ -1948,6 +1979,9 @@ func _position_marker() -> void:
 		marker.global_position = _target()
 		marker_arrow.position = Vector3(0,1.7,0)
 		marker_arrow.pixel_size = .010
+
+func _near_passport_window() -> bool:
+	return _near(PASSPORT_INTERACTION,.85) and player.global_position.z<=-23.85 and absf(player.global_position.x+2.7)<=.85
 
 func _near(at: Vector3,radius: float=1.45) -> bool:
 	return Vector2(player.global_position.x,player.global_position.z).distance_to(Vector2(at.x,at.z))<=radius
@@ -1977,10 +2011,10 @@ func _sync() -> void:
 	if step==2:
 		passport.show()
 		_place_officer_passport()
-	elif step<=3:
+	elif step<=1 or (step==3 and passport_putting_away):
 		passport.show()
 		if passport.get_parent()!=camera: passport.reparent(camera,false)
-		_update_held_passport()
+		if not (fp_prop_tween!=null and fp_prop_tween.is_running()): _update_held_passport()
 	else: passport.hide()
 	for i in range(bags.size()):
 		var bag := bags[i]
@@ -2115,6 +2149,7 @@ func _advance(action: String,bag_id: int=-1) -> bool:
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return false
 	stage_time = 0.0
+	if action=="return_passport": passport_putting_away = true
 	_sync()
 	if is_instance_valid(moving_prop): _animate_prop_transfer(moving_prop,before_prop)
 	if action in ["passport","return_passport","cart_first","cart_second","load_first","load_second","pickup_first","pickup_second","take_first","take_second"]:
@@ -2159,6 +2194,9 @@ func _interact() -> void:
 		if not progress.cart_attached:
 			if _near(cart.global_position,1.60): _toggle_cart(true)
 			else: _notice("Acércate al carrito.")
+		return
+	if step in [1,2] and not _near_passport_window():
+		_notice("Acércate de frente a la ventanilla de migración.")
 		return
 	if (step==16 and not _can_board()) or (step!=16 and not _near(_target(),1.60)):
 		_notice("Acércate a una de las puertas traseras." if step==16 else "Acércate al objetivo marcado.")
@@ -2663,6 +2701,7 @@ func _physics_process(delta: float) -> void:
 		_position_marker()
 		marker_arrow.visible = not _near(_target(),1.60)
 	var near := _can_board() if progress.stage==16 else _near(_target(),1.60)
+	if progress.stage in [1,2]: near = _near_passport_window()
 	var actions := ["","Entregar pasaporte","Recoger pasaporte","","Recoger maleta","Recoger primera maleta","Cargar maleta en carrito","Recoger segunda maleta","Cargar maleta en carrito","","","Tomar primera maleta","Guardar en maletero","Tomar segunda maleta","Guardar en maletero","","Subir al taxi"]
 	var action: String = actions[progress.stage]
 	if progress.stage==4:
