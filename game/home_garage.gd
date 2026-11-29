@@ -172,7 +172,6 @@ var kitchen_tap: Node3D
 var tap_water: MeshInstance3D
 var furniture_nodes: Dictionary = {}
 var preview: Node3D
-var marker: Node3D
 var exterior_label: Label3D
 var carried_view: Node3D
 var waypoint: Node3D
@@ -745,12 +744,6 @@ func _build_interior() -> void:
 		entry_fill.omni_attenuation = .90
 		entry_fill.set_meta("no_home_shadow",true)
 		_register_room_light("sala",entry_fill)
-	marker = Node3D.new()
-	interior.add_child(marker)
-	marker.position = BENCH+Vector3.UP*2.35
-	business._box(marker,Vector3(0,.18,0),Vector3(.13,.42,.13),Color("#79df81"))
-	var arrow: MeshInstance3D = business._box(marker,Vector3(0,-.07,0),Vector3(.28,.28,.12),Color("#79df81"))
-	arrow.rotation.z = PI*.25
 	preview = Node3D.new()
 	interior.add_child(preview)
 	preview.position = BENCH
@@ -4394,8 +4387,6 @@ func tick(delta: float) -> void:
 		market_buyer.queue_free()
 		market_buyer = null
 	if not game.ambient_city_suspended(): tick_ambient_traffic(delta)
-	marker.position.y = 2.35+sin(Time.get_ticks_msec()*.003)*.12
-	marker.visible = inside and _wheel_pending()
 	_tick_home_paint(delta)
 	_tick_paint_order(delta)
 	if waypoint!=null:
@@ -4433,7 +4424,6 @@ func _install_reward_wheel() -> void:
 	state.wheel_tutorial = true
 	_refresh_preview()
 	_refresh_carried()
-	marker.hide()
 	waypoint_active = false
 	state.gps = {}
 	game.taxis.set_garage_destination(Vector3.ZERO,"")
