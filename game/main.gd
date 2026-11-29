@@ -33,6 +33,7 @@ var garage: HomeGarage
 const CarlosMission = preload("res://carlos_mission.gd")
 var carlos_mission: CarlosMission
 const DanielMission = preload("res://daniel_mission.gd")
+const HumanoidVisual = preload("res://daniel_humanoid.gd")
 var daniel_mission: DanielMission
 const ParkLeisure = preload("res://park_leisure.gd")
 var park_leisure: ParkLeisure
@@ -161,7 +162,7 @@ func _ready() -> void:
 	if fresh and not bool(get_tree().get_meta("mycity_new_story_initialized",false)):
 		get_tree().change_scene_to_file.call_deferred("res://airport.tscn")
 		return
-	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival")
+	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival") or args.has("--test-humans") or args.has("--test-daniel-inside") or args.has("--test-daniel-house")
 	print("MyCity HISTORIA: modo=", "adaptación" if adaptation_mode else "clásico", " | datos=",OS.get_user_data_dir())
 	mobile_mode = OS.has_feature("android") or OS.has_feature("ios") or args.has("--touch-controls")
 	if OS.has_feature("web"):
@@ -571,6 +572,10 @@ func _make_player() -> void:
 	cam.far = 320.0 if cuba_world != null else 800.0
 	arm.add_child(cam)
 	add_child(player)
+	if HumanoidVisual.available(HumanoidVisual.PLAYER_PATH):
+		var human := HumanoidVisual.new()
+		human.name = "ProtagonistHumanoid"
+		if not human.attach_player(avatar,limb_legs,limb_arms): human.free()
 	player.position = spawn_position
 	arm.add_excluded_object(player.get_rid())
 	if van != null:
