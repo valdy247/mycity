@@ -62,7 +62,7 @@ func _process(delta: float) -> void:
 			if child.is_in_group("mycity_humanoid_visuals") and bool(child.get("initialized")): ready_model = true
 		for child in person.get_children():
 			if child is Label3D and child.text=="Albertico": child.visible = ready_model
-	priority_actor = bool(person.get("story_character")) or style==915
+	priority_actor = bool(person.get("story_character")) or style in [810,915]
 	if is_instance_valid(visual):
 		if (distance>52.0 or not person.is_visible_in_tree()) and not priority_actor and not person.has_meta("incident_role"):
 			# Unload the realistic mesh without showing the hidden motion rig.
@@ -115,10 +115,10 @@ func _process(delta: float) -> void:
 	var adapter: Variant = load(script_path)
 	if adapter==null: failed = true; return
 	var female := bool(person.get("female"))
-	var names: Array[String] = ["female_01","female_17"] if female else ["male_02","male_16","worker"]
-	if style in [414,933]: names = ["driver","male_16"]
-	elif style==813: names = ["male_16","male_02"]
-	elif String(person.get("social_context"))=="worker": names = ["worker","male_02"]
+	var names := PackedStringArray(["female_01","female_17"]) if female else PackedStringArray(["male_02","male_16","worker"])
+	if style in [414,933]: names = PackedStringArray(["driver","male_16"])
+	elif style==813: names = PackedStringArray(["male_16","male_02"])
+	elif String(person.get("social_context"))=="worker": names = PackedStringArray(["worker","male_02"])
 	var path := ""
 	if style==810:
 		path = "res://characters/local/albertico.glb"
