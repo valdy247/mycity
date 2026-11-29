@@ -26,7 +26,7 @@ const CAN_CAPACITY := 300
 const WASTE_CAPACITY := 10
 const TRASH_POS := Vector3(4.9,0,5.20)
 const RENTAL_TRASH_POS := Vector3(-6.37,0,1.92)
-const RENTAL_FIXED_LAYOUT := {"sofa":[-4.1,0,2.35],"mesa":[-3.55,0,-.85],"cama":[-4.5,0,-4.1],"armario":[-1.7,0,-5.0]}
+const RENTAL_FIXED_LAYOUT := {"sofa":[-4.1,0,2.35],"mesa":[-3.55,0,-.85],"cama":[-4.5,0,-4.75],"armario":[-1.7,0,-5.50]}
 var empty_cans: Dictionary = {}
 var waste_root: Node3D
 var waste_bag: Node3D
@@ -901,13 +901,18 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 			_rental_part(root,Vector3(0,.20,.26),Vector3(.86,.17,.045),dark)
 
 func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> void:
-	# The house interior is a separate scene volume. A luminous frosted
-	# jalousie creates believable daylight without exposing the city below.
+	# The interior is a separate volume: keep the solid wall and the existing
+	# paint collision, and mount a shallow frosted jalousie on its surface.
 	var root := _rental_root(parent,at,angle)
-	_rental_part(root,Vector3.ZERO,Vector3(width+.14,1.28,.11),Color("#b8ae92"))
-	var pane := _rental_part(root,Vector3(0,0,.068),Vector3(width,1.13,.045),Color("#b9cbd0"))
+	var frame := Color("#aeb5ad")
+	var dark := Color("#596866")
+	var glass := Color("#c3d6d7")
+	# The back of the frame meets the wall face, not a floating wooden block.
+	_rental_part(root,Vector3(0,0,-.010),Vector3(width+.12,1.25,.065),frame)
+	var pane := _rental_part(root,Vector3(0,0,.036),Vector3(width-.045,1.13,.025),glass)
 	var daylight := StandardMaterial3D.new()
-	daylight.albedo_color = Color("#c8d6d7")
+	daylight.albedo_color = glass
+	daylight.roughness = .31
 	daylight.emission_enabled = true
 	daylight.emission = Color("#a1bcc3")
 	daylight.emission_energy_multiplier = .38
@@ -917,28 +922,48 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 	var window_open := bool(saved.get("window",false))
 	var curtains_open := bool(saved.get("curtain",true))
 	var slats: Array[Node3D] = []
+	var slat_mat := StandardMaterial3D.new()
+	slat_mat.albedo_color = Color("#b8cdce")
+	slat_mat.roughness = .36
+	slat_mat.metallic = .08
 	for i in range(8):
-		var slat := _rental_part(root,Vector3(0,-.49+float(i)*.14,.112),Vector3(width,.115,.047),Color("#b5c5c3"))
-		slat.rotation.x = -1.22 if window_open else -.30
-		slats.append(slat)
+		for side in [-1.0,1.0]:
+			var blade := _rental_part(root,Vector3(float(side)*width*.25,-.49+float(i)*.14,.085),Vector3(width*.5-.045,.138,.018),glass)
+			blade.material_override = slat_mat
+			blade.rotation.x = -1.22 if window_open else -.30
+			slat_cast_off(blade)
+			slats.append(blade)
 	for x in [-width*.5,width*.5,0.0]:
-		_rental_part(root,Vector3(float(x),0,.14),Vector3(.042,1.17,.06),Color("#66797a"))
-	_rental_part(root,Vector3(0,-.66,.17),Vector3(width+.23,.065,.28),Color("#b9af98"))
-	_rental_part(root,Vector3(0,.74,.24),Vector3(width+.48,.045,.05),Color("#78634f"))
-	var curtains: Array[Node3D] = []
+		_rental_part(root,Vector3(float(x),0,.065),Vector3(.037,1.20,.065),dark)
+	for y in [-.595,.595]:
+		_rental_part(root,Vector3(0,float(y),.065),Vector3(width+.04,.037,.065),dark)
+	# Thin sill, anchored at its back edge; curtains stop above the sill.
+	_rental_part(root,Vector3(0,-.635,.035),Vector3(width+.16,.045,.15),Color("#b9af98"))
+	var rod := _rental_cylinder(root,Vector3(0,.705,.175),.014,width+.24,dark)
+	rod.rotation.z = PI*.5
 	for side in [-1.0,1.0]:
-		var curtain := _rental_root(root,Vector3(float(side)*width*.25,0,.22))
-		for k in range(9):
-			var fold := _rental_part(curtain,Vector3(-width*.25+width*.5*(float(k)+.5)/9.0,-.01,float(k%2)*.045),Vector3(width*.5/9.0+.018,1.46,.06),Color("#ded3bd").darkened(float(k%2)*.035))
-			fold.rotation.z = float(side)*.015
+		var x := float(side)*(width*.5+.07)
+		_rental_part(root,Vector3(x,.705,.000),Vector3(.045,.085,.050),dark)
+		_rental_part(root,Vector3(x,.705,.086),Vector3(.022,.025,.18),dark)
+		_rental_round(root,Vector3(x,.705,.175),Vector3(.050,.045,.045),dark)
+	var curtains: Array[Node3D] = []
+	var fabric := _natural_bed_material(Color("#d9d1bc"),true)
+	fabric.cull_mode = BaseMaterial3D.CULL_DISABLED
+	fabric.roughness = 1.0
+	fabric.uv1_scale = Vector3(2,3,1)
+	for side in [-1.0,1.0]:
+		var curtain := _rental_root(root,Vector3(float(side)*width*.25,0,.175))
+		_make_window_fabric(curtain,width*.5+.025,fabric)
+		for i in range(5):
+			var loop_x := (float(i)/4.0-.5)*(width*.5-.025)
+			var loop := _rental_cylinder(curtain,Vector3(loop_x,.687,0),.018,.024,dark)
+			loop.rotation.z = PI*.5
 		curtain.scale.x = .30 if curtains_open else 1.0
 		curtain.position.x = float(side)*width*(.45 if curtains_open else .25)
 		curtains.append(curtain)
-	# Window light is a stationary source facing into the room. It does not
-	# depend on the room occupied by the player or on the camera direction.
 	var window_light := SpotLight3D.new()
 	root.add_child(window_light)
-	window_light.position = Vector3(0,.12,.32)
+	window_light.position = Vector3(0,.12,.25)
 	window_light.rotation = Vector3(-.20,PI,0)
 	window_light.spot_range = 7.2
 	window_light.spot_angle = 62.0
@@ -950,6 +975,46 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 	window_light.shadow_normal_bias = .6
 	window_light.hide()
 	home_windows.append({"root":root,"width":width,"slats":slats,"curtains":curtains,"window":window_open,"curtain":curtains_open,"id":window_id,"pane_material":daylight,"room":_home_room_at(at),"daylight_source":window_light})
+
+func slat_cast_off(part: MeshInstance3D) -> void:
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func _make_window_fabric(parent: Node3D,width: float,mat: Material) -> void:
+	# One continuous cloth surface, with rounded vertical folds, a soft hem
+	# and tiny natural variation rather than separate rectangular planks.
+	var columns := 64
+	var rows := 18
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var points := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	for j in range(rows+1):
+		var v := float(j)/float(rows)
+		for i in range(columns+1):
+			var u := float(i)/float(columns)
+			var wave := TAU*u*5.0+.14*sin(v*4.0+u*5.0)
+			var depth := sin(wave)*(.024+.017*v)+.010*sin(u*TAU*2.0+v*4.0)
+			var hem := .025*sin(u*TAU*5.0)*pow(v,5.0)
+			var x := (u-.5)*width*(.95+.05*v)
+			var y := lerpf(.661,-.565,v)+hem
+			points.append(Vector3(x,y,depth))
+			uvs.append(Vector2(u,v))
+	for j in range(rows):
+		for i in range(columns):
+			var a := j*(columns+1)+i
+			var b := a+1
+			var c := a+columns+1
+			var d := c+1
+			for idx in [a,b,c,b,d,c]:
+				st.set_uv(uvs[idx])
+				st.add_vertex(points[idx])
+	st.index()
+	st.generate_normals()
+	var cloth := MeshInstance3D.new()
+	cloth.mesh = st.commit()
+	cloth.material_override = mat
+	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(cloth)
 
 func _rental_fixture(parent: Node3D,at: Vector3) -> void:
 	_rental_cylinder(parent,at+Vector3.UP*.08,.13,.07,Color("#aaa38e"))
@@ -1132,12 +1197,12 @@ func _decorate_rental_home() -> void:
 	decor.name = "RentalHomeDetails"
 	var trim := Color("#948775")
 	# Skirting and ceiling coves stay outside the paint and floor-mark surfaces.
-	for x in [-6.76,6.76]:
+	for x in [-6.773,6.773]:
 		_rental_part(decor,Vector3(float(x),.077,0),Vector3(.055,.15,11.6),trim)
 		_rental_part(decor,Vector3(float(x),2.93,0),Vector3(.07,.07,11.6),Color("#d2c8b3"))
-	_rental_part(decor,Vector3(0,.077,-5.76),Vector3(13.6,.15,.055),trim)
+	_rental_part(decor,Vector3(0,.077,-5.773),Vector3(13.6,.15,.055),trim)
 	for seg in [Vector2(-4.01,5.42),Vector2(3.23,6.72)]:
-		_rental_part(decor,Vector3(seg.x,.077,5.76),Vector3(seg.y,.15,.055),trim)
+		_rental_part(decor,Vector3(seg.x,.077,5.773),Vector3(seg.y,.15,.055),trim)
 	_rental_part(decor,Vector3(0,2.93,-5.76),Vector3(13.6,.07,.07),Color("#d2c8b3"))
 	_rental_part(decor,Vector3(0,2.93,5.76),Vector3(13.6,.07,.07),Color("#d2c8b3"))
 	# The original doorway and suitcase drop point remain unobstructed.
@@ -1220,7 +1285,7 @@ func _decorate_rental_home() -> void:
 	for i in range(4):
 		_rental_part(tv,Vector3(.24,.87+float(i)*.021,.24),Vector3(.07,.008,.01),Color("#242a28"))
 	# Bedside shelf and small lamp do not alter the movable bed.
-	var bedside := _rental_root(decor,Vector3(-6.40,0,-4.60))
+	var bedside := _rental_root(decor,Vector3(-6.50,0,-5.45))
 	_solid(bedside,Vector3(0,.31,0),Vector3(.54,.62,.46),Color("#82694e"))
 	# A real hollow drawer, with a moving front and a bottom.
 	var bedside_body: Node3D = bedside.get_child(0)
