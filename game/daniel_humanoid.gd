@@ -10,6 +10,7 @@ static var last_error := ""
 
 var person: Node3D
 var model: Node3D
+var model_mount: Node3D
 var rig: Skeleton3D
 var old_meshes: Array[GeometryInstance3D] = []
 var baseline: Dictionary = {}
@@ -103,7 +104,9 @@ func attach_to(actor: Node3D) -> bool:
 	# attach_to is called before this adapter is parented; model transforms
 	# are relative to the existing actor once the adapter is in the tree.
 	actor.add_child(self)
-	add_child(model)
+	model_mount = Node3D.new()
+	add_child(model_mount)
+	model_mount.add_child(model)
 	var rigs := model.find_children("*","Skeleton3D",true,false)
 	if model is Skeleton3D: rigs.push_front(model)
 	if rigs.is_empty():
@@ -118,9 +121,15 @@ func attach_to(actor: Node3D) -> bool:
 	# to the original 1.83 m proxy. Preserve existing actor scale changes.
 	var bounds := AABB()
 	var first := true
+	var meshes: Array[MeshInstance3D] = []
 	for item in model.find_children("*","MeshInstance3D",true,false):
 		var mesh_node := item as MeshInstance3D
 		if mesh_node.mesh==null: continue
+		meshes.append(mesh_node)
+		# Explicitly link the imported skin to its actual skeleton. A missing
+		# skeleton path leaves the GLB in its tiny unskinned bind geometry.
+		if mesh_node.skin!=null and not is_instance_valid(mesh_node.get_node_or_null(mesh_node.skeleton)):
+			mesh_node.skeleton = mesh_node.get_path_to(rig)
 		var box: AABB = (global_transform.affine_inverse()*mesh_node.global_transform)*mesh_node.get_aabb()
 		if box.size.length_squared()<.000001: continue
 		bounds = box if first else bounds.merge(box)
@@ -136,22 +145,47 @@ func attach_to(actor: Node3D) -> bool:
 			if indices.x>=0 or indices.y>=0:
 				blink_meshes.append(mesh_node)
 				blink_indices.append(indices)
-	print("MyCity Daniel HD: límites del modelo=",bounds," | mallas=",model.find_children("*","MeshInstance3D",true,false).size())
-	if first or not bounds.size.is_finite() or bounds.size.y<.0001:
-		_abort("malla sin dimensiones válidas")
-		return false
-	var factor := 1.82/bounds.size.y
-	model.scale *= factor
-	model.position.y -= bounds.position.y*factor
-	model.position.x -= bounds.get_center().x*factor
-	model.position.z -= bounds.get_center().z*factor
-	# Detect facing using toes so the model follows Person's +Z convention.
+	# The imported mesh AABB is in bind coordinates (the Rocketbox GLB
+	# has a centimetre-scaled mesh), not its skinned standing height.
+	# Use the skeleton in actor coordinates and a dedicated normalization
+	# parent so we do not multiply the original GLB root translation.
+	rig.force_update_all_bone_transforms()
+	var head := _bone("Head")
+	var hips := _bone("Hips")
 	var foot := _bone("LeftFoot")
+	var other_foot := _bone("RightFoot")
+	if head<0 or hips<0 or foot<0 or other_foot<0:
+		_abort("faltan referencias de escala del esqueleto")
+		return false
+	var head_at := _joint_at(head)
+	var hips_at := _joint_at(hips)
+	var feet_at := (_joint_at(foot)+_joint_at(other_foot))*.5
+	var span := head_at.y-feet_at.y
+	print("MyCity Daniel HD: malla bind=",bounds," | cabeza=",head_at," | cadera=",hips_at," | pies=",feet_at," | tramo=",span)
+	if not is_finite(span) or span<=.00001:
+		_abort("altura de esqueleto inválida")
+		return false
+	# Approximate crown and sole from anatomical landmarks. Typical head
+	# joint to ankle spans 82% of total standing height.
+	var height := span/.82
+	var base_y := feet_at.y-height*.045
+	var factor := 1.82/height
+	# Facing is determined before scaling. Rotate the entire mount, then
+	# translate the rotated feet/hips anchor rather than the imported root.
+	var facing := 0.0
 	var toe := _bone("LeftToeBase")
-	if foot>=0 and toe>=0:
-		var difference := rig.get_bone_global_pose(toe).origin-rig.get_bone_global_pose(foot).origin
-		var forward: Vector3 = (global_basis.inverse()*rig.global_basis)*difference
-		if forward.z<-.01: model.rotate_y(PI)
+	if toe>=0:
+		var forward := _joint_at(toe)-_joint_at(foot)
+		if forward.z<-.00001: facing = PI
+	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
+	var anchor := Vector3(hips_at.x,base_y,hips_at.z)
+	model_mount.transform = Transform3D(orientation,-(orientation*anchor))
+	# A tiny bind-space AABB can cull the animated body. Use a modest
+	# actor-space box transformed into each mesh's local coordinates.
+	for mesh_node in meshes:
+		var relative := global_transform.affine_inverse()*mesh_node.global_transform
+		mesh_node.custom_aabb = relative.affine_inverse()*AABB(Vector3(-.85,-.35,-.85),Vector3(1.7,2.65,1.7))
+	print("MyCity Daniel HD: escala normalizada=",factor," | altura estimada=",height," | cabeza final=",_joint_at(head)," | pies finales=",_joint_at(foot))
 	# Derive left/right from the actual rest positions, not exporter naming.
 	var left_hip := _bone("LeftUpLeg")
 	var right_hip := _bone("RightUpLeg")
@@ -182,6 +216,9 @@ func attach_to(actor: Node3D) -> bool:
 	_update_pose()
 	print("MyCity Daniel HD: humanoid activo, huesos=",rig.get_bone_count(),", mallas faciales=",blink_meshes.size())
 	return true
+
+func _joint_at(index: int) -> Vector3:
+	return to_local(rig.to_global(rig.get_bone_global_pose(index).origin))
 
 func _abort(reason: String) -> void:
 	print("MyCity Daniel HD: respaldo procedural: ",reason)
