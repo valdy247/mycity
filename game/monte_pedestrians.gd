@@ -32,6 +32,11 @@ var home_destinations: Array = []
 var commerce_destinations: Array = []
 var life
 const MAX_PROFILES := 180
+const LOCAL_WALKER_LIMIT := 6
+var local_walkers: Array = []
+var local_clock := 0.0
+var local_serial := 40000
+var local_report_clock := 0.0
 
 func setup(city: World,bus_service: UrbanBuses,city_life = null) -> void:
 	life = city_life
@@ -684,6 +689,8 @@ func _populate() -> void:
 	if walkers.size()>=MAX_WALKERS: return
 	var candidates := _near_ids(at,100.0)
 	candidates.shuffle()
+	# Prioritize the streets visible to the player before the wider district.
+	candidates.sort_custom(func(a,b): return graph.get_point_position(int(a)).distance_squared_to(at)<graph.get_point_position(int(b)).distance_squared_to(at))
 	var added := 0
 	var attempts := 0
 	var scanned := 0
@@ -786,6 +793,7 @@ func yield_to_runner(runner: Person,target: Vector3) -> void:
 			if moved: break
 
 func tick(delta: float) -> void:
+	_tick_local_population(delta)
 	# Keep monotonic elapsed time, initialized from the saved city clock.
 	if life!=null and life.state.has("day"):
 		resident_clock = Residents.now(life.state)
@@ -963,3 +971,112 @@ func tick(delta: float) -> void:
 		agent["blocked_time"] = 0.0
 		if person.walk_to(p,actor_dt,crossing_speed):
 			agent.index = index+1
+
+
+# Small, independently checked local sidewalk paths keep streets populated
+# during the distributed city graph build. Never create fake human meshes,
+# move narrative actors, or use the carriageway as a spawn point.
+func _local_has_model(person: Node3D) -> bool:
+	for child in person.get_children():
+		if child.is_in_group("mycity_humanoid_visuals") and bool(child.get("initialized")): return true
+	return false
+
+func _tick_local_population(delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera==null or camera.global_position.y>70.0 or world.get_parent().ambient_city_suspended(): return
+	var focus := camera.global_position
+	local_clock += delta
+	if local_clock<.16: return
+	var dt := minf(local_clock,.30)
+	local_clock = 0.0
+	var normal_near := 0
+	for agent in walkers:
+		var actor: Node3D = agent.node
+		if is_instance_valid(actor) and actor.is_visible_in_tree() and actor.global_position.distance_to(focus)<38.0 and _local_has_model(actor):
+			normal_near += 1
+	for i in range(local_walkers.size()-1,-1,-1):
+		var entry: Dictionary = local_walkers[i]
+		var person: Person = entry.node
+		if not is_instance_valid(person):
+			local_walkers.remove_at(i)
+			continue
+		var distance := person.global_position.distance_to(focus)
+		if distance>62.0 or (distance>27.0 and normal_near+local_walkers.size()>LOCAL_WALKER_LIMIT):
+			person.queue_free()
+			local_walkers.remove_at(i)
+			continue
+		if person.conversation_active(dt): continue
+		if float(entry.pause)>0.0:
+			entry.pause = maxf(0.0,float(entry.pause)-dt)
+			person.animate(dt,false)
+			continue
+		var target: Vector3 = entry.b if bool(entry.forward) else entry.a
+		var next := person.global_position.move_toward(target,1.10*dt)
+		if _road_point(next) or not world.pedestrian_space_clear(person,next) or not world.pedestrian_segment_clear(person.global_position,next):
+			person.animate(dt,false)
+			entry.pause = 1.0
+			entry.forward = not bool(entry.forward)
+			continue
+		if person.walk_to(target,dt,1.10):
+			entry.forward = not bool(entry.forward)
+			entry.pause = 2.0+float(posmod(person.style_id,4))
+	local_report_clock += dt
+	if local_report_clock>=5.0:
+		local_report_clock = 0.0
+		var real_count := 0
+		for entry in local_walkers:
+			if is_instance_valid(entry.node) and _local_has_model(entry.node): real_count += 1
+		print("MyCity PEATONES | red=",initialized," | normales=",walkers.size()," | locales=",local_walkers.size()," | modelos locales=",real_count," | normales visibles cerca=",normal_near)
+	if normal_near+local_walkers.size()>=LOCAL_WALKER_LIMIT: return
+	_spawn_local_walker(focus)
+
+func _spawn_local_walker(focus: Vector3) -> void:
+	var candidates: Array = []
+	for edge in world.geography.roads_near(focus,44.0):
+		if not bool(edge.driveable): continue
+		var a: Vector3 = edge.a
+		var b: Vector3 = edge.b
+		var length := a.distance_to(b)
+		if length<3.4: continue
+		var direction := (b-a).normalized()
+		var right := Vector3(-direction.z,0,direction.x)
+		var along := clampf((focus-a).dot(direction),1.7,length-1.7)
+		for side in [-1.0,1.0]:
+			for shift in [0.0,-5.0,5.0,-10.0,10.0]:
+				var at := clampf(along+float(shift),1.7,length-1.7)
+				for offset in [1.05,1.65,.70,2.15]:
+					var p := a+direction*at+right*float(side)*(float(edge.width)*.5+float(offset))
+					var distance := p.distance_to(focus)
+					if distance<7.0 or distance>36.0: continue
+					candidates.append({"p":p,"direction":direction,"distance":distance,"run":minf(3.2,minf(at,length-at))})
+	candidates.sort_custom(func(a,b): return float(a.distance)<float(b.distance))
+	var scanned := 0
+	for candidate in candidates:
+		scanned += 1
+		if scanned>40: break
+		var p: Vector3 = candidate.p
+		var crowded := false
+		for entry in local_walkers:
+			if is_instance_valid(entry.node) and entry.node.global_position.distance_to(p)<5.0:
+				crowded = true
+				break
+		if crowded or not world.pedestrian_space_clear(null,p,1.2,false) or _road_point(p): continue
+		var direction: Vector3 = candidate.direction
+		var run: float = candidate.run
+		var ga := _ground(p-direction*run)
+		var gb := _ground(p+direction*run)
+		var gp := _ground(p)
+		if ga.is_empty() or gb.is_empty() or gp.is_empty(): continue
+		var a: Vector3 = ga.p
+		var b: Vector3 = gb.p
+		var center: Vector3 = gp.p
+		if _road_point(a) or _road_point(b) or _road_point(a.lerp(b,.5)): continue
+		if not _clear(a,b) or not world.pedestrian_segment_clear(a,b): continue
+		local_serial += 1
+		var person := Person.new()
+		add_child(person)
+		person.setup(local_serial,false,true)
+		person.global_position = center
+		person.rotation.y = atan2(direction.x,direction.z)
+		local_walkers.append({"node":person,"a":a,"b":b,"forward":true,"pause":0.0})
+		return
