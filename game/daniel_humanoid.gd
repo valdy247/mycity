@@ -9,6 +9,18 @@ const FAR_DISTANCE := 21.0
 const SAMPLE_INTERVAL := 1.0/30.0
 # 0 = native skinning, 1 = static diagnostic, 2 = original low-poly baseline.
 var render_mode := 0
+static var airport_scenes: Dictionary = {}
+static var airport_bone_maps: Dictionary = {}
+var airport_role := false
+var airport_priority := false
+var airport_delay := 0
+var face_head := -1
+var face_rest := Quaternion.IDENTITY
+var face_yaw := 0.0
+var face_pitch := 0.0
+var mouth_meshes: Array[MeshInstance3D] = []
+var mouth_indices: Array[int] = []
+var speech_strength := 0.0
 
 var person: Node3D
 var model: Node3D
@@ -45,6 +57,12 @@ func attach_to(actor: Node3D) -> bool:
 
 func attach_player(actor: Node3D,leg_pivots: Array[Node3D],arm_pivots: Array[Node3D]) -> bool:
 	return _attach(actor,PLAYER_PATH,leg_pivots,[],arm_pivots,true)
+
+func attach_airport(actor: Node3D,path: String,priority: bool,delay_frames: int) -> bool:
+	airport_role = true
+	airport_priority = priority
+	airport_delay = delay_frames
+	return _attach(actor,path,actor.get("limbs"),actor.get("knees"),actor.get("arms"),false)
 
 func _attach(actor: Node3D,path: String,leg_pivots: Array,knee_pivots: Array,arm_pivots: Array,is_player: bool) -> bool:
 	if not available(path): return false
@@ -99,16 +117,67 @@ func _read_humanoid(data: Dictionary) -> void:
 		var i := int(newer[name].get("node",-1))
 		if i>=0 and i<nodes.size(): human_names[name] = String(nodes[i].get("name",""))
 
+static func _own_children(scene_root: Node,node: Node) -> void:
+	for child in node.get_children():
+		child.owner = scene_root
+		_own_children(scene_root,child)
+
+func _optimize_airport_textures(scene_root: Node3D) -> void:
+	# Each source model is packed only once. Share its materials and textures
+	# among instances, and cap crowd texture resolution for integrated GPUs.
+	var seen: Dictionary = {}
+	var resized: Dictionary = {}
+	for item in scene_root.find_children("*","MeshInstance3D",true,false):
+		var mesh := item as MeshInstance3D
+		if mesh.mesh==null: continue
+		for i in range(mesh.mesh.get_surface_count()):
+			var material := mesh.get_active_material(i) as StandardMaterial3D
+			if material==null or seen.has(material.get_instance_id()): continue
+			seen[material.get_instance_id()] = true
+			for property in ["albedo_texture","normal_texture","roughness_texture","metallic_texture","ao_texture"]:
+				var texture: Texture2D = material.get(property)
+				if texture==null: continue
+				var id := texture.get_instance_id()
+				if resized.has(id):
+					material.set(property,resized[id])
+					continue
+				if maxi(texture.get_width(),texture.get_height())<=1024: continue
+				var img := texture.get_image()
+				if img==null or img.is_empty(): continue
+				if img.is_compressed() and img.decompress()!=OK: continue
+				var factor := 1024.0/float(maxi(img.get_width(),img.get_height()))
+				img.resize(maxi(1,roundi(img.get_width()*factor)),maxi(1,roundi(img.get_height()*factor)),Image.INTERPOLATE_LANCZOS)
+				img.generate_mipmaps()
+				var smaller := ImageTexture.create_from_image(img)
+				resized[id] = smaller
+				material.set(property,smaller)
+
 func _initialize_model() -> void:
 	if not is_inside_tree(): return
-	var doc := GLTFDocument.new()
-	var gltf := GLTFState.new()
-	var error := doc.append_from_file(ProjectSettings.globalize_path(source_path),gltf)
-	if error!=OK:
-		_abort("GLB error "+str(error))
-		return
-	_read_humanoid(gltf.json)
-	model = doc.generate_scene(gltf) as Node3D
+	if airport_role:
+		for i in range(airport_delay):
+			await get_tree().process_frame
+			if not is_inside_tree(): return
+	if airport_role and airport_scenes.has(source_path):
+		var packed: PackedScene = airport_scenes[source_path]
+		model = packed.instantiate() as Node3D
+		human_names = airport_bone_maps[source_path]
+	else:
+		var doc := GLTFDocument.new()
+		var gltf := GLTFState.new()
+		var error := doc.append_from_file(ProjectSettings.globalize_path(source_path),gltf)
+		if error!=OK:
+			_abort("GLB error "+str(error))
+			return
+		_read_humanoid(gltf.json)
+		model = doc.generate_scene(gltf) as Node3D
+		if model!=null and airport_role:
+			_optimize_airport_textures(model)
+			_own_children(model,model)
+			var packed := PackedScene.new()
+			if packed.pack(model)==OK:
+				airport_scenes[source_path] = packed
+				airport_bone_maps[source_path] = human_names.duplicate()
 	if model==null:
 		_abort("no se generó escena")
 		return
@@ -138,6 +207,10 @@ func _initialize_model() -> void:
 			var indices := Vector2i(-1,-1)
 			for i in range(array_mesh.get_blend_shape_count()):
 				var name := String(array_mesh.get_blend_shape_name(i)).to_lower()
+				if name=="jawopen" or name.ends_with("jawopen") or name=="viseme_aa":
+					if airport_priority and not mouth_meshes.has(mesh):
+						mouth_meshes.append(mesh)
+						mouth_indices.append(i)
 				if name=="eyeblinkleft": indices.x = i
 				elif name=="eyeblinkright": indices.y = i
 			if indices.x>=0 or indices.y>=0:
@@ -205,7 +278,7 @@ func _initialize_model() -> void:
 	# Imported VRM avatars often have a T-pose. Calibrate the actual
 	# shoulder-to-elbow vector before recording the animation baseline.
 	# Daniel is already relaxed, so do not alter his authored pose.
-	if player_role:
+	if player_role or airport_role:
 		for i in range(2): _relax_arm(i)
 		rig.force_update_all_bone_transforms()
 	for key in bone_ids:
@@ -213,8 +286,10 @@ func _initialize_model() -> void:
 		baseline[index] = rig.get_bone_pose_rotation(index)
 		var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
 		bone_axes[index] = [basis.inverse()*Vector3.RIGHT,basis.inverse()*Vector3.BACK]
-	if player_role:
-		print("MyCity humano: mapa protagonista=",bone_ids)
+	face_head = _bone("Head")
+	if face_head>=0: face_rest = rig.get_bone_pose_rotation(face_head)
+	if player_role or airport_role:
+		print("MyCity humano: mapa articulaciones=",bone_ids)
 		# Let the render skeleton receive the calibrated rest pose before
 		# baking. Keep the original proxy visible until then.
 		await get_tree().process_frame
@@ -307,24 +382,45 @@ func _update_baked() -> void:
 			var material := mesh.get_active_material(j)
 			if material!=null: copies[i].set_surface_override_material(j,material)
 
+func set_airport_face(yaw: float,pitch: float,strength: float) -> void:
+	face_yaw = yaw
+	face_pitch = pitch
+	speech_strength = strength
+
+func _apply_airport_face() -> void:
+	if face_head>=0:
+		var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(face_head).basis).orthonormalized()
+		# Apply small head movements relative to the original face pose.
+		var x := (basis.inverse()*Vector3.RIGHT).normalized()
+		var y := (basis.inverse()*Vector3.UP).normalized()
+		rig.set_bone_pose_rotation(face_head,face_rest*Quaternion(y,face_yaw)*Quaternion(x,face_pitch))
+	for i in range(mouth_meshes.size()):
+		mouth_meshes[i].set_blend_shape_value(mouth_indices[i],speech_strength*.55)
+
 func _process(delta: float) -> void:
 	if not initialized or not is_instance_valid(person) or not person.is_visible_in_tree(): return
 	var camera := get_viewport().get_camera_3d()
+	var distance := 0.0
 	if camera!=null and not player_role:
-		var distance := camera.global_position.distance_to(person.global_position)
-		var near := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
-		if near!=detail_visible: _set_detail(near)
+		distance = camera.global_position.distance_to(person.global_position)
+		if not airport_role:
+			var near := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
+			if near!=detail_visible: _set_detail(near)
 	if not detail_visible or render_mode==2: return
 	# Original facial blink code can re-enable a proxy eye. Keep proxy hidden.
 	for mesh in old_meshes:
 		if is_instance_valid(mesh) and mesh.visible: mesh.hide()
 	if render_mode==1: return
 	sample_clock += delta
-	if sample_clock<SAMPLE_INTERVAL: return
+	var interval := SAMPLE_INTERVAL
+	if airport_role and not airport_priority: interval = 1.0/20.0 if distance<10.0 else (1.0/10.0 if distance<22.0 else 1.0/4.0)
+	if sample_clock<interval: return
+	var step := sample_clock
 	sample_clock = 0.0
 	_sample_pose()
+	if airport_priority: _apply_airport_face()
 	var previous := blink_clock
-	blink_clock = fposmod(blink_clock+SAMPLE_INTERVAL,4.4)
+	blink_clock = fposmod(blink_clock+step,4.4)
 	if blink_clock<.16 or previous<.16:
 		var blink := sin(PI*blink_clock/.16) if blink_clock<.16 else 0.0
 		for i in range(blink_meshes.size()):
