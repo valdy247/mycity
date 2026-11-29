@@ -11,6 +11,8 @@ const SAMPLE_INTERVAL := 1.0/30.0
 var render_mode := 0
 static var airport_scenes: Dictionary = {}
 static var airport_bone_maps: Dictionary = {}
+# Cache actual standing skin bounds, never the unskinned bind-box.
+static var airport_pose_bounds: Dictionary = {}
 var airport_role := false
 var airport_priority := false
 var airport_delay := 0
@@ -231,10 +233,13 @@ func _initialize_model() -> void:
 	model_mount.add_child(snapshot)
 	var bounds := AABB()
 	var first := true
+	var measure_airport := airport_role and not airport_pose_bounds.has(source_path)
+	var measured_skin := false
 	for mesh in sources:
 		var baked: ArrayMesh
-		if not airport_role and mesh.get_skin_reference()!=null:
+		if (not airport_role or measure_airport) and mesh.get_skin_reference()!=null:
 			baked = mesh.bake_mesh_from_current_skeleton_pose()
+			if baked!=null: measured_skin = true
 		var geometry: Mesh = baked if baked!=null else mesh.mesh
 		# Cull against the real skinned local bounds, not the bind pose.
 		var posed_box := geometry.get_aabb()
@@ -256,6 +261,13 @@ func _initialize_model() -> void:
 				var material := mesh.get_active_material(i)
 				if material!=null: copy.set_surface_override_material(i,material)
 			copies.append(copy)
+	if airport_role:
+		if airport_pose_bounds.has(source_path):
+			bounds = airport_pose_bounds[source_path]
+			measured_skin = true
+			first = false
+		elif measured_skin and not first:
+			airport_pose_bounds[source_path] = bounds
 	if first or bounds.size.y<=.000001:
 		_abort("sin geometría")
 		return
@@ -267,7 +279,7 @@ func _initialize_model() -> void:
 		if direction.z<0.0: facing = PI
 	var height := bounds.size.y
 	var anchor := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
-	if airport_role:
+	if airport_role and not measured_skin:
 		var head := _bone("Head")
 		var hips := _bone("Hips")
 		if head>=0 and hips>=0 and foot>=0:
@@ -279,6 +291,8 @@ func _initialize_model() -> void:
 				height = estimate
 				anchor = Vector3(hip_pos.x,foot_pos.y-height*.045,hip_pos.z)
 	var factor := 1.78/height
+	if airport_role:
+		print("MyCity aeropuerto suelo: ",source_path," | malla real=",measured_skin," | mínimo=",bounds.position.y," | altura=",height," | escala=",factor)
 	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
 	model_mount.transform = Transform3D(orientation,Vector3.UP*base_offset-orientation*anchor)
 	if airport_role:
@@ -318,6 +332,8 @@ func _initialize_model() -> void:
 		await get_tree().process_frame
 		if not is_inside_tree(): return
 		if not airport_role: _update_baked()
+	# Apply current seated/standing proxy pose before showing the human.
+	_sample_pose()
 	initialized = true
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
