@@ -49,7 +49,7 @@ var title_clock := 0.0
 var arrival_wait := 0.0
 var carry := -1
 var carry_walk_clock := 0.0
-const BAG_CARRY_POSITION := Vector3(.39,-.69,-.70)
+const BAG_CARRY_POSITION := Vector3(.42,-.69,-.72)
 const BAG_CARRY_ROTATION := Vector3(-.08,-.13,-.10)
 var dropped: Array = [false,false]
 var look := Vector2.ZERO
@@ -357,8 +357,9 @@ func _build_story_cab() -> void:
 		var bag := _suitcase(Color("#506a8b") if i==0 else Color("#76584a"))
 		bags.append(bag)
 		bag.reparent(cab,false)
-		bag.position = Vector3(-.28 if i==0 else .28,.61,-1.65)
-		bag.rotation.x = PI*.5
+		# Lie flat with the handle toward the open rear of the trunk.
+		bag.position = Vector3(-.28 if i==0 else .28,.74,-1.40)
+		bag.rotation.x = -PI*.5
 		if dropped[i]: _place_bag_home(i)
 
 func _make_bags_at_home() -> void:
@@ -542,12 +543,19 @@ func _place_bag_home(i: int) -> void:
 	# Reuse the existing HomeGarage interior, near the entrance, away from tools.
 	bag.global_position = Vector3(-2.15+float(i)*.55,110.03,4.35)
 	bag.rotation = Vector3.ZERO
+	bag.show()
 
 func _flat(a: Vector3,b: Vector3) -> float:
 	return Vector2(a.x,a.z).distance_to(Vector2(b.x,b.z))
 
 func _trunk() -> Vector3:
 	return cab.to_global(Vector3(0,0,-2.65))
+
+func _can_pick_bag() -> bool:
+	if not is_instance_valid(cab): return false
+	var at := cab.to_local(game.player.global_position)
+	# Only unload from behind the bumper, not through a rear fender.
+	return at.z<=-2.62 and absf(at.x)<1.35 and _flat(game.player.global_position,_trunk())<2.1
 
 func _house_near() -> bool:
 	return game.garage.rental_entry_near(game.player.global_position)
@@ -562,7 +570,7 @@ func _action() -> String:
 		return "[E] Salir a buscar la otra maleta" if game.player.global_position.distance_to(Vector3(-.7,110.86,5.25))<1.8 else "Vuelve a la puerta."
 	if carry>=0:
 		return "[E] Entrar en la casa alquilada" if _house_near() else "Lleva la maleta hasta la casa."
-	if _flat(game.player.global_position,_trunk())<2.1: return "[E] Recoger maleta del maletero"
+	if _can_pick_bag(): return "[E] Recoger maleta del maletero"
 	if _house_near(): return "[E] Entrar en la casa alquilada"
 	return "Acércate al maletero del taxi."
 
@@ -583,7 +591,7 @@ func interact() -> void:
 	if carry>=0:
 		if _house_near(): game.garage._enter()
 		return
-	if _flat(game.player.global_position,_trunk())>=2.1:
+	if not _can_pick_bag():
 		if _house_near(): game.garage._enter()
 		return
 	for i in range(2):
@@ -596,20 +604,49 @@ func _pick_up_bag(i: int) -> void:
 	carry = i
 	carry_walk_clock = 0.0
 	var bag := bags[i]
-	# Retain the trunk transform; the case travels into the carrying position.
-	bag.reparent(game.play_camera,true)
-	var tween := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tween.tween_property(bag,"position",BAG_CARRY_POSITION,.52)
-	tween.tween_property(bag,"rotation",BAG_CARRY_ROTATION,.52)
-	if dropped[1-i] and is_instance_valid(lid):
-		tween.tween_property(lid,"rotation:x",0.0,.30).set_delay(.52)
+	# Keep the case in taxi-local coordinates until it clears the rear lip.
+	# First lift flat, then slide backwards, then stand it upright.
+	var x := bag.position.x
+	var tween := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(bag,"position",Vector3(x,1.25,-1.40),.28)
+	tween.tween_property(bag,"position",Vector3(x,1.25,-2.90),.42)
+	tween.tween_property(bag,"rotation",Vector3.ZERO,.22)
 	await tween.finished
+	bag.reparent(game.play_camera,true)
+	bag.rotation = BAG_CARRY_ROTATION
+	_apply_safe_bag_pose(bag,BAG_CARRY_POSITION)
+	if dropped[1-i] and is_instance_valid(lid):
+		var close := create_tween()
+		close.tween_property(lid,"rotation:x",0.0,.30)
+		await close.finished
 	busy = false
+
+# Conservative taxi bounds expanded by the suitcase's enclosing sphere.
+# No new physics bodies, raycasts or allocations per frame.
+func _bag_clear_of_taxi(bag: Node3D,at: Vector3) -> bool:
+	if not is_instance_valid(cab) or game.garage.inside: return true
+	var camera: Camera3D = game.play_camera
+	var center := at+bag.basis*Vector3(0,.26,0)
+	var local_center := cab.to_local(camera.to_global(center))
+	var padded := AABB(Vector3(-1.37,-.40,-2.80),Vector3(2.74,2.90,5.60))
+	return not padded.has_point(local_center)
+
+func _apply_safe_bag_pose(bag: Node3D,desired: Vector3) -> void:
+	# Prefer the right hand, then the other side or a retracted pose.
+	# If there is no safe visible pose, hide only the carried visual until
+	# the player steps away. The carried item and mission remain intact.
+	for at in [desired,Vector3(-desired.x,desired.y,desired.z),Vector3(.38,-.76,-.36),Vector3(-.38,-.76,-.36)]:
+		if _bag_clear_of_taxi(bag,at):
+			bag.position = at
+			bag.show()
+			return
+	bag.hide()
 
 func _lower_bag(i: int) -> void:
 	busy = true
 	var bag := bags[i]
 	bag.reparent(self,true)
+	bag.show()
 	var target := Vector3(-2.15+float(i)*.55,110.03,4.35)
 	var tween := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(bag,"global_position",target,.48)
@@ -630,8 +667,8 @@ func _update_carried_bag(delta: float, walking: bool) -> void:
 	var sway := Vector3(sin(carry_walk_clock)*.018,absf(sin(carry_walk_clock))*.020,cos(carry_walk_clock)*.009) if walking else Vector3.ZERO
 	var tilt := Vector3(0,0,sin(carry_walk_clock)*.025) if walking else Vector3.ZERO
 	var blend := minf(delta*12.0,1.0)
-	bag.position = bag.position.lerp(BAG_CARRY_POSITION+sway,blend)
 	bag.rotation = bag.rotation.lerp(BAG_CARRY_ROTATION+tilt,blend)
+	_apply_safe_bag_pose(bag,BAG_CARRY_POSITION+sway)
 
 func _begin_fare() -> void:
 	if phase!="unload" or not dropped[0] or not dropped[1]: return
@@ -1067,11 +1104,10 @@ func _make_taxi_interior(root: Node3D,rear_door: Node3D,police: bool = false) ->
 		_box(panel,Vector3(inward*.052,0,-.50),Vector3(.025,.37,.92),vinyl)
 		_box(panel,Vector3(inward*.07,.21,-.50),Vector3(.05,.045,.92),cream)
 		_box(panel,Vector3(inward*.075,.07,-.50),Vector3(.06,.045,.28),cream)
-	# Rear-view mirror, sun strip, and small taxi sign on the dashboard.
+	# Rear-view mirror and small taxi sign; no exposed windshield sun strip.
 	_box(root,Vector3(0,1.53,.77),Vector3(.035,.15,.035),black)
 	_box(root,Vector3(0,1.46,.72),Vector3(.30,.10,.042),black)
 	_box(root,Vector3(0,1.46,.693),Vector3(.27,.077,.008),Color("#738c95"))
-	_box(root,Vector3(0,1.58,.895),Vector3(1.45,.09,.03),Color("#315b78"))
 	if not police:
 		_box(root,Vector3(-.04,1.185,.76),Vector3(.20,.075,.11),Color("#dfb43e"))
 		_label3(root,"TAXI",Vector3(-.04,1.185,.70),.0017,black).rotation.y = PI
