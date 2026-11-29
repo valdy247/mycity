@@ -345,7 +345,6 @@ func _enter() -> void:
 	_label("BEBIDAS",Vector3(3,1.75,2.7))
 	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
 	daniel_actor.rotation.y = 1.4
-	_label("Daniel",Vector3(-3,2.05,2.8))
 	if gathering=="Cumpleaños":
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
 		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
