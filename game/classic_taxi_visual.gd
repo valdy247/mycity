@@ -156,7 +156,7 @@ static func window_material(interactive: bool) -> StandardMaterial3D:
 	var key := "glass_clear" if interactive else "glass_dark"
 	if not mats.has(key):
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(.35,.49,.54,.13) if interactive else Color("#344b56")
+		m.albedo_color = Color(.43,.59,.64,.22) if interactive else Color("#344b56")
 		m.metallic = .13
 		m.roughness = .23
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -167,7 +167,7 @@ static func window_material(interactive: bool) -> StandardMaterial3D:
 static func framed_window(parent: Node3D,a: Vector3,b: Vector3,c: Vector3,d: Vector3,glass: Material,frame: Material) -> void:
 	surface_quad(parent,a,b,c,d,glass)
 	for pair in [[a,b],[b,c],[c,d],[d,a]]:
-		strip(parent,pair[0],pair[1],.032,frame)
+		strip(parent,pair[0],pair[1],.018,frame)
 
 static func wheel_arch(parent: Node3D,x: float,z: float,mat: Material) -> void:
 	# Thin rolled chrome around the actual wheel opening.
@@ -192,7 +192,11 @@ static func improve_interior(root: Node3D,door_a: Node3D,door_b: Node3D) -> void
 	var carpet := material(Color("#292727"),0.0,.95)
 	hide_at(root,Vector3(0,.97,.73))
 	hide_at(root,Vector3(0,1.125,.72))
-	padded(root,"dash",Vector3(0,1.04,.735),Vector3(1.43,.22,.33),dash)
+	padded(root,"dash",Vector3(0,1.025,.70),Vector3(1.34,.19,.31),dash)
+	# Fit the headliner inside the narrowed, curved roof. The old slab
+	# protruded past the chrome window surrounds when viewed from outside.
+	hide_at(root,Vector3(0,1.595,-.09))
+	padded(root,"headliner",Vector3(0,1.617,-.105),Vector3(1.23,.045,1.57),ivory)
 	# Existing instrument cluster, radio, steering and mirror stay in place.
 	for z in [-.82,.16]:
 		var seat_z := float(z)
@@ -220,9 +224,9 @@ static func improve_interior(root: Node3D,door_a: Node3D,door_b: Node3D) -> void
 	disc(root,Vector3(0,.97,.31),.033,.035,carpet,Vector3.UP)
 
 static func refine(root: Node3D,paint: Color,interactive: bool,lid: Node3D=null,door_a: Node3D=null,door_b: Node3D=null) -> void:
-	var body := material(paint,.10,.34)
-	var roof_mat := material(paint.lightened(.16),.10,.36)
-	var chrome := material(Color("#c5cbd0"),.52,.29)
+	var body := material(paint,.05,.45)
+	var roof_mat := material(paint.lightened(.09),.05,.44)
+	var chrome := material(Color("#b9c1c5"),.45,.38)
 	var rubber := material(Color("#26282a"),0.0,.85)
 	var lamp := material(Color("#fff2cc"),.05,.24)
 	var red := material(Color("#a52223"),.06,.32)
@@ -278,20 +282,28 @@ static func refine(root: Node3D,paint: Color,interactive: bool,lid: Node3D=null,
 		instance(root,loft("rear_crown_v2",[Vector4(-2.30,.10,.82,.99),Vector4(-2.04,.13,.82,1.07),Vector4(-1.45,.13,.82,1.09),Vector4(-1.02,.10,.82,1.06)]),Vector3(x*.79,0,0),body)
 		instance(root,loft("front_crown_v2",[Vector4(.77,.08,.88,1.05),Vector4(1.05,.12,.85,1.08),Vector4(1.78,.13,.82,1.045),Vector4(2.28,.09,.72,.92)]),Vector3(x*.79,0,0),body)
 		instance(root,side_skin("sill_v2",[Vector4(-1.02,.85,.34,.60),Vector4(.78,.85,.34,.60)],x),Vector3.ZERO,body)
-		instance(root,side_skin("frontdoor_v2",[Vector4(.035,.84,.59,1.055),Vector4(.76,.84,.59,1.055)],x),Vector3.ZERO,body)
+		instance(root,side_skin("frontdoor_v3",[Vector4(.035,.84,.59,1.055),Vector4(.77,.84,.59,1.055)],x),Vector3.ZERO,body)
+		# Recessed painted door shell closes the open edges of the thin
+		# outer skin. Narrow dark jambs replace exposed red cabin gaps.
+		box(root,Vector3(x*.765,.82,.402),Vector3(.045,.457,.735),body)
+		box(root,Vector3(x*.763,.82,.021),Vector3(.046,.466,.020),rubber)
+		box(root,Vector3(x*.766,.82,.779),Vector3(.042,.466,.020),rubber)
+		box(root,Vector3(x*.764,.82,-1.007),Vector3(.045,.466,.023),rubber)
+		strip(root,Vector3(x*.768,1.054,-1.005),Vector3(x*.768,1.054,.80),.016,chrome)
 		framed_window(root,Vector3(x*.77,1.055,.79),Vector3(x*.77,1.055,.04),Vector3(x*.66,1.62,.04),Vector3(x*.61,1.62,.68),glass,chrome)
-		strip(root,Vector3(x*.77,1.055,.04),Vector3(x*.66,1.62,.04),.053,roof_mat)
-		strip(root,Vector3(x*.79,1.055,-1.05),Vector3(x*.61,1.62,-.94),.065,roof_mat)
+		strip(root,Vector3(x*.77,1.055,.04),Vector3(x*.66,1.62,.04),.036,body)
+		strip(root,Vector3(x*.79,1.055,-1.05),Vector3(x*.61,1.62,-.94),.047,body)
 		if not interactive:
 			instance(root,side_skin("rear_door_fixed",[Vector4(-1.00,.84,.59,1.055),Vector4(.005,.84,.59,1.055)],x),Vector3.ZERO,body)
+			box(root,Vector3(x*.764,.82,-.50),Vector3(.046,.46,.995),body)
 			framed_window(root,Vector3(x*.77,1.055,.005),Vector3(x*.77,1.055,-.99),Vector3(x*.61,1.62,-.94),Vector3(x*.66,1.62,.005),glass,chrome)
 			box(root,Vector3(x*.851,.94,-.74),Vector3(.018,.026,.13),chrome)
 			strip(root,Vector3(x*.846,.84,-.98),Vector3(x*.846,.84,.005),.023,chrome)
 		# Seams and continuous side trim follow the actual body.
-		strip(root,Vector3(x*.86,.84,.04),Vector3(x*.86,.84,.77),.023,chrome)
+		strip(root,Vector3(x*.85,.84,.04),Vector3(x*.85,.84,.77),.014,chrome)
 		strip(root,Vector3(x*.91,.84,1.02),Vector3(x*.86,.84,2.22),.023,chrome)
 		strip(root,Vector3(x*.88,.84,-2.23),Vector3(x*.91,.84,-1.04),.023,chrome)
-		box(root,Vector3(x*.855,.94,.11),Vector3(.024,.028,.13),chrome)
+		box(root,Vector3(x*.855,.94,.11),Vector3(.014,.020,.115),chrome)
 		disc(root,Vector3(x*.71,.82,2.277),.136,.07,body,Vector3.BACK)
 		disc(root,Vector3(x*.71,.82,2.317),.123,.032,chrome,Vector3.BACK)
 		disc(root,Vector3(x*.71,.82,2.339),.107,.018,lamp,Vector3.BACK)
@@ -312,8 +324,12 @@ static func refine(root: Node3D,paint: Color,interactive: bool,lid: Node3D=null,
 		var side := signf(panel.position.x)
 		for at in [Vector3(0,0,-.50),Vector3(0,.52,-.50),Vector3(0,.79,-.50),Vector3(0,.52,-.97),Vector3(side*.06,.13,-.79)]:
 			hide_at(panel,at)
-		instance(panel,side_skin("rear_door_moving",[Vector4(-.98,.066,-.24,.225),Vector4(-.02,.066,-.24,.225)],side),Vector3.ZERO,body)
+		instance(panel,side_skin("rear_door_moving_v3",[Vector4(-.989,.066,-.24,.225),Vector4(-.012,.066,-.24,.225)],side),Vector3.ZERO,body)
+		# The backing and seal travel with the hinge, never across the doorway.
+		box(panel,Vector3(side*.002,-.006,-.50),Vector3(.043,.448,.974),body)
+		strip(panel,Vector3(side*.026,-.23,-.986),Vector3(side*.026,.22,-.986),.013,rubber)
+		strip(panel,Vector3(side*.026,-.23,-.014),Vector3(side*.026,.22,-.014),.013,rubber)
 		framed_window(panel,Vector3(0,.225,-.02),Vector3(0,.225,-.98),Vector3(-side*.17,.79,-.96),Vector3(-side*.12,.79,-.02),glass,chrome)
-		strip(panel,Vector3(side*.077,.01,-.97),Vector3(side*.077,.01,-.02),.023,chrome)
-		box(panel,Vector3(side*.08,.12,-.78),Vector3(.023,.028,.13),chrome)
+		strip(panel,Vector3(side*.070,.01,-.97),Vector3(side*.070,.01,-.02),.014,chrome)
+		box(panel,Vector3(side*.08,.12,-.78),Vector3(.014,.020,.115),chrome)
 	if interactive: improve_interior(root,door_a,door_b)
