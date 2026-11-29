@@ -342,6 +342,16 @@ func _build_story_cab() -> void:
 	var visual := Node3D.new()
 	cab.add_child(visual)
 	_car_shell(visual,Color("#d6ad47"),true)
+	# Reuse the airport's exact exterior/interior refinement when installed.
+	# Older branches may already refine inside _car_shell; do not duplicate it.
+	var refined := false
+	for part in visual.get_children():
+		if part.is_in_group("mycity_classic_wheel"):
+			refined = true
+			break
+	if not refined and ResourceLoader.exists("res://classic_taxi_visual.gd"):
+		var classic: Variant = load("res://classic_taxi_visual.gd")
+		if classic!=null: classic.refine(visual,Color("#d6ad47"),true,lid,door,opposite_door)
 	_box(visual,Vector3(0,1.75,-.1),Vector3(.54,.18,.30),Color("#ead16e"))
 	_label3(visual,"TAXI",Vector3(0,1.75,.061),.003,Color("#222222"))
 	_label3(visual,"TAXI",Vector3(0,1.75,-.261),.003,Color("#222222")).rotation.y = PI
