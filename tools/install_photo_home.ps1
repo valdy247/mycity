@@ -2,7 +2,7 @@ param([string]$Repo = 'C:\mycity')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $Repo
 $base = 'd962a2e67ecf1e117cee2dfa3bea33cb0d140c48'
-$revision = '347fe163204fc578d5c60e612b8997af4299aec0'
+$revision = 'c3996ba9d46064a440c3837dc88d89099dea3ea2'
 $relative = 'game/cuba_world.gd'
 $local = Join-Path $Repo $relative
 $work = Join-Path $env:TEMP ('mycity-photo-home-'+[guid]::NewGuid().ToString('N'))
@@ -17,9 +17,13 @@ function Normalize-Code([string]$p) {
     [IO.File]::WriteAllText($p,$s,$utf8)
 }
 try {
-    if ([IO.File]::ReadAllText($local).Contains('func _photo_home_front(')) {
-        Write-Host 'Photo facade already installed.'
+    $localText = [IO.File]::ReadAllText($local)
+    if ($localText.Contains('func _photo_home_target(')) {
+        Write-Host 'Photo facade targeting update already installed.'
         exit 0
+    }
+    if ($localText.Contains('func _photo_home_front(')) {
+        $base = '347fe163204fc578d5c60e612b8997af4299aec0'
     }
     foreach ($item in @(@{Ref=$base;Name='base'},@{Ref=$revision;Name='updated'})) {
         $zip = Join-Path $work ($item.Name+'.zip')
