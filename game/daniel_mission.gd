@@ -31,6 +31,9 @@ var state: Dictionary
 var inside := false
 var interaction_after := 0
 const ENTRY_GRACE_MS := 650
+var preview_pending := false
+var preview_inside := false
+var preview_enabled := false
 var previous_first := false
 var room: Node3D
 var marker: Node3D
@@ -75,6 +78,10 @@ func setup(controller) -> void:
 	var life: Dictionary = business.ledger.life_data
 	if not life.has("daniel_party"): life.daniel_party = {"stage":0,"activities":{},"drinks":0,"domino":{},"contacts":{},"track":0}
 	state = life.daniel_party
+	var args := OS.get_cmdline_user_args()
+	preview_inside = args.has("--test-daniel-inside")
+	preview_enabled = (preview_inside or args.has("--test-daniel-house")) and game.adaptation_mode
+	preview_pending = preview_enabled
 	night = Night.new()
 	add_child(night)
 	night.setup(self)
@@ -218,6 +225,70 @@ func _mark_home() -> void:
 	_save()
 	business.close()
 
+func _test_start() -> void:
+	preview_pending = false
+	if night.active() or int(state.stage)<2:
+		business._notify("Prueba Daniel: necesitas una partida con su visita desbloqueada y sin arresto activo.")
+		print("MyCity prueba Daniel: visita no desbloqueada o arresto activo.")
+		return
+	if not _find_house():
+		business._notify("No se encontró el portal de Daniel.")
+		return
+	var at := _house()
+	# Find a safe standing position near the saved residential doorway.
+	var destination := Vector3.INF
+	var offsets: Array[Vector3] = [Vector3.ZERO,Vector3(.45,0,0),Vector3(-.45,0,0),Vector3(0,0,.45),Vector3(0,0,-.45),Vector3(.8,0,.8),Vector3(-.8,0,-.8)]
+	for offset in offsets:
+		var ground: Dictionary = game.carlos_mission._ground(at+offset)
+		if ground.is_empty(): continue
+		var candidate: Vector3 = Vector3(ground.p)+Vector3.UP*.86
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = game.player_shape.shape
+		query.transform = Transform3D(Basis.IDENTITY,candidate)
+		query.collision_mask = 1|4|8|32
+		query.exclude = [game.player.get_rid()]
+		if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty():
+			destination = candidate
+			break
+	if not destination.is_finite() and not preview_inside:
+		business._notify("Portal ocupado. Usa --test-daniel-inside para probar directamente.")
+		print("MyCity prueba Daniel: sin posición exterior libre.")
+		return
+	business.close()
+	# This opt-in QA launch changes position only. It does not reset or grant
+	# missions, money or inventory. Existing hand items are retained.
+	if game.garage.inside:
+		game.garage.inside = false
+		game.garage._stop_home_paint()
+	game.player.velocity = Vector3.ZERO
+	game.interact_requested = false
+	game.context_requested = false
+	game.cargo_requested = false
+	game.reset_requested = false
+	game.first_person = true
+	if preview_inside:
+		_enter()
+		print("MyCity prueba Daniel: entrada directa al interior.")
+		return
+	game.player.global_position = destination
+	var closest := INF
+	var toward := Vector3.FORWARD
+	for entry in world.npc_doorways:
+		if String(entry.get("kind",""))!="home": continue
+		var door: Vector3 = entry.threshold
+		var distance := door.distance_to(at)
+		if distance<closest:
+			closest = distance
+			toward = door-destination
+	if toward.length_squared()>.01: game.yaw = atan2(-toward.x,-toward.z)
+	game.pitch = 0.0
+	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+	game._apply_camera_mode()
+	_target(false)
+	game.begin_home_exit_loading()
+	business._notify("Prueba Daniel: estás frente a su casa. Pulsa E para entrar.")
+	print("MyCity prueba Daniel: posición exterior=",destination," | portal=",at)
+
 func _looking_towards(target: Vector3) -> bool:
 	var camera: Camera3D = game.play_camera
 	var direction: Vector3 = target-camera.global_position
@@ -254,8 +325,10 @@ func interact() -> bool:
 	if action.is_empty(): return false
 	if play.active(): return true
 	if not inside:
-		if game.garage._free_hands(): _enter()
-		else: business._notify("Deja lo que llevas antes de entrar.")
+		if game.garage._free_hands() or preview_enabled: _enter()
+		else:
+			business._notify("Deja o guarda el objeto que llevas antes de entrar a casa de Daniel.")
+			print("MyCity Daniel: entrada bloqueada por manos ocupadas.")
 	elif action.contains("Acompañar"): _finish_escort()
 	elif action.contains("batería") or action.contains("Bajar volumen por"): _resolve_event()
 	elif action.contains("Salir"): _leave()
@@ -761,6 +834,9 @@ func reset() -> bool:
 	return true
 
 func tick(delta: float) -> void:
+	if preview_pending and not game.home_exit_loading and (game.arrival_story==null or not game.arrival_story.active()):
+		_test_start()
+		return
 	if night.active():
 		night.tick(delta)
 		return
