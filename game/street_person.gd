@@ -253,8 +253,9 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		_part(self,"box",Vector3(0,1.14,-.14),Vector3(.38,.075,.018),Color("#eee0a0"))
 
 	# Pilot only: keep the old anatomy available if no verified model is installed.
-	if style==915 and not worker and not ambient and DanielHumanoid.available():
-		_attach_daniel_humanoid.call_deferred()
+	if style==915 and not worker and not ambient:
+		print("MyCity Daniel HD: personaje creado | modelo disponible=",DanielHumanoid.available())
+		if DanielHumanoid.available(): _attach_daniel_humanoid.call_deferred()
 
 func _attach_daniel_humanoid() -> void:
 	if not is_inside_tree() or is_queued_for_deletion() or has_node("DanielHumanoid"): return
