@@ -82,7 +82,9 @@ func setup(parent_story,resuming: bool) -> void:
 	elif phase=="bed": _task("Acércate a la cama y descansa.")
 	elif phase=="brush": _task("Ve al baño y cepíllate los dientes.")
 	elif phase=="wash": _task("Lávate la cara en el lavabo.")
-	elif phase=="door": _task("Abre la puerta.")
+	elif phase=="door":
+		_prepare_visitor()
+		_task("Abre la puerta.")
 
 func _checkpoint(value: String) -> void:
 	state.morning_stage = value
@@ -400,14 +402,19 @@ func _attach_visitor_visual() -> void:
 			child.hide()
 	print("MyCity Albertico: modelo deportivo dedicado solicitado.")
 
+# Prepare the real model while the door is still closed.
+func _prepare_visitor() -> void:
+	if is_instance_valid(actor): return
+	_spawn_visitor()
+	actor.hide()
+
 func _open_visitor() -> void:
 	phase = "visitor_enter"
 	_checkpoint("visit")
 	clock = 0.0
 	story.objective.text = ""
 	story.subtitle.text = ""
-	game.garage.set_guest_door(true)
-	_spawn_visitor()
+	_prepare_visitor()
 	game.player.global_position = Vector3(-.72,110.86,3.35)
 	_face(actor.global_position+Vector3.UP*1.69)
 	visitor_path = [Vector3(-.70,110.0,4.7),Vector3(-.70,110.0,4.15)]
@@ -516,6 +523,7 @@ func tick(delta: float) -> void:
 					phase = "knock"
 					clock = 0.0
 					_checkpoint("door")
+					_prepare_visitor()
 					_play_effect(knock)
 		"knock":
 			if clock>1.2:
@@ -529,7 +537,11 @@ func tick(delta: float) -> void:
 			_mark(ENTRY,delta)
 			story.subtitle.text = "[E] Abrir la puerta" if _near(ENTRY,1.45) else "Alguien está tocando la puerta."
 		"visitor_enter":
-			_face(actor.global_position+Vector3.UP*1.5)
+			if is_instance_valid(visitor_visual) and not bool(visitor_visual.get("initialized")): return
+			if not actor.visible:
+				game.garage.set_guest_door(true)
+				actor.show()
+			_face(actor.global_position+Vector3.UP*1.69)
 			if _walk_visitor(delta):
 				phase = "visit"
 				_say(2)
