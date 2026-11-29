@@ -529,6 +529,22 @@ func _pose_ambient_activity(delta: float) -> void:
 	var t := activity_clock+activity_offset
 	var right: int = bone_ids.get("1Arm",-1)
 	if right<0 or not bone_ids.has("1Hand"): return
+	if ambient_activity=="trolley":
+		# Use the real handle in world space. Both hands stay on it
+		# whether the passenger is walking, turning, or waiting.
+		if not is_instance_valid(activity_partner): return
+		for side in range(2):
+			var key := str(side)+"Arm"
+			if not bone_ids.has(key): continue
+			var lateral := -1.0 if side==0 else 1.0
+			var grip := to_local(activity_partner.to_global(Vector3(-lateral*.23,1.02,.45)))
+			var wrist := grip+Vector3(lateral*.018,.025,-.045)
+			_activity_arm(side,wrist)
+		face_yaw = sin(t*.6)*.055
+		face_pitch = .09
+		speech_strength = 0.0
+		_apply_airport_face()
+		return
 	var shoulder := _joint_local(right)
 	var head := _joint_local(face_head) if face_head>=0 else Vector3(0,1.58,0)
 	var desired := shoulder+Vector3(.045,-.46,.16)
