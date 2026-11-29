@@ -117,6 +117,7 @@ var fp_clock := 0.0
 var fp_action_time := 0.0
 var fp_action_prop: Node3D
 var fp_prop_tween: Tween
+var fp_bag_cut := false
 var actor_faces: Array[Dictionary] = []
 var mission_panel: PanelContainer
 var cinema_fade: ColorRect
@@ -336,8 +337,8 @@ func _make_first_person() -> void:
 		fp_rig.add_child(hand)
 		var upper := _fp_limb(skin,.40)
 		var cuff := _fp_rounded(fp_rig,Vector3.ZERO,Vector3.ONE,sleeve)
-		var fore := _fp_limb(skin,.72)
-		var fore_sleeve := _fp_limb(sleeve,.80)
+		var fore := _fp_limb(skin,.34)
+		var fore_sleeve := _fp_limb(sleeve,.43)
 		var elbow := _fp_rounded(fp_rig,Vector3.ZERO,Vector3(.094,.105,.094),skin)
 		# More anatomical hand proportions, tapered fingers with separate
 		# phalanges, knuckles and nails. Still a lightweight procedural rig.
@@ -373,7 +374,7 @@ func _fp_segment(mesh: MeshInstance3D,a: Vector3,b: Vector3,width: float) -> voi
 func _carried_bag_transform() -> Transform3D:
 	# Carry beside the body, not directly in front of the camera. Pitching the
 	# view does not rotate the suitcase or stretch the arm.
-	return camera.global_transform.affine_inverse()*player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.36,-.50,-.37))
+	return camera.global_transform.affine_inverse()*player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.33,-.64,-.31))
 
 func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) -> void:
 	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
@@ -398,7 +399,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
 	fp_body.transform = body_to_view
-	fp_body.visible = using_hands
+	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut and pitch>-.72
 	for i in range(2):
 		var arm: Dictionary = fp_arms[i]
 		var side := -1.0 if i==0 else 1.0
@@ -410,7 +411,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		var joint: MeshInstance3D = arm["elbow"]
 		# The free hand stays outside the first-person view; never display
 		# a detached sleeve or idle fist beside the luggage.
-		var engaged := progress.cart_attached or (i==1 and using_hands)
+		var engaged := not fp_bag_cut and (progress.cart_attached or (i==1 and using_hands))
 		hand.visible = engaged
 		upper.visible = engaged
 		cuff.visible = engaged
@@ -430,7 +431,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			gripping = true
 		elif i==1 and is_instance_valid(carried_bag):
 			# Palm rests above the actual handle; fingers curve around its bar.
-			target = player.to_local(carried_bag.to_global(Vector3(0,.535,.023)))
+			target = player.to_local(carried_bag.to_global(Vector3(0,.521,.016)))
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
 			holding_bag = true
@@ -441,7 +442,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			if fp_action_prop==passport:
 				target = player.to_local(passport.to_global(Vector3(.048,.015,.015)))
 			else:
-				target = player.to_local(fp_action_prop.to_global(Vector3(0,.535,.025)))
+				target = player.to_local(fp_action_prop.to_global(Vector3(0,.521,.016)))
 				holding_bag = true
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
@@ -472,8 +473,8 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		var sleeve_end := elbow
 		_fp_segment(cuff,body_to_view*sleeve_start,body_to_view*sleeve_end,.135)
 		_fp_segment(upper,body_to_view*shoulder.lerp(elbow,.40),body_to_view*elbow,.105)
-		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.075)
-		_fp_segment(fore_sleeve,body_to_view*elbow,body_to_view*elbow.lerp(wrist,.63),.103)
+		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.080)
+		_fp_segment(fore_sleeve,body_to_view*elbow,body_to_view*elbow.lerp(wrist,.40),.096)
 		joint.position = body_to_view*elbow
 
 func _passport_clear_counter(pose: Transform3D) -> Transform3D:
@@ -545,7 +546,21 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 			fp_prop_tween.tween_method(_pocket_passport_frame,0.0,1.0,.48)
 			fp_prop_tween.tween_callback(_finish_passport_storage)
 	else:
-		fp_prop_tween.tween_property(prop,"transform",destination,.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		# A short masked cut avoids a floating suitcase and arms stretched
+		# through the cart/trunk. Keep the real saved destination unchanged.
+		fp_bag_cut = true
+		fp_action_time = 0.0
+		fp_prop_tween.tween_property(cinema_fade,"color:a",1.0,.11)
+		fp_prop_tween.tween_callback(func():
+			if is_instance_valid(prop): prop.transform = destination
+			fp_action_prop = null
+		)
+		fp_prop_tween.tween_interval(.035)
+		fp_prop_tween.tween_property(cinema_fade,"color:a",0.0,.16)
+		fp_prop_tween.tween_callback(func():
+			fp_bag_cut = false
+			_tick_first_person(0.0,false)
+		)
 	fp_prop_tween.tween_callback(func(): fp_action_prop = null)
 
 # Airport actors only: retain the shared city rig and its original body poses.
@@ -1384,23 +1399,24 @@ func _make_terminal_people() -> void:
 	var steel := Color("#a9afb1")
 	_box(ambient_trolley,Vector3(0,.24,0),Vector3(.80,.06,1.04),steel)
 	for x in [-.37,.37]:
-		_box(ambient_trolley,Vector3(float(x),.57,.45),Vector3(.04,.70,.04),steel)
+		_box(ambient_trolley,Vector3(float(x),.63,.45),Vector3(.04,.78,.04),steel)
 		for z in [-.43,.43]:
 			_box(ambient_trolley,Vector3(float(x),.085,float(z)),Vector3(.09,.15,.14),Color("#303638"))
-	_box(ambient_trolley,Vector3(0,.90,.45),Vector3(.80,.05,.05),Color("#253c57"))
+	_box(ambient_trolley,Vector3(0,1.02,.45),Vector3(.80,.045,.045),Color("#253c57"))
 	var load := _suitcase(Color("#465e55"))
 	load.reparent(ambient_trolley,false)
 	load.position = Vector3(0,.28,-.08)
 	terminal_people.append({"node":pusher,"role":"push","route":[Vector3(-8.5,.03,-14.6),Vector3(-8.5,.03,-6.5)],"index":1,"pause":2.3})
 	_update_ambient_trolley(pusher)
+	_assign_outside_activity(pusher,"trolley",0.0,ambient_trolley)
 
 func _update_ambient_trolley(person: Person) -> void:
 	var forward := person.global_transform.basis.z
-	ambient_trolley.global_position = person.global_position+forward*.86
+	ambient_trolley.global_position = person.global_position+forward*.80
 	ambient_trolley.global_position.y = .03
 	ambient_trolley.rotation.y = person.rotation.y+PI
 	for arm in person.arms:
-		arm.rotation.x = -1.08
+		arm.rotation.x = -.73
 
 func _ambient_player_near(person: Person) -> bool:
 	if player==null: return false
@@ -2650,6 +2666,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: look = event.relative
 	elif event is InputEventScreenDrag and mobile: look = event.relative
 	if look!=Vector2.ZERO:
+		if fp_bag_cut: return
 		if progress.stage==Progress.COMPLETE:
 			if boarding_transition or departure_title_clock>=0.0: return
 			cabin_look.x = clampf(cabin_look.x-look.x*.003,-1.15,1.15)
@@ -2692,7 +2709,7 @@ func _physics_process(delta: float) -> void:
 	_update_belt(delta)
 	stage_time += delta
 	var axis := Vector2(float(_pressed(KEY_D,"right"))-float(_pressed(KEY_A,"left")),float(_pressed(KEY_S,"back"))-float(_pressed(KEY_W,"forward"))).limit_length(1.0)
-	if fp_action_prop==passport and fp_prop_tween!=null and fp_prop_tween.is_running(): axis = Vector2.ZERO
+	if fp_prop_tween!=null and fp_prop_tween.is_running(): axis = Vector2.ZERO
 	var direction := player.transform.basis*Vector3(axis.x,0,axis.y)
 	var running := _pressed(KEY_SHIFT,"run")
 	var carrying := progress.stage in [6,8,12,14]
