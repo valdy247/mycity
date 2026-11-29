@@ -1,0 +1,209 @@
+extends Node3D
+# Experimental visual adapter: keep the original Person pivots and all story
+# logic. A skinned humanoid follows those pivots instead of replacing them.
+const MODEL_PATH := "res://characters/local/daniel.glb"
+const NEAR_DISTANCE := 16.0
+const FAR_DISTANCE := 21.0
+static var model_scene: PackedScene
+static var attempted := false
+
+var person: Node3D
+var model: Node3D
+var rig: Skeleton3D
+var old_meshes: Array[GeometryInstance3D] = []
+var baseline: Dictionary = {}
+var bone_axes: Dictionary = {}
+var leg_bones: Array[int] = []
+var knee_bones: Array[int] = []
+var arm_bones: Array[int] = []
+var elbow_bones: Array[int] = []
+var blink_meshes: Array[MeshInstance3D] = []
+var blink_indices: Array[Vector2i] = []
+var detail_visible := false
+var blink_time := 0.0
+var distance_clock := 0.0
+
+static func available() -> bool:
+	return not OS.get_cmdline_user_args().has("--classic-people") and (ResourceLoader.exists(MODEL_PATH) or FileAccess.file_exists(MODEL_PATH))
+
+static func _own_children(root: Node, node: Node) -> void:
+	for child in node.get_children():
+		child.owner = root
+		_own_children(root,child)
+
+static func _load_scene() -> PackedScene:
+	if attempted: return model_scene
+	attempted = true
+	if not available(): return null
+	if ResourceLoader.exists(MODEL_PATH):
+		var imported := ResourceLoader.load(MODEL_PATH) as PackedScene
+		if imported!=null:
+			model_scene = imported
+			return model_scene
+	# The Windows pilot also runs straight from the source tree without
+	# requiring the editor or a pre-generated .godot import cache.
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	var error := document.append_from_file(MODEL_PATH,state)
+	if error!=OK:
+		push_warning("MyCity Daniel HD: error importing GLB "+str(error))
+		return null
+	var root := document.generate_scene(state)
+	if root==null: return null
+	_own_children(root,root)
+	var packed := PackedScene.new()
+	if packed.pack(root)==OK: model_scene = packed
+	root.free()
+	return model_scene
+
+func _bone(label: String) -> int:
+	if not is_instance_valid(rig): return -1
+	var exact := rig.find_bone(label)
+	if exact>=0: return exact
+	for index in range(rig.get_bone_count()):
+		var candidate := String(rig.get_bone_name(index))
+		if candidate.ends_with(":"+label) or candidate.ends_with("_"+label): return index
+	return -1
+
+func attach_to(actor: Node3D) -> bool:
+	person = actor
+	var packed := _load_scene()
+	if packed==null: return false
+	# Capture only the original anatomy; future cuffs, props and labels
+	# remain under the original mission controller.
+	for item in actor.find_children("*","GeometryInstance3D",true,false):
+		var visual := item as GeometryInstance3D
+		if visual!=null and visual.visible: old_meshes.append(visual)
+	# attach_to is called before this adapter is parented; model transforms
+	# are relative to the existing actor once the adapter is in the tree.
+	model = packed.instantiate() as Node3D
+	if model==null: return false
+	actor.add_child(self)
+	add_child(model)
+	var rigs := model.find_children("*","Skeleton3D",true,false)
+	if rigs.is_empty():
+		_abort()
+		return false
+	rig = rigs[0] as Skeleton3D
+	# The input is a 1.70 m adult; normalize the visible bounds and feet
+	# to the original 1.83 m proxy. Preserve existing actor scale changes.
+	var bounds := AABB()
+	var first := true
+	for item in model.find_children("*","MeshInstance3D",true,false):
+		var mesh_node := item as MeshInstance3D
+		if mesh_node.mesh==null: continue
+		var box: AABB = (global_transform.affine_inverse()*mesh_node.global_transform)*mesh_node.get_aabb()
+		if box.size.length_squared()<.000001: continue
+		bounds = box if first else bounds.merge(box)
+		first = false
+		mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mesh_node.mesh is ArrayMesh:
+			var array_mesh := mesh_node.mesh as ArrayMesh
+			var indices := Vector2i(-1,-1)
+			for shape in range(array_mesh.get_blend_shape_count()):
+				var label := String(array_mesh.get_blend_shape_name(shape)).to_lower()
+				if label=="eyeblinkleft": indices.x = shape
+				elif label=="eyeblinkright": indices.y = shape
+			if indices.x>=0 or indices.y>=0:
+				blink_meshes.append(mesh_node)
+				blink_indices.append(indices)
+	if first or bounds.size.y<.3 or bounds.size.y>10.0:
+		_abort()
+		return false
+	var factor := 1.82/bounds.size.y
+	model.scale *= factor
+	model.position.y -= bounds.position.y*factor
+	model.position.x -= bounds.get_center().x*factor
+	model.position.z -= bounds.get_center().z*factor
+	# Detect facing using toes so the model follows Person's +Z convention.
+	var foot := _bone("LeftFoot")
+	var toe := _bone("LeftToeBase")
+	if foot>=0 and toe>=0:
+		var difference := rig.get_bone_global_pose(toe).origin-rig.get_bone_global_pose(foot).origin
+		var forward: Vector3 = (global_basis.inverse()*rig.global_basis)*difference
+		if forward.z<-.01: model.rotate_y(PI)
+	# Derive left/right from the actual rest positions, not exporter naming.
+	var left_hip := _bone("LeftUpLeg")
+	var right_hip := _bone("RightUpLeg")
+	if left_hip<0 or right_hip<0:
+		_abort()
+		return false
+	var left_x := to_local(rig.to_global(rig.get_bone_global_pose(left_hip).origin)).x
+	var right_x := to_local(rig.to_global(rig.get_bone_global_pose(right_hip).origin)).x
+	var sides: Array[String] = ["Left","Right"] if left_x<right_x else ["Right","Left"]
+	for side in sides:
+		leg_bones.append(_bone(side+"UpLeg"))
+		knee_bones.append(_bone(side+"Leg"))
+		arm_bones.append(_bone(side+"Arm"))
+		elbow_bones.append(_bone(side+"ForeArm"))
+	for indices in [leg_bones,knee_bones,arm_bones,elbow_bones]:
+		for index in indices:
+			if index<0:
+				_abort()
+				return false
+			baseline[index] = rig.get_bone_pose_rotation(index)
+			var orientation: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
+			bone_axes[index] = [orientation.inverse()*Vector3.RIGHT,orientation.inverse()*Vector3.BACK]
+	# Never play imported clips over the mission's procedural choreography.
+	for node in model.find_children("*","AnimationPlayer",true,false):
+		var player := node as AnimationPlayer
+		player.stop()
+		player.active = false
+	_set_detail(true)
+	_update_pose()
+	print("MyCity Daniel HD: humanoid activo, huesos=",rig.get_bone_count(),", mallas faciales=",blink_meshes.size())
+	return true
+
+func _abort() -> void:
+	if is_instance_valid(model): model.hide()
+	queue_free()
+
+func _set_detail(value: bool) -> void:
+	detail_visible = value
+	model.visible = value
+	for mesh in old_meshes:
+		if is_instance_valid(mesh): mesh.visible = not value
+
+func _rotate(index: int, pitch: float, roll: float = 0.0) -> void:
+	if index<0 or not baseline.has(index): return
+	var rest: Quaternion = baseline[index]
+	var axes: Array = bone_axes[index]
+	rig.set_bone_pose_rotation(index,rest*Quaternion(Vector3(axes[0]).normalized(),pitch)*Quaternion(Vector3(axes[1]).normalized(),roll))
+
+func _update_pose() -> void:
+	var limbs: Array = person.get("limbs")
+	var knees: Array = person.get("knees")
+	var arms: Array = person.get("arms")
+	if limbs.size()<2 or knees.size()<2 or arms.size()<2: return
+	for i in range(2):
+		var leg: Node3D = limbs[i]
+		var knee: Node3D = knees[i]
+		var arm: Node3D = arms[i]
+		_rotate(leg_bones[i],leg.rotation.x,leg.rotation.z)
+		_rotate(knee_bones[i],knee.rotation.x)
+		_rotate(arm_bones[i],arm.rotation.x,arm.rotation.z)
+		# A slight elbow bend gives the hands a natural shape during walking
+		# and follows the existing handcuff/gesturing poses approximately.
+		_rotate(elbow_bones[i],minf(0.0,arm.rotation.x)*.23)
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(model) or not is_instance_valid(rig) or not is_instance_valid(person): return
+	if not person.is_visible_in_tree(): return
+	distance_clock += delta
+	if distance_clock>=.15:
+		distance_clock = 0.0
+		var camera := get_viewport().get_camera_3d()
+		if camera!=null:
+			var distance := camera.global_position.distance_to(person.global_position)
+			var show_detail := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
+			if show_detail!=detail_visible: _set_detail(show_detail)
+	if not detail_visible: return
+	_update_pose()
+	blink_time = fposmod(blink_time+delta,4.4)
+	var blink := sin(PI*blink_time/.16) if blink_time<.16 else 0.0
+	for i in range(blink_meshes.size()):
+		var mesh := blink_meshes[i]
+		if not is_instance_valid(mesh): continue
+		var indices := blink_indices[i]
+		if indices.x>=0: mesh.set_blend_shape_value(indices.x,blink)
+		if indices.y>=0: mesh.set_blend_shape_value(indices.y,blink)
