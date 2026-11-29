@@ -195,6 +195,9 @@ static func improve_interior(root: Node3D,door_a: Node3D,door_b: Node3D) -> void
 	padded(root,"dash",Vector3(0,1.025,.70),Vector3(1.34,.19,.31),dash)
 	# Fit the headliner inside the narrowed, curved roof. The old slab
 	# protruded past the chrome window surrounds when viewed from outside.
+	# Remove the old sun strip: the new windshield is raked rearward,
+	# so the former interior strip is exposed in front of the roof.
+	hide_at(root,Vector3(0,1.58,.895))
 	hide_at(root,Vector3(0,1.595,-.09))
 	padded(root,"headliner",Vector3(0,1.617,-.105),Vector3(1.23,.045,1.57),ivory)
 	# Existing instrument cluster, radio, steering and mirror stay in place.
