@@ -1,4 +1,4 @@
-param([switch]$Resume)
+param([switch]$Resume,[switch]$InstallOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $game = Join-Path $repo 'game'
@@ -11,8 +11,8 @@ $assets = [ordered]@{
     worker = 'rocketbox-delivery-male-01'
     male_02 = 'rocketbox-male-adult-02'
     male_16 = 'rocketbox-male-adult-16'
-    female_06 = 'rocketbox-female-adult-06'
-    female_10 = 'rocketbox-female-adult-10'
+    female_02 = 'rocketbox-female-adult-02'
+    female_08 = 'rocketbox-female-adult-08'
 }
 function Test-Glb([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
@@ -50,6 +50,7 @@ foreach ($entry in $assets.GetEnumerator()) {
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
 }
 Write-Host 'Todos los modelos instalados. F7 compara humanos animados, estaticos y clasicos.'
+if ($InstallOnly) { return }
 if ($Resume) {
     & godot --path $game --fullscreen res://airport.tscn
 } else {
