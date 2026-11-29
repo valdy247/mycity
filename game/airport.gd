@@ -83,6 +83,10 @@ var menu: PanelContainer
 var hud: CanvasLayer
 var yaw := PI
 var pitch := -.08
+# Limit the view before the procedural upper-arm ends enter the frame.
+const CART_LOOK_DOWN := -.52 # about 30 degrees
+const BAG_LOOK_DOWN := -.61 # about 35 degrees
+const WALK_LOOK_DOWN := -.78 # about 45 degrees
 var menu_open := false
 var touch_keys: Dictionary = {}
 var mobile := false
@@ -383,11 +387,22 @@ func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) ->
 	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
 	_fp_segment(part,a,b,width)
 
+func _look_down_limit() -> float:
+	if progress.cart_attached: return CART_LOOK_DOWN
+	if progress.stage in [6,8,12,14]: return BAG_LOOK_DOWN
+	return WALK_LOOK_DOWN
+
+func _limit_airport_pitch() -> void:
+	if progress.stage==Progress.COMPLETE or not is_instance_valid(camera): return
+	pitch = clampf(pitch,_look_down_limit(),1.25)
+	camera.rotation.x = pitch
+
 func _tick_first_person(delta: float,moving: bool) -> void:
 	if not is_instance_valid(fp_rig): return
 	var step := progress.stage
 	fp_rig.visible = step!=Progress.COMPLETE
 	if not fp_rig.visible: return
+	_limit_airport_pitch()
 	fp_clock += delta*(8.5 if moving else 2.0)
 	fp_action_time = maxf(0.0,fp_action_time-delta)
 	var carried_bag: Node3D
@@ -402,7 +417,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
 	fp_body.transform = body_to_view
-	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut and pitch>-.72
+	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut
 	for i in range(2):
 		var arm: Dictionary = fp_arms[i]
 		var side := -1.0 if i==0 else 1.0
@@ -2370,6 +2385,7 @@ func _toggle_cart(value: bool) -> void:
 		progress.cart_angle = old_angle
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return
+	_limit_airport_pitch()
 	_refresh_objective()
 	_airport_effect("latch",-19.0)
 	if value: _notice("Carrito recogido.")
@@ -2842,7 +2858,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera.rotation = Vector3(cabin_look.y-.06,PI+cabin_look.x,0)
 			return
 		yaw -= look.x*.003
-		pitch = clampf(pitch-look.y*.003,-1.25,1.25)
+		pitch = clampf(pitch-look.y*.003,_look_down_limit(),1.25)
 		player.rotation.y = yaw
 		camera.rotation.x = pitch
 		_tick_first_person(0.0,false)
