@@ -6,6 +6,7 @@ const NEAR_DISTANCE := 16.0
 const FAR_DISTANCE := 21.0
 static var model_scene: PackedScene
 static var attempted := false
+static var last_error := ""
 
 var person: Node3D
 var model: Node3D
@@ -31,44 +32,69 @@ static func _own_children(root: Node, node: Node) -> void:
 		child.owner = root
 		_own_children(root,child)
 
-static func _load_scene() -> PackedScene:
-	if attempted: return model_scene
-	attempted = true
-	if not available(): return null
+static func _load_model() -> Node3D:
+	if model_scene!=null:
+		return model_scene.instantiate() as Node3D
+	var absolute := ProjectSettings.globalize_path(MODEL_PATH)
+	print("MyCity Daniel HD: buscando ",absolute," | existe=",FileAccess.file_exists(absolute))
+	if not available():
+		last_error = "modelo ausente o modo clásico activado"
+		return null
+	# Read the verified local binary directly. Avoid stale editor imports and
+	# do not require a .godot cache to have been generated first.
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	var error := document.append_from_file(absolute,state)
+	if error==OK:
+		var root := document.generate_scene(state)
+		if root is Node3D:
+			_own_children(root,root)
+			var packed := PackedScene.new()
+			if packed.pack(root)==OK: model_scene = packed
+			return root
+		last_error = "GLTFDocument no generó un Node3D"
+	else:
+		last_error = "GLTFDocument error "+str(error)
 	if ResourceLoader.exists(MODEL_PATH):
 		var imported := ResourceLoader.load(MODEL_PATH) as PackedScene
 		if imported!=null:
 			model_scene = imported
-			return model_scene
-	# The Windows pilot also runs straight from the source tree without
-	# requiring the editor or a pre-generated .godot import cache.
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	var error := document.append_from_file(MODEL_PATH,state)
-	if error!=OK:
-		push_warning("MyCity Daniel HD: error importing GLB "+str(error))
-		return null
-	var root := document.generate_scene(state)
-	if root==null: return null
-	_own_children(root,root)
-	var packed := PackedScene.new()
-	if packed.pack(root)==OK: model_scene = packed
-	root.free()
-	return model_scene
+			return model_scene.instantiate() as Node3D
+	print("MyCity Daniel HD: FALLÓ carga: ",last_error)
+	return null
+
+func _normalized_bone(label: String) -> String:
+	return label.to_lower().replace("mixamorig","").replace("bip01","").replace(" ","").replace("_","").replace(".","").replace(":","").replace("-","")
 
 func _bone(label: String) -> int:
 	if not is_instance_valid(rig): return -1
 	var exact := rig.find_bone(label)
 	if exact>=0: return exact
+	var aliases: Dictionary = {
+		"LeftUpLeg":["lthigh","thighl","leftthigh","upperlegl"],
+		"RightUpLeg":["rthigh","thighr","rightthigh","upperlegr"],
+		"LeftLeg":["lcalf","calfl","leftcalf","lowerlegl","shinl"],
+		"RightLeg":["rcalf","calfr","rightcalf","lowerlegr","shinr"],
+		"LeftArm":["lupperarm","upperarml","leftupperarm"],
+		"RightArm":["rupperarm","upperarmr","rightupperarm"],
+		"LeftForeArm":["lforearm","forearml","lowerarml","leftlowerarm"],
+		"RightForeArm":["rforearm","forearmr","lowerarmr","rightlowerarm"],
+		"LeftFoot":["lfoot","footl"],"LeftToeBase":["ltoe0","toel","balll"]
+	}
+	var keys: Array = [_normalized_bone(label)]
+	keys.append_array(aliases.get(label,[]))
 	for index in range(rig.get_bone_count()):
-		var candidate := String(rig.get_bone_name(index))
-		if candidate.ends_with(":"+label) or candidate.ends_with("_"+label): return index
+		var candidate := _normalized_bone(String(rig.get_bone_name(index)))
+		for key in keys:
+			if candidate==String(key) or candidate.ends_with(String(key)): return index
 	return -1
 
 func attach_to(actor: Node3D) -> bool:
 	person = actor
-	var packed := _load_scene()
-	if packed==null: return false
+	model = _load_model()
+	if model==null:
+		print("MyCity Daniel HD: respaldo procedural: ",last_error)
+		return false
 	# Capture only the original anatomy; future cuffs, props and labels
 	# remain under the original mission controller.
 	for item in actor.find_children("*","GeometryInstance3D",true,false):
@@ -76,15 +102,18 @@ func attach_to(actor: Node3D) -> bool:
 		if visual!=null and visual.visible: old_meshes.append(visual)
 	# attach_to is called before this adapter is parented; model transforms
 	# are relative to the existing actor once the adapter is in the tree.
-	model = packed.instantiate() as Node3D
-	if model==null: return false
 	actor.add_child(self)
 	add_child(model)
 	var rigs := model.find_children("*","Skeleton3D",true,false)
+	if model is Skeleton3D: rigs.push_front(model)
 	if rigs.is_empty():
-		_abort()
+		_abort("el archivo no contiene Skeleton3D")
 		return false
-	rig = rigs[0] as Skeleton3D
+	for candidate in rigs:
+		if rig==null or candidate.get_bone_count()>rig.get_bone_count(): rig = candidate as Skeleton3D
+	var bone_names := PackedStringArray()
+	for index in range(rig.get_bone_count()): bone_names.append(String(rig.get_bone_name(index)))
+	print("MyCity Daniel HD: huesos=",rig.get_bone_count()," | nombres=",", ".join(bone_names))
 	# The input is a 1.70 m adult; normalize the visible bounds and feet
 	# to the original 1.83 m proxy. Preserve existing actor scale changes.
 	var bounds := AABB()
@@ -107,8 +136,9 @@ func attach_to(actor: Node3D) -> bool:
 			if indices.x>=0 or indices.y>=0:
 				blink_meshes.append(mesh_node)
 				blink_indices.append(indices)
-	if first or bounds.size.y<.3 or bounds.size.y>10.0:
-		_abort()
+	print("MyCity Daniel HD: límites del modelo=",bounds," | mallas=",model.find_children("*","MeshInstance3D",true,false).size())
+	if first or not bounds.size.is_finite() or bounds.size.y<.0001:
+		_abort("malla sin dimensiones válidas")
 		return false
 	var factor := 1.82/bounds.size.y
 	model.scale *= factor
@@ -125,12 +155,11 @@ func attach_to(actor: Node3D) -> bool:
 	# Derive left/right from the actual rest positions, not exporter naming.
 	var left_hip := _bone("LeftUpLeg")
 	var right_hip := _bone("RightUpLeg")
-	if left_hip<0 or right_hip<0:
-		_abort()
-		return false
-	var left_x := to_local(rig.to_global(rig.get_bone_global_pose(left_hip).origin)).x
-	var right_x := to_local(rig.to_global(rig.get_bone_global_pose(right_hip).origin)).x
-	var sides: Array[String] = ["Left","Right"] if left_x<right_x else ["Right","Left"]
+	var sides: Array[String] = ["Left","Right"]
+	if left_hip>=0 and right_hip>=0:
+		var left_x := to_local(rig.to_global(rig.get_bone_global_pose(left_hip).origin)).x
+		var right_x := to_local(rig.to_global(rig.get_bone_global_pose(right_hip).origin)).x
+		if left_x>right_x: sides = ["Right","Left"]
 	for side in sides:
 		leg_bones.append(_bone(side+"UpLeg"))
 		knee_bones.append(_bone(side+"Leg"))
@@ -138,12 +167,12 @@ func attach_to(actor: Node3D) -> bool:
 		elbow_bones.append(_bone(side+"ForeArm"))
 	for indices in [leg_bones,knee_bones,arm_bones,elbow_bones]:
 		for index in indices:
-			if index<0:
-				_abort()
-				return false
+			if index<0: continue
 			baseline[index] = rig.get_bone_pose_rotation(index)
 			var orientation: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
 			bone_axes[index] = [orientation.inverse()*Vector3.RIGHT,orientation.inverse()*Vector3.BACK]
+	print("MyCity Daniel HD: articulaciones enlazadas=",baseline.size(),"/8")
+	if baseline.size()<8: push_warning("MyCity Daniel HD: faltan articulaciones; se muestra el modelo con movimiento parcial.")
 	# Never play imported clips over the mission's procedural choreography.
 	for node in model.find_children("*","AnimationPlayer",true,false):
 		var player := node as AnimationPlayer
@@ -154,7 +183,8 @@ func attach_to(actor: Node3D) -> bool:
 	print("MyCity Daniel HD: humanoid activo, huesos=",rig.get_bone_count(),", mallas faciales=",blink_meshes.size())
 	return true
 
-func _abort() -> void:
+func _abort(reason: String) -> void:
+	print("MyCity Daniel HD: respaldo procedural: ",reason)
 	if is_instance_valid(model): model.hide()
 	queue_free()
 
