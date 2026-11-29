@@ -1,4 +1,5 @@
 extends Node3D
+const CityHuman = preload("res://city_human_visual.gd")
 const VehicleLights = preload("res://vehicle_lights.gd")
 const MapData = preload("res://pilar_map.gd")
 const StreetGeometry = preload("res://street_geometry.gd")
@@ -511,6 +512,7 @@ func _person(style: int) -> Node3D:
 	var root := StreetPerson.new()
 	add_child(root)
 	root.setup(style,false,true)
+	CityHuman.watch(root)
 	return root
 
 func _queue_position(stop: Dictionary,index: int) -> Vector3:
