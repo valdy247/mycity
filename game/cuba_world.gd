@@ -79,6 +79,11 @@ var pedestrian_cell_frame := -100
 var monte_columns: Dictionary = {}
 var monte_history_edges: Dictionary = {}
 var monte_history_count := 0
+var architecture_owner_poly := PackedVector2Array()
+var architecture_owner_height := 0.0
+var architecture_owner_id := ""
+var architecture_rejected := 0
+var architecture_audit_key_down := false
 var monte_history_enabled := OS.get_cmdline_user_args().has("--monte-architecture-test")
 var home_local_door := Vector3(0,0,1.65)
 var slots: Array = []
@@ -312,6 +317,11 @@ func _textured(base: StandardMaterial3D,at: Vector3) -> StandardMaterial3D:
 	return base if kind.is_empty() else havana_textures.material(base,kind)
 
 func _cube(at: Vector3, size: Vector3, material: StandardMaterial3D, angle: float = 0.0, solid: bool = false, close_detail: bool = false) -> void:
+	if not architecture_owner_poly.is_empty() and not solid and at.y>3.0:
+		if not _architecture_attached(at,size,angle):
+			architecture_rejected += 1
+			if architecture_rejected<=20: print("MyCity ARQUITECTURA: pieza sin soporte omitida | edificio=",architecture_owner_id," | centro=",at," | size=",size)
+			return
 	material = _textured(material,at)
 	var basis := Basis(Vector3.UP,angle)
 	var level := 0
@@ -406,6 +416,10 @@ func _detail_stream_update(focus: Vector3) -> void:
 		detail_stream_pending.append(candidate.key)
 
 func _process(delta: float) -> void:
+	if monte_history_enabled:
+		var pressed := Input.is_physical_key_pressed(KEY_F10)
+		if pressed and not architecture_audit_key_down: _architecture_inspect_view()
+		architecture_audit_key_down = pressed
 	if not detail_stream_enabled: return
 	var camera := get_viewport().get_camera_3d()
 	if not is_instance_valid(camera): return
@@ -3066,6 +3080,7 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 func _make_mapped_buildings(public_anchor: Vector3) -> void:
 	if monte_history_enabled: _historic_monte_scope()
 	monte_history_count = 0
+	architecture_rejected = 0
 	var palette: Array[Color] = [Color("#a5b2a5"),Color("#c3b49b"),Color("#a2b8ba"),Color("#b19a88"),Color("#c3bc9d"),Color("#a4a29a"),Color("#b8ad99")]
 	var market_pos: Vector3 = geography.project(23.1234716,-82.3659728)
 	var market_poly_id := ""
@@ -3203,6 +3218,12 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		height_sources[height_source] = int(height_sources.get(height_source,0))+1
 		kept_footprints.append(fp)
 		editable_buildings[String(fp.id)] = {"poly":poly,"center":center,"height":h,"height_source":height_source,"name":String(tags.get("name","Edificio")),"protected":market or String(fp.id)==alborada_poly_id or geographic_by_building.has(String(fp.id)),"front":front}
+		# Audit only ordinary generated decorative pieces, not special
+		# landmarks, signage, collision, or the player's saved structures.
+		if not market and not preserve_home and edit.is_empty():
+			architecture_owner_poly = poly
+			architecture_owner_height = h
+			architecture_owner_id = String(fp.id)
 		if local_dressing and h>=3.0 and h<=15.0 and posmod(String(fp.id).hash(),5)==0:
 			_havana_roof_cistern(poly,center,h)
 		if not front.is_empty():
@@ -3229,6 +3250,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				if not historic and _avenue_edge(side_front.road): _avenue_bays(side_front,h,portal_ceiling,side_depth,lower,idx,base_color,side_portal,local_dressing)
 			if market:
 				_market_side_details(poly,front,h)
+			architecture_owner_poly = PackedVector2Array()
 			var known: Array = geographic_by_building.get(String(fp.id),[])
 			var used: Array = []
 			for place in known:
@@ -3258,7 +3280,8 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				var n: Vector3 = front.normal
 				var z: float = -portal_depth+.07 if portal else .08
 				_label(name_value.to_upper(),m+n*z+Vector3.UP*2.85,.010,atan2(n.x,n.z),Color("#f5ead0"))
-	if monte_history_enabled: print("MyCity MONTE HISTORICO | edificios nuevos=",monte_history_count," | segmentos=",monte_history_edges.size())
+		architecture_owner_poly = PackedVector2Array()
+	if monte_history_enabled: print("MyCity MONTE HISTORICO | edificios nuevos=",monte_history_count," | segmentos=",monte_history_edges.size()," | piezas sin soporte omitidas=",architecture_rejected)
 	if not market_drawn:
 		print("Cuatro Caminos: no verified market footprint or four safe corners in this OSM extract.")
 	if not geographic_rendered.has("5233654525"):
@@ -3843,7 +3866,7 @@ func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool
 				# A horizontal transom creates older tall wooden window proportions.
 				_cube(p+n*.105+Vector3.UP*(y+.50),Vector3(w,.055,.09),door_mat,angle)
 			if market or idx%3!=0:
-				_cube(p+n*.28+Vector3.UP*(y-.98),Vector3(w+.50,.15,.57),stone,angle)
+				_cube(p+n*.24+Vector3.UP*(y-.98),Vector3(w+.50,.15,.65),stone,angle)
 				if local_dressing and level<=3:
 					_havana_balcony_rail(p,t,n,y,w,angle,idx,stone,iron)
 				else:
@@ -4717,51 +4740,102 @@ func _historic_edge_key(edge: Dictionary) -> String:
 func _historic_monte_edge(edge: Dictionary) -> bool:
 	return monte_history_edges.has(_historic_edge_key(edge))
 
+func _historic_calzada(edge: Dictionary) -> bool:
+	return bool(edge.get("driveable",false)) and (_is_monte_edge(edge) or geography._named_edge(edge,"cerro") or geography._named_edge(edge,"monte"))
+
+func _historic_crossing(id: String,term: String) -> bool:
+	for edge in geography.junctions.get(id,[]):
+		if not bool(edge.driveable): continue
+		if _market_named(edge,term) or (term=="belascoain" and _market_named(edge,"padre varela")): return true
+	return false
+
+func _historic_crossing_near(id: String,term: String) -> bool:
+	if _historic_crossing(id,term): return true
+	var p: Vector3 = geography.points[id]
+	for edge in geography.roads_near(p,15.0):
+		if not bool(edge.driveable): continue
+		if not (_market_named(edge,term) or (term=="belascoain" and _market_named(edge,"padre varela"))): continue
+		var nearest := Geometry3D.get_closest_point_to_segment(p,edge.a,edge.b)
+		if nearest.distance_to(p)<=12.0: return true
+	return false
+
 func _historic_monte_scope() -> void:
 	monte_history_edges.clear()
+	# One continuous road graph, regardless of the historical street name.
+	var graph := AStar3D.new()
+	var ids: Dictionary = {}
+	var reverse: Dictionary = {}
+	var candidate_edges: Array = []
+	for edge in geography.roads:
+		if not _historic_calzada(edge): continue
+		var a := String(edge.a_id)
+		var b := String(edge.b_id)
+		if a==b or not geography.points.has(a) or not geography.points.has(b): continue
+		for id in [a,b]:
+			if not ids.has(id):
+				var serial := ids.size()+1
+				ids[id] = serial
+				reverse[serial] = id
+				graph.add_point(serial,geography.points[id])
+		graph.connect_points(int(ids[a]),int(ids[b]),true)
+		candidate_edges.append(edge)
 	var starts: Array[String] = []
-	var ends: Dictionary = {}
-	for node in geography.junctions:
-		var id := String(node)
-		var on_monte := false
-		var castle := false
-		var belascoain := false
-		for edge in geography.junctions[node]:
-			if not bool(edge.driveable): continue
-			on_monte = on_monte or _market_named(edge,"monte")
-			castle = castle or _market_named(edge,"castillo")
-			belascoain = belascoain or _market_named(edge,"belascoain") or _market_named(edge,"padre varela")
-		if not on_monte: continue
-		if castle: starts.append(id)
-		if belascoain: ends[id] = true
-	if starts.is_empty() or ends.is_empty():
-		push_warning("MyCity Monte historico: faltan cruces Castillo/Belascoain en el mapa; sin cambios de zona.")
+	var ends: Array[String] = []
+	for id in ids:
+		var node_id := String(id)
+		if _historic_crossing(node_id,"castillo"): starts.append(node_id)
+		if _historic_crossing(node_id,"belascoain"): ends.append(node_id)
+	var exact_starts := not starts.is_empty()
+	var exact_ends := not ends.is_empty()
+	if not exact_starts or not exact_ends:
+		for id in ids:
+			var node_id := String(id)
+			if not exact_starts and _historic_crossing_near(node_id,"castillo"): starts.append(node_id)
+			if not exact_ends and _historic_crossing_near(node_id,"belascoain"): ends.append(node_id)
+	var best := INF
+	var chosen := PackedInt64Array()
+	for first in starts:
+		for last in ends:
+			var path := graph.get_id_path(int(ids[first]),int(ids[last]))
+			if path.size()<2: continue
+			var total := 0.0
+			for i in range(path.size()-1):
+				total += graph.get_point_position(path[i]).distance_to(graph.get_point_position(path[i+1]))
+			if total<best:
+				best = total
+				chosen = path
+	if chosen.size()<2:
+		push_warning("MyCity Monte historico: no hay ruta Castillo-Belascoain; candidatos Castillo=%d Belascoain=%d" % [starts.size(),ends.size()])
 		return
-	var queue: Array[String] = []
-	var prev: Dictionary = {}
-	var via: Dictionary = {}
-	for id in starts:
-		queue.append(id)
-		prev[id] = ""
-	var cursor := 0
-	var found := ""
-	while cursor<queue.size():
-		var id := queue[cursor]
-		cursor += 1
-		if ends.has(id):
-			found = id
-			break
-		for edge in geography.junctions.get(id,[]):
-			if not bool(edge.driveable) or not _is_monte_edge(edge): continue
-			var other := String(edge.b_id) if String(edge.a_id)==id else String(edge.a_id)
-			if prev.has(other): continue
-			prev[other] = id
-			via[other] = _historic_edge_key(edge)
-			queue.append(other)
-	while not found.is_empty() and via.has(found):
-		monte_history_edges[via[found]] = true
-		found = String(prev[found])
-	if monte_history_edges.is_empty(): push_warning("MyCity Monte historico: no existe ruta conectada entre los cruces.")
+	var path_segments: Array = []
+	var crosses_matadero := false
+	for i in range(chosen.size()):
+		var id := String(reverse[chosen[i]])
+		if _historic_crossing_near(id,"matadero"): crosses_matadero = true
+		if i+1>=chosen.size(): continue
+		var next := String(reverse[chosen[i+1]])
+		monte_history_edges[_historic_edge_key({"a_id":id,"b_id":next})] = true
+		path_segments.append({"a":graph.get_point_position(chosen[i]),"b":graph.get_point_position(chosen[i+1])})
+	# Include a second mapped carriageway, if it runs alongside this route.
+	# Require both endpoints to be near the chosen segment chain.
+	for edge in candidate_edges:
+		if _historic_monte_edge(edge): continue
+		var a: Vector3 = edge.a
+		var b: Vector3 = edge.b
+		var axis := (b-a).normalized()
+		var near_a := false
+		var near_b := false
+		for segment in path_segments:
+			var ra: Vector3 = segment.a
+			var rb: Vector3 = segment.b
+			if absf(axis.dot((rb-ra).normalized()))<.85: continue
+			near_a = near_a or Geometry3D.get_closest_point_to_segment(a,ra,rb).distance_to(a)<=9.0
+			near_b = near_b or Geometry3D.get_closest_point_to_segment(b,ra,rb).distance_to(b)<=9.0
+			if near_a and near_b:
+				monte_history_edges[_historic_edge_key(edge)] = true
+				break
+	print("MyCity CORREDOR Castillo-Belascoain | metros=",roundi(best)," | segmentos=",monte_history_edges.size()," | Matadero=",crosses_matadero)
+	if not crosses_matadero: push_warning("MyCity Monte historico: Matadero no pudo confirmarse en la ruta del mapa local.")
 
 func _historic_paint(seed_value: int) -> Color:
 	var colors: Array[Color] = [Color("#c5c5b6"),Color("#a9b9b1"),Color("#d4c1a1"),Color("#8caab5"),Color("#bdafa0"),Color("#d1c6ad"),Color("#afc0c0"),Color("#b59b87"),Color("#a5a79d"),Color("#cdcfc6"),Color("#bb9b98"),Color("#b0b2a1"),Color("#c4bb97"),Color("#9caeb4"),Color("#c9b3a0"),Color("#c1c8bb")]
@@ -4793,7 +4867,7 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 	if continuous:
 		for level in range(floors):
 			var slab_y := ground+float(level)*story_height+.10
-			_cube((a+b)*.5+n*.28+Vector3.UP*slab_y,Vector3(length-.12,.18,.56),trim,angle)
+			_cube((a+b)*.5+n*.24+Vector3.UP*slab_y,Vector3(length-.12,.18,.64),trim,angle)
 			_cube((a+b)*.5+n*.56+Vector3.UP*(slab_y+.94),Vector3(length-.12,.065,.08),iron,angle)
 			var bars := maxi(3,roundi(length/.25))
 			for k in range(bars):
@@ -4835,7 +4909,7 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 			if balcony and not continuous:
 				var bw := minf(step-.10,uw+.55)
 				var slab_y := y0+.10
-				_cube(p+n*.28+Vector3.UP*slab_y,Vector3(bw,.17,.56),trim,angle)
+				_cube(p+n*.24+Vector3.UP*slab_y,Vector3(bw,.17,.64),trim,angle)
 				_cube(p+n*.56+Vector3.UP*(slab_y+.94),Vector3(bw,.06,.08),iron,angle)
 				for k in range(7):
 					var rail := p+t*(float(k)/6.0-.5)*(bw-.10)+n*.56
@@ -4879,3 +4953,70 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 		var p := a.lerp(b,.12)+n*.11+Vector3.UP*(h-.77)
 		for k in range(5):
 			_cube(p+t*float(k%3)*.17-Vector3.UP*float(k)*.11,Vector3(.25,.14,.022),brick if k%2==0 else worn,angle)
+
+
+# Conservative envelope check for ordinary facade pieces. The centre
+# must be on/near the source footprint, and long ornaments must remain
+# attached along their span. Allow normal balcony projections and parapets.
+func _architecture_attached(at: Vector3,size: Vector3,angle: float) -> bool:
+	if not at.is_finite() or not size.is_finite(): return false
+	if at.y+size.y*.5>architecture_owner_height+1.65: return false
+	var basis := Basis(Vector3.UP,angle)
+	for x in [-.43,0.0,.43]:
+		var p := at+basis.x*size.x*float(x)
+		var flat := Vector2(p.x,p.z)
+		if Geometry2D.is_point_in_polygon(flat,architecture_owner_poly): continue
+		var best := INF
+		for i in range(architecture_owner_poly.size()):
+			var a := architecture_owner_poly[i]
+			var b := architecture_owner_poly[(i+1)%architecture_owner_poly.size()]
+			best = minf(best,flat.distance_to(Geometry2D.get_closest_point_to_segment(flat,a,b)))
+		if best>.85: return false
+	return true
+
+# F10 looks along the current camera ray. This is a read-only diagnostic
+# even for cosmetic objects without physics. It does not delete anything.
+func _architecture_inspect_view() -> void:
+	var camera := get_viewport().get_camera_3d()
+	if not is_instance_valid(camera): return
+	var origin := camera.global_position
+	var end := origin-camera.global_basis.z*750.0
+	var nearest := 750.0
+	var description := ""
+	for child in get_children():
+		if not child is GeometryInstance3D or not child.is_visible_in_tree(): continue
+		if not (child is MeshInstance3D or child is MultiMeshInstance3D): continue
+		var node := child as GeometryInstance3D
+		var inv := node.global_transform.affine_inverse()
+		var a := inv*origin
+		var b := inv*end
+		if node.get_aabb().intersects_segment(a,b)==null: continue
+		if node is MultiMeshInstance3D:
+			var multi: MultiMesh = node.multimesh
+			if multi==null or multi.mesh==null: continue
+			var bounds := multi.mesh.get_aabb()
+			for i in range(multi.instance_count):
+				var transform := multi.get_instance_transform(i)
+				if absf(transform.basis.determinant())<.000001: continue
+				var part_inv := transform.affine_inverse()
+				var hit: Variant = bounds.intersects_segment(part_inv*a,part_inv*b)
+				if hit==null: continue
+				var world := node.global_transform*(transform*Vector3(hit))
+				var distance := origin.distance_to(world)
+				if distance>=nearest: continue
+				nearest = distance
+				var center := node.global_transform*transform.origin
+				description = "batch=%s instance=%d center=%s scale=%s hit=%s material=%s" % [node.name,i,str(center),str(transform.basis.get_scale()),str(world),str(node.material_override)]
+		elif node is MeshInstance3D:
+			var mesh: Mesh = node.mesh
+			if mesh==null: continue
+			var vertices := mesh.get_faces()
+			for i in range(0,vertices.size()-2,3):
+				var hit: Variant = Geometry3D.segment_intersects_triangle(a,b,vertices[i],vertices[i+1],vertices[i+2])
+				if hit==null: continue
+				var world := node.global_transform*Vector3(hit)
+				var distance := origin.distance_to(world)
+				if distance>=nearest: continue
+				nearest = distance
+				description = "mesh=%s hit=%s bounds=%s material=%s" % [node.name,str(world),str(node.get_aabb()),str(node.material_override)]
+	print("MyCity F10 ARQUITECTURA | ",description if not description.is_empty() else "sin geometria urbana en la mira"," | camera=",origin)
