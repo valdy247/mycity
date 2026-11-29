@@ -29,6 +29,8 @@ var world
 var business
 var state: Dictionary
 var inside := false
+var interaction_after := 0
+const ENTRY_GRACE_MS := 650
 var previous_first := false
 var room: Node3D
 var marker: Node3D
@@ -216,12 +218,20 @@ func _mark_home() -> void:
 	_save()
 	business.close()
 
+func _looking_towards(target: Vector3) -> bool:
+	var camera: Camera3D = game.play_camera
+	var direction: Vector3 = target-camera.global_position
+	direction.y = 0.0
+	var forward: Vector3 = -camera.global_basis.z
+	forward.y = 0.0
+	return direction.length_squared()>.01 and forward.length_squared()>.01 and direction.normalized().dot(forward.normalized())>.45
+
 func action_text() -> String:
 	if night.active(): return night.action()
 	if inside:
 		if play.active(): return play.hint()
 		var p: Vector3 = game.player.global_position-ROOM
-		if p.distance_to(Vector3(0,.86,5.1))<2.0:
+		if p.distance_to(Vector3(0,.86,5.1))<1.65 and _looking_towards(ROOM+Vector3(0,1.1,5.72)):
 			if is_instance_valid(escort): return "[E] Acompañar al invitado hasta la puerta"
 			return "[E] Salir de casa de Daniel"
 		if p.distance_to(Vector3(0,.86,-.7))<2.2: return "[E] Jugar dominó"
@@ -231,13 +241,15 @@ func action_text() -> String:
 			return "[E] Equipo de música"
 		if p.distance_to(Vector3(3,.86,2.5))<2.2: return "[E] Bebidas y comida"
 		if p.distance_to(Vector3(-3,.86,2.8))<2.2: return "[E] Conversar con Daniel"
-		return "[E] Bailar · [F] Invitar / conversar"
+		if p.distance_to(Vector3(-3,.86,-3.0))<2.0: return "[E] Bailar · [F] Invitar / conversar"
+		return "[F] Invitar / conversar"
 	if int(state.stage)>=2 and _house().is_finite() and not _busy() and not game.garage.inside and game.player.global_position.distance_to(_house()+Vector3.UP*.86)<2.8:
 		return "[E] Entrar a casa de Daniel"
 	return ""
 
 func interact() -> bool:
 	if night.active(): return night.interact()
+	if inside and Time.get_ticks_msec()<interaction_after: return true
 	var action := action_text()
 	if action.is_empty(): return false
 	if play.active(): return true
@@ -251,7 +263,7 @@ func interact() -> bool:
 	elif action.contains("música"): _music_menu()
 	elif action.contains("Bebidas"): _drink_menu()
 	elif action.contains("Daniel"): _daniel_menu()
-	else: play.begin_dance(false)
+	elif action.begins_with("[E] Bailar"): play.begin_dance(false)
 	return true
 
 func _solid(p: Vector3,size: Vector3,color: Color) -> void:
@@ -284,6 +296,9 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 
 func _enter() -> void:
 	inside = true
+	interaction_after = Time.get_ticks_msec()+ENTRY_GRACE_MS
+	game.interact_requested = false
+	if play.active(): play.end_session(false)
 	previous_first = game.first_person
 	marker.hide()
 	exterior.stop()
@@ -314,7 +329,6 @@ func _enter() -> void:
 	_solid(Vector3(0,1.6,5.9),Vector3(12,3.2,.2),wall)
 	_solid(Vector3(0,3.2,0),Vector3(12,.18,12),wall)
 	_solid(Vector3(0,1.05,5.72),Vector3(1.25,2.1,.12),Color("#77584c"))
-	_label("SALIR",Vector3(0,2.5,5.6))
 	_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
 	for x in [-.65,.65]:
 		for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
@@ -327,8 +341,6 @@ func _enter() -> void:
 	# The playable domino controller builds the actual hand and chain.
 	_solid(Vector3(3,.75,-3.2),Vector3(.85,1.5,.5),Color("#30343c"))
 	business._box(room,Vector3(3,.9,-2.93),Vector3(.62,.60,.06),Color("#12151b"))
-	_label("DOMINÓ",Vector3(0,1.8,-.7))
-	_label("MÚSICA",Vector3(3,1.95,-3.2))
 	# A small backup battery is physically beside the speaker.
 	business._box(room,Vector3(3.64,.24,-3.2),Vector3(.34,.44,.30),Color("#485258"))
 	business._box(room,Vector3(3.64,.48,-3.2),Vector3(.20,.05,.10),Color("#202527"))
@@ -342,14 +354,11 @@ func _enter() -> void:
 	for x in [-.12,.12]:
 		business._box(party_photo,Vector3(x,.045,.052),Vector3(.065,.065,.008),Color("#806047"))
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
-	_label("BEBIDAS",Vector3(3,1.75,2.7))
 	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
 	daniel_actor.rotation.y = 1.4
 	if gathering=="Cumpleaños":
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
 		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
-		_label("¡Felicidades!",Vector3(0,2.6,-5.4))
-	elif gathering=="Torneo de dominó": _label("Torneo · 100 tantos",Vector3(-3,2.3,-3.0))
 	for i in range(3):
 		var p: Vector3 = [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
 		var guest := _guest(920+i,p,["Mario","Luis","Rafa"][i],false)
@@ -380,7 +389,7 @@ func _enter() -> void:
 	speaker.max_distance = 25.0
 	speaker.volume_db = -7.0
 	speaker.finished.connect(_next_track)
-	game.player.global_position = ROOM+Vector3(0,.86,4.5)
+	game.player.global_position = ROOM+Vector3(0,.86,3.8)
 	game.player.velocity = Vector3.ZERO
 	game.first_person = true
 	game.yaw = 0.0
