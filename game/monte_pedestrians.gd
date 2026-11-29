@@ -3,7 +3,9 @@ const World = preload("res://cuba_world.gd")
 const Person = preload("res://street_person.gd")
 const Residents = preload("res://resident_simulation.gd")
 const UrbanBuses = preload("res://urban_buses.gd")
-const MAX_WALKERS := 38
+const CityHuman = preload("res://city_human_visual.gd")
+const MAX_WALKERS := 30
+const SIMULATE_AMBIENT_RESIDENTS := false
 const CELL := 4.0
 # A shared route priority: covered portal > sidewalk > curbside roadway.
 const PORTAL_COST := .62
@@ -229,7 +231,7 @@ func _build() -> void:
 	print("Monte: ",graph.get_point_count()," pedestrian waypoints, ",destinations.size()," destinations; carga distribuida ",Time.get_ticks_msec()-started," ms.")
 	for dest in destinations:
 		if String(dest.kind)=="home": home_destinations.append(dest)
-	_restore_profiles()
+	if SIMULATE_AMBIENT_RESIDENTS: _restore_profiles()
 	initialized = true
 	building_graph = false
 	_populate()
@@ -438,7 +440,7 @@ func _save_profile(profile: Dictionary) -> void:
 	life.state.resident_profiles[key] = row
 
 func advance_residents() -> void:
-	if life==null: return
+	if not SIMULATE_AMBIENT_RESIDENTS or life==null: return
 	resident_clock = Residents.now(life.state)
 	if not initialized:
 		var saved: Dictionary = life.state.get("resident_profiles",{})
@@ -490,6 +492,7 @@ func _profile_for(style: int,at: Vector3) -> Dictionary:
 	return profile
 
 func _attach_profile(agent: Dictionary) -> void:
+	if not SIMULATE_AMBIENT_RESIDENTS: return
 	var person: Person = agent.node
 	var profile := _profile_for(person.style_id,person.global_position)
 	profile.active = true
@@ -554,7 +557,7 @@ func _choose_route(agent: Dictionary,force_non_bus: bool = false) -> bool:
 		if force_non_bus and String(dest.kind)=="bus": continue
 		var p := graph.get_point_position(int(dest.id))
 		var dist := origin.distance_to(p)
-		if dist<8.0 or dist>155.0: continue
+		if dist<5.0 or dist>45.0: continue
 		if not _destination_available(int(dest.id),person): continue
 		if String(dest.kind)=="bus":
 			var stop: Dictionary = dest.stop
@@ -600,6 +603,9 @@ func _choose_route(agent: Dictionary,force_non_bus: bool = false) -> bool:
 		var dest: Dictionary = nearby[i]
 		var path := graph.get_point_path(start,int(dest.id))
 		if path.size()<2: continue
+		var route_length := 0.0
+		for j in range(1,path.size()): route_length += path[j-1].distance_to(path[j])
+		if route_length>65.0: continue
 		agent.path = path
 		agent.index = 0
 		agent.destination = dest
@@ -628,9 +634,10 @@ func accept_alighting(node: Node3D) -> bool:
 	var agent := {"node":person,"path":PackedVector3Array(),"index":0,"destination":{},"pause":0.0,"speed":1.35}
 	_attach_profile(agent)
 	if not _choose_route(agent,true):
-		agent.profile.active = false
+		if agent_has_profile(agent): agent.profile.active = false
 		return false
 	person.reparent(self,true)
+	CityHuman.watch(person)
 	person.show()
 	person.add_to_group("bus_yield_walkers")
 	walkers.append(agent)
@@ -667,23 +674,34 @@ func _populate() -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera==null: return
 	var at := camera.global_position
-	# The rental room lives 110 metres above the city. Keep its nearby street
-	# residents active instead of deleting and recreating them on each exit.
-	if at.y>70.0:
-		if outdoor_population_anchor.is_finite(): at = outdoor_population_anchor
-		elif not world.garage_home_site.is_empty(): at = Vector3(world.garage_home_site.door)
-		else: return
-	else: outdoor_population_anchor = at
+	# Pause the ambient crowd while indoors; preserve existing positions.
+	if at.y>70.0: return
+	outdoor_population_anchor = at
 	for i in range(walkers.size()-1,-1,-1):
 		var person: Person = walkers[i].node
 		if person.has_meta("incident_role"): continue
-		if person.global_position.distance_to(at)>190.0:
+		if person.global_position.distance_to(at)>85.0:
 			if agent_has_profile(walkers[i]): walkers[i].profile.active = false
 			person.queue_free()
 			walkers.remove_at(i)
 	if walkers.size()>=MAX_WALKERS: return
-	var candidates := _near_ids(at,100.0)
-	candidates.shuffle()
+	# Spawn at verified door thresholds first. Avoid visible pop-in.
+	var doors: Array = []
+	for dest in destinations:
+		if not bool(dest.get("door",false)): continue
+		var p := graph.get_point_position(int(dest.id))
+		var distance := p.distance_to(at)
+		if distance<10.0 or distance>58.0: continue
+		if camera.is_position_in_frustum(p+Vector3.UP*.9): continue
+		doors.append(int(dest.id))
+	doors.shuffle()
+	var candidates := doors
+	if candidates.is_empty():
+		for id in _near_ids(at,55.0):
+			var p := graph.get_point_position(int(id))
+			if p.distance_to(at)>12.0 and not camera.is_position_in_frustum(p+Vector3.UP*.9):
+				candidates.append(id)
+		candidates.shuffle()
 	var added := 0
 	var attempts := 0
 	var scanned := 0
@@ -703,19 +721,21 @@ func _populate() -> void:
 			if not is_instance_valid(other) or bool(agent.get("indoors",false)): continue
 			var distance := other.global_position.distance_to(p)
 			if distance<12.0: local_count += 1
-			if distance<2.1 or local_count>=4:
+			if distance<1.6 or local_count>=6:
 				safe = false
 				break
 		if not safe: continue
 		attempts += 1
 		var person := Person.new()
 		add_child(person)
-		var style := _resident_style(p)
+		serial += 1
+		var style := _resident_style(p) if SIMULATE_AMBIENT_RESIDENTS else serial
 		if style<0:
 			person.queue_free()
 			return
 		person.setup(style,false,true)
 		person.global_position = p
+		CityHuman.watch(person)
 		var agent := {"node":person,"path":PackedVector3Array(),"index":0,"destination":{},"pause":0.0,"speed":1.12+float(posmod(style,7))*.065}
 		_attach_profile(agent)
 		agent.speed = float(agent.speed)*person.gait
@@ -724,7 +744,7 @@ func _populate() -> void:
 			walkers.append(agent)
 			added += 1
 		else:
-			agent.profile.active = false
+			if agent_has_profile(agent): agent.profile.active = false
 			person.queue_free()
 
 # A horn gives a walker a checked path out of the bus lane, not a
@@ -787,7 +807,7 @@ func yield_to_runner(runner: Person,target: Vector3) -> void:
 
 func tick(delta: float) -> void:
 	# Keep monotonic elapsed time, initialized from the saved city clock.
-	if life!=null and life.state.has("day"):
+	if SIMULATE_AMBIENT_RESIDENTS and life!=null and life.state.has("day"):
 		resident_clock = Residents.now(life.state)
 		if resident_clock-resident_sim_clock>=15.0:
 			resident_sim_clock = resident_clock
@@ -800,6 +820,8 @@ func tick(delta: float) -> void:
 		building_graph = true
 		_build()
 		return
+	var active_camera := get_viewport().get_camera_3d()
+	if active_camera!=null and active_camera.global_position.y>70.0: return
 	elapsed += delta
 	if elapsed<.065: return
 	var dt := elapsed
@@ -819,7 +841,8 @@ func tick(delta: float) -> void:
 			agent.pause = 0.0
 			if not _choose_route(agent,true): agent.pause = .5
 		var distance_sq := person.global_position.distance_squared_to(camera.global_position) if camera!=null else 0.0
-		person.visible = not bool(agent.get("indoors",false)) and distance_sq<14400.0
+		person.visible = not bool(agent.get("indoors",false)) and distance_sq<5625.0
+		if distance_sq>4900.0 and not agent.has("yield_target"): continue
 		# Far pedestrians retain their route but use fewer collision/animation
 		# updates. Near the player and during incidents the full rate remains.
 		agent.lod_dt = float(agent.get("lod_dt",0.0))+dt
@@ -827,7 +850,10 @@ func tick(delta: float) -> void:
 		var actor_dt: float = agent.lod_dt
 		agent.lod_dt = 0.0
 		var on_road := _road_point(person.global_position)
-		person.phone_idle = not on_road and float(agent.pause)>0.0 and not bool(agent.get("indoors",false)) and distance_sq<900.0
+		var idle := not on_road and float(agent.pause)>0.0 and not bool(agent.get("indoors",false))
+		var roles: Array[String] = ["idle","smoke","eat","phone","idle"]
+		person.set_meta("city_idle_activity",roles[posmod(person.style_id,roles.size())] if idle else "")
+		person.phone_idle = false
 		if on_road and not bool(agent.get("indoors",false)):
 			person.remove_meta("conversation_until")
 			var current_path: PackedVector3Array = agent.path
@@ -908,7 +934,8 @@ func tick(delta: float) -> void:
 				agent.pause = 3.0+float(posmod(person.style_id,8))
 				if agent_has_profile(agent) and String(agent.profile.activity)=="home": agent.pause = 25.0
 			else:
-				agent.pause = .5
+				# Local sidewalk activity instead of continuous route churn.
+				agent.pause = 9.0+float(posmod(person.style_id,5))*3.0
 			continue
 		var p: Vector3 = path[index]
 		# Recheck the live scene: walkers use scripted movement rather than
