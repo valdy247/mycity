@@ -43,6 +43,7 @@ const PASSPORT_INTERACTION := Vector3(-2.7,0,-24.15)
 # Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
 # z=-23.53±.215. Include the document corner radius (~.10 m).
 const PASSPORT_COUNTER_TOP := 1.09
+const PASSPORT_REST := Vector3(-2.80,1.098,-23.53)
 const PASSPORT_CLEARANCE := .135
 const PASSPORT_HELD := Vector3(.31,-.38,-.55)
 const PASSPORT_ANGLE := Vector3(.55,0,-.18)
@@ -153,6 +154,7 @@ var driver_return_index := 0
 var driver_ready := false
 var cabin_look := Vector2.ZERO
 var waiting_people: Array[Person] = []
+var outside_people: Array[Person] = []
 var terminal_people: Array[Dictionary] = []
 var ambient_bag_slots: Dictionary = {}
 var ambient_trolley: Node3D
@@ -321,8 +323,8 @@ func _fp_limb(color: Color,taper: float) -> MeshInstance3D:
 func _make_first_person() -> void:
 	fp_rig = Node3D.new()
 	camera.add_child(fp_rig)
-	var skin := Color("#c28b66")
-	var sleeve := Color("#8b969c")
+	var skin := Color("#cfa58e")
+	var sleeve := Color("#6889a4")
 	# Body-space shirt joins both shoulders. Looking down must reveal a
 	# continuous body, never the open end of a camera-mounted sleeve.
 	fp_body = Node3D.new()
@@ -334,16 +336,32 @@ func _make_first_person() -> void:
 		fp_rig.add_child(hand)
 		var upper := _fp_limb(skin,.40)
 		var cuff := _fp_rounded(fp_rig,Vector3.ZERO,Vector3.ONE,sleeve)
-		var fore := _fp_limb(skin,.31)
+		var fore := _fp_limb(skin,.72)
+		var fore_sleeve := _fp_limb(sleeve,.80)
 		var elbow := _fp_rounded(fp_rig,Vector3.ZERO,Vector3(.094,.105,.094),skin)
-		_fp_rounded(hand,Vector3(0,-.008,0),Vector3(.080,.085,.045),skin)
+		# More anatomical hand proportions, tapered fingers with separate
+		# phalanges, knuckles and nails. Still a lightweight procedural rig.
+		_fp_rounded(hand,Vector3(0,-.012,0),Vector3(.078,.090,.035),skin)
+		_fp_rounded(hand,Vector3(-float(side)*.023,-.021,-.008),Vector3(.043,.060,.030),skin)
+		var lengths: Array[float] = [.063,.073,.070,.054]
 		for finger in range(4):
-			var x := -.027+float(finger)*.018
-			_fp_rounded(hand,Vector3(x,.033,-.006),Vector3(.018,.048,.023),skin)
-			_fp_rounded(hand,Vector3(x,.052,-.021),Vector3(.017,.023,.036),skin)
-		var thumb := _fp_rounded(hand,Vector3(-float(side)*.043,.006,-.009),Vector3(.027,.055,.033),skin)
-		thumb.rotation.z = -float(side)*.48
-		fp_arms.append({"upper":upper,"cuff":cuff,"fore":fore,"elbow":elbow,"hand":hand,"target":Vector3(float(side)*.28,-.18,-.26)})
+			var x := (-.027+float(finger)*.018)*float(side)
+			var length: float = lengths[finger]
+			var a := Vector3(x,.026,0)
+			var b := a+Vector3(0,length*.46,-.008)
+			var c := b+Vector3(0,length*.26,-length*.20)
+			var d := c+Vector3(0,length*.09,-length*.22)
+			_fp_digit(hand,a,b,.018,skin)
+			_fp_digit(hand,b,c,.016,skin)
+			_fp_digit(hand,c,d,.014,skin)
+			var nail := _fp_rounded(hand,c.lerp(d,.56)+Vector3(0,.006,.004),Vector3(.010,.012,.006),Color("#dcb4a5"))
+			nail.rotation.x = -.60
+		var thumb_base := Vector3(-float(side)*.028,-.013,-.007)
+		var thumb_joint := Vector3(-float(side)*.047,.010,-.021)
+		var thumb_tip := Vector3(-float(side)*.039,.035,-.036)
+		_fp_digit(hand,thumb_base,thumb_joint,.023,skin)
+		_fp_digit(hand,thumb_joint,thumb_tip,.019,skin)
+		fp_arms.append({"upper":upper,"cuff":cuff,"fore":fore,"fore_sleeve":fore_sleeve,"elbow":elbow,"hand":hand,"target":Vector3(float(side)*.28,-.18,-.26)})
 	_tick_first_person(0.0,false)
 
 func _fp_segment(mesh: MeshInstance3D,a: Vector3,b: Vector3,width: float) -> void:
@@ -356,6 +374,10 @@ func _carried_bag_transform() -> Transform3D:
 	# Carry beside the body, not directly in front of the camera. Pitching the
 	# view does not rotate the suitcase or stretch the arm.
 	return camera.global_transform.affine_inverse()*player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.36,-.50,-.37))
+
+func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) -> void:
+	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
+	_fp_segment(part,a,b,width)
 
 func _tick_first_person(delta: float,moving: bool) -> void:
 	if not is_instance_valid(fp_rig): return
@@ -384,6 +406,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		var upper: MeshInstance3D = arm["upper"]
 		var cuff: MeshInstance3D = arm["cuff"]
 		var fore: MeshInstance3D = arm["fore"]
+		var fore_sleeve: MeshInstance3D = arm["fore_sleeve"]
 		var joint: MeshInstance3D = arm["elbow"]
 		# The free hand stays outside the first-person view; never display
 		# a detached sleeve or idle fist beside the luggage.
@@ -392,6 +415,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		upper.visible = engaged
 		cuff.visible = engaged
 		fore.visible = engaged
+		fore_sleeve.visible = engaged
 		joint.visible = engaged
 		if not engaged: continue
 		# Anatomical shoulder position in body space, joined to the shirt.
@@ -415,7 +439,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			angle = Vector3(-.72,0,-.18)
 		if i==1 and fp_action_time>0.0 and is_instance_valid(fp_action_prop):
 			if fp_action_prop==passport:
-				target = player.to_local(passport.to_global(Vector3(.048,-.015,.015)))
+				target = player.to_local(passport.to_global(Vector3(.048,.015,.015)))
 			else:
 				target = player.to_local(fp_action_prop.to_global(Vector3(0,.535,.025)))
 				holding_bag = true
@@ -445,17 +469,24 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		# Rounded sleeves overlap the shirt and upper arm; the skin starts
 		# inside the fabric instead of leaving a visible gap or flat cap.
 		var sleeve_start := shoulder.lerp(Vector3(0,.32,.018),.23)
-		var sleeve_end := shoulder.lerp(elbow,.65)
+		var sleeve_end := elbow
 		_fp_segment(cuff,body_to_view*sleeve_start,body_to_view*sleeve_end,.135)
 		_fp_segment(upper,body_to_view*shoulder.lerp(elbow,.40),body_to_view*elbow,.105)
-		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.085)
+		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.075)
+		_fp_segment(fore_sleeve,body_to_view*elbow,body_to_view*elbow.lerp(wrist,.63),.103)
 		joint.position = body_to_view*elbow
 
 func _passport_clear_counter(pose: Transform3D) -> Transform3D:
 	var at := pose.origin
-	# Conservative clearance works for any rotation of the 10.5 x 15 cm book.
+	# Calculate actual rotated book clearance rather than levitating its
+	# centre by a fixed 13.5 cm. A flat passport sits directly on the top.
 	if absf(at.x+2.7)<=1.105+PASSPORT_CLEARANCE and absf(at.z+23.53)<=.215+PASSPORT_CLEARANCE:
-		at.y = maxf(at.y,PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE)
+		var low := INF
+		for x in [-.0525,.0525]:
+			for y in [-.006,.023]:
+				for z in [-.075,.075]:
+					low = minf(low,(pose.basis*Vector3(x,y,z)).y)
+		at.y = maxf(at.y,PASSPORT_COUNTER_TOP-low+.002)
 	pose.origin = at
 	return pose
 
@@ -472,22 +503,13 @@ func _update_held_passport() -> void:
 
 func _passport_transfer_frame(t: float,from: Transform3D,destination: Transform3D) -> void:
 	if not is_instance_valid(passport): return
-	# Re-evaluate the endpoint in world space: the officer's hand can move.
 	var parent := passport.get_parent() as Node3D
 	if parent==null: return
 	var finish := _passport_clear_counter(parent.global_transform*destination)
 	var start := _passport_clear_counter(from)
-	var lift := maxf(maxf(start.origin.y,finish.origin.y),PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE+.07)
-	var a := start.origin
-	var b := finish.origin
-	var high_a := Vector3(a.x,lift,a.z)
-	var high_b := Vector3(b.x,lift,b.z)
-	var at: Vector3
-	if t<.25: at = a.lerp(high_a,smoothstep(0.0,.25,t))
-	elif t<.75: at = high_a.lerp(high_b,smoothstep(.25,.75,t))
-	else: at = high_b.lerp(b,smoothstep(.75,1.0,t))
-	var pose := start.interpolate_with(finish,t)
-	pose.origin = at
+	# One continuous reach between the player's grip and the counter;
+	# actual rotated corners determine minimum clearance along the way.
+	var pose := start.interpolate_with(finish,smoothstep(0.0,1.0,t))
 	passport.global_transform = _passport_clear_counter(pose)
 
 func _pocket_passport_frame(t: float) -> void:
@@ -829,7 +851,7 @@ func _make_terminal() -> void:
 	var booth := Vector3(-2.7,0,-22.5)
 	var panel := Color("#d5d0c3")
 	_box(self,booth+Vector3(0,.51,-.96),Vector3(2.15,1.02,.12),panel,true)
-	_box(self,booth+Vector3(0,1.04,-1.03),Vector3(2.21,.10,.43),metal)
+	_box(self,booth+Vector3(0,1.04,-1.03),Vector3(2.21,.10,.43),metal,true)
 	_box(self,booth+Vector3(0,2.28,0),Vector3(2.25,.36,2.12),red)
 	_box(self,booth+Vector3(0,1.08,.97),Vector3(2.15,2.16,.12),panel,true)
 	for side in [-1.0,1.0]:
@@ -850,16 +872,16 @@ func _make_terminal() -> void:
 	# A lower side desk leaves knee room and an unobstructed exchange
 	# window. The laptop faces the seated officer, not the passenger.
 	var desk_color := Color("#a2a6a4")
-	_box(self,booth+Vector3(-.75,.74,-.49),Vector3(.52,.06,.72),desk_color)
+	_box(self,booth+Vector3(-.75,.74,-.49),Vector3(.52,.06,.72),desk_color,true)
 	for z in [-.76,-.22]:
 		_box(self,booth+Vector3(-.91,.36,float(z)),Vector3(.055,.72,.055),metal)
 	_box(self,booth+Vector3(-.75,.789,-.51),Vector3(.37,.035,.27),Color("#363b3f"))
 	_box(self,booth+Vector3(-.75,.94,-.65),Vector3(.37,.29,.035),Color("#333b40")).rotation.x = -.12
 	_box(self,booth+Vector3(-.75,.94,-.628),Vector3(.33,.245,.012),Color("#596f7d")).rotation.x = -.12
 	# Shift the chair and officer 45 cm toward the service counter.
-	_box(self,booth+Vector3(0,.48,-.25),Vector3(.48,.10,.48),Color("#343a3e"))
-	_box(self,booth+Vector3(0,.81,.02),Vector3(.48,.65,.09),Color("#343a3e"))
-	_box(self,booth+Vector3(0,.24,-.25),Vector3(.09,.45,.09),metal)
+	_box(self,booth+Vector3(0,.48,-.37),Vector3(.48,.10,.48),Color("#343a3e"))
+	_box(self,booth+Vector3(0,.81,-.10),Vector3(.48,.65,.09),Color("#343a3e"))
+	_box(self,booth+Vector3(0,.24,-.37),Vector3(.09,.45,.09),metal)
 	_terminal_sign("CONTROL DE PASAPORTES",Vector3(0,3.40,-20.23),Vector2(5.4,.65),.0065,false,PI)
 	for side in [-1.0,1.0]:
 		_box(self,Vector3(float(side)*1.7,.55,-20),Vector3(.32,1.10,.55),metal,true)
@@ -1287,16 +1309,33 @@ func _make_people() -> void:
 		var person := Person.new()
 		add_child(person)
 		person.setup(330+i*17,i==0 or i==5,true)
-		var asset: String = ["worker","female_06","male_02","female_10","male_16","worker","female_06","male_02"][i]
+		var asset: String = ["worker","female_01","male_02","female_17","male_16","worker","female_01","male_02"][i]
 		_airport_human(person,asset)
 		person.position = Vector3(-28+float(i)*7.7,.03,6.4 if i%2==0 else 8.4)
 		_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
 		person.rotation.y = PI*.5
-		if i%3==1: person.set_bag(true)
+		# No floating proxy bags on exterior passengers. Activities are
+		# assigned after all eight people have been created.
+		person.set_bag(false)
+		person.phone_idle = false
+		outside_people.append(person)
 		if i in [2,6]:
 			walkers.append({"node":person,"origin":person.position,"side":1.0,"pause":float(i)*.45})
 		else:
 			waiting_people.append(person)
+	# Adult male passenger smoking outdoors; separate phone user and a
+	# conversation pair near the taxi rank, clear of the walking lanes.
+	_assign_outside_activity(outside_people[4],"smoke",3.4)
+	_assign_outside_activity(outside_people[3],"phone",1.2)
+	var speaker_a := outside_people[5]
+	var speaker_b := outside_people[7]
+	speaker_a.position = Vector3(12.7,.03,7.0)
+	speaker_b.position = Vector3(13.9,.03,7.15)
+	var facing := speaker_b.position-speaker_a.position
+	speaker_a.rotation.y = atan2(facing.x,facing.z)
+	speaker_b.rotation.y = atan2(-facing.x,-facing.z)
+	_assign_outside_activity(speaker_a,"talk",.8,speaker_b)
+	_assign_outside_activity(speaker_b,"talk",4.5,speaker_a)
 	# The driver stays outside the car footprint and walks along the curb side.
 	driver = Person.new()
 	add_child(driver)
@@ -1324,8 +1363,8 @@ func _make_terminal_people() -> void:
 	for i in range(2):
 		var x := -10.5 if i==0 else 7.3
 		var z := -26.8 if i==0 else -5.1
-		var a := _terminal_person(561+i*39,Vector3(x,.03,z),false,"female_06" if i==0 else "male_16")
-		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12),false,"male_02" if i==0 else "female_10")
+		var a := _terminal_person(561+i*39,Vector3(x,.03,z),false,"female_01" if i==0 else "male_16")
+		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12),false,"male_02" if i==0 else "female_17")
 		a.rotation.y = PI*.5
 		b.rotation.y = -PI*.5
 		terminal_people.append({"node":a,"role":"talk","partner":b,"offset":float(i)*3.0})
@@ -1338,7 +1377,7 @@ func _make_terminal_people() -> void:
 	collector.rotation.y = 0.0
 	terminal_people.append({"node":collector,"role":"collect","state":0,"pause":2.0,"bag_slot":0,"index":0,"route":[Vector3(5,.03,-13.40),Vector3(5,.03,-16.0),Vector3(9.5,.03,-16.0)],"bag":null})
 	# A separate ambient trolley, never used by the player's mission.
-	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6),false,"female_10")
+	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6),false,"female_17")
 	pusher.rotation.y = 0.0
 	ambient_trolley = Node3D.new()
 	add_child(ambient_trolley)
@@ -1459,6 +1498,10 @@ func _tick_bag_collector(item: Dictionary,delta: float) -> void:
 			item.state = 0
 			item.pause = 4.0
 
+func _assign_outside_activity(person: Person,role: String,offset: float,partner: Node3D=null) -> void:
+	var adapter := person.get_node_or_null("AirportHumanoid")
+	if is_instance_valid(adapter): adapter.set_ambient_activity(role,offset,partner)
+
 func _idle_person(person: Person,delta: float,offset: float) -> void:
 	person.animate(delta,false)
 	var t := ambient_clock+offset
@@ -1512,6 +1555,9 @@ func _make_player() -> void:
 	collision.shape = capsule
 	player.add_child(collision)
 	player.position = progress.checkpoint
+	# Recover old checkpoints saved inside the previously non-solid lip.
+	if progress.stage in [1,2] and absf(player.position.x+2.7)<1.40 and player.position.z>-24.05 and player.position.z<-21.20:
+		player.position.z = -24.07
 	camera = Camera3D.new()
 	player.add_child(camera)
 	camera.position = Vector3(0,.67,0)
@@ -1594,7 +1640,7 @@ func _make_arrivals_props() -> void:
 	add_child(officer)
 	officer.setup(331)
 	_airport_human(officer,"officer",true)
-	officer.position = Vector3(-2.7,-.33,-22.75)
+	officer.position = Vector3(-2.7,-.33,-22.87)
 	officer.rotation.y = PI
 	officer.scale = Vector3(.94,.94,.94)
 	for leg in officer.limbs: leg.rotation.x = -PI*.5
@@ -2020,16 +2066,13 @@ func _near(at: Vector3,radius: float=1.45) -> bool:
 	return Vector2(player.global_position.x,player.global_position.z).distance_to(Vector2(at.x,at.z))<=radius
 
 func _place_officer_passport() -> void:
-	var grip := officer_grip
+	# The document is physically supported by the counter throughout
+	# inspection. The agent reaches toward it; it is never a floating prop.
 	var adapter := officer.get_node_or_null("AirportHumanoid")
 	if is_instance_valid(adapter):
 		adapter.set_officer_document(true,spoken_welcome)
-		var real_grip: Node3D = adapter.passport_grip()
-		if is_instance_valid(real_grip): grip = real_grip
-	if passport.get_parent()!=grip: passport.reparent(grip,false)
-	passport.position = Vector3(0,.009,-.018)
-	passport.rotation = Vector3(0,0,-.08)
-	passport.global_transform = _passport_clear_counter(passport.global_transform)
+	if passport.get_parent()!=self: passport.reparent(self,false)
+	passport.global_transform = Transform3D(Basis.IDENTITY,PASSPORT_REST)
 
 func _sync() -> void:
 	var step := progress.stage
