@@ -395,6 +395,8 @@ func end_session(reward: bool = true) -> void:
 	domino_camera = null
 	game.play_camera.make_current()
 	mode = ""
+	game.interact_requested = false
+	party.interaction_after = Time.get_ticks_msec()+650
 	place_lock = 0.0
 	if is_instance_valid(overlay): overlay.queue_free()
 	overlay = null
