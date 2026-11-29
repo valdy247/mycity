@@ -2,6 +2,9 @@ extends Node3D
 # Chapter 1. Uses the normal Havana street graph and the airport taxi's cabin.
 const Person = preload("res://street_person.gd")
 const AirportHuman = preload("res://daniel_humanoid.gd")
+const ClassicTaxi = preload("res://classic_taxi_visual.gd")
+var classic_cab_visual: Node3D
+var classic_last_position := Vector3.INF
 const MorningStory = preload("res://morning_story.gd")
 const InvestmentStory = preload("res://investment_story.gd")
 var investment: InvestmentStory
@@ -339,10 +342,12 @@ func _build_story_cab() -> void:
 		if child is MeshInstance3D or child is Label3D: child.hide()
 	var visual := Node3D.new()
 	cab.add_child(visual)
+	classic_cab_visual = visual
+	classic_last_position = cab.global_position
 	_car_shell(visual,Color("#d6ad47"),true)
-	_box(visual,Vector3(0,1.75,-.1),Vector3(.54,.18,.30),Color("#ead16e"))
-	_label3(visual,"TAXI",Vector3(0,1.75,.061),.003,Color("#222222"))
-	_label3(visual,"TAXI",Vector3(0,1.75,-.261),.003,Color("#222222")).rotation.y = PI
+	_box(visual,Vector3(0,1.84,-.1),Vector3(.54,.15,.30),Color("#ead16e"))
+	_label3(visual,"TAXI",Vector3(0,1.84,.061),.003,Color("#222222"))
+	_label3(visual,"TAXI",Vector3(0,1.84,-.261),.003,Color("#222222")).rotation.y = PI
 	driver = Person.new()
 	cab.add_child(driver)
 	driver.setup(414)
@@ -825,6 +830,12 @@ func handle_look(relative: Vector2) -> void:
 		game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 
 func tick(delta: float) -> void:
+	if is_instance_valid(cab) and is_instance_valid(classic_cab_visual):
+		var at := cab.global_position
+		if classic_last_position.is_finite():
+			var distance := Vector2(at.x-classic_last_position.x,at.z-classic_last_position.z).length()
+			if distance<3.0: ClassicTaxi.spin(classic_cab_visual,distance)
+		classic_last_position = at
 	_update_house_arrow(delta)
 	_update_bag_markers()
 	match phase:
@@ -1094,6 +1105,9 @@ func _car_shell(root: Node3D,paint: Color,interactive: bool,police: bool = false
 		_make_taxi_interior(root,door,police)
 	else:
 		_box(root,Vector3(0,1.0,-1.65),Vector3(1.72,.09,1.2),paint)
+	if not police:
+		if interactive: ClassicTaxi.refine(root,paint,true,lid,door,opposite_door)
+		else: ClassicTaxi.refine(root,paint,false)
 
 func _rounded_luggage_mesh() -> ArrayMesh:
 	# Rounded rectangle extruded through depth; all seven bags share one mesh.
