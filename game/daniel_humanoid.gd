@@ -1,12 +1,14 @@
 extends Node3D
 # Shared two-character pilot. The original gameplay pivots/colliders remain
-# authoritative. Use the same baked-skin geometry that rendered correctly
-# in the isolated Godot viewer, not the unskinned GLB bind AABB.
+# authoritative. Bake only during initialization to measure and capture the
+# fallback pose. During play the renderer deforms the original skinned mesh.
 const MODEL_PATH := "res://characters/local/daniel.glb"
 const PLAYER_PATH := "res://characters/local/human_realistic.glb"
 const NEAR_DISTANCE := 16.0
 const FAR_DISTANCE := 21.0
-const SAMPLE_INTERVAL := 1.0/15.0
+const SAMPLE_INTERVAL := 1.0/30.0
+# 0 = native skinning, 1 = static diagnostic, 2 = original low-poly baseline.
+var render_mode := 0
 
 var person: Node3D
 var model: Node3D
@@ -29,7 +31,6 @@ var bone_axes: Dictionary = {}
 var human_names: Dictionary = {}
 var detail_visible := false
 var initialized := false
-var bake_pending := false
 var sample_clock := 0.0
 var blink_clock := 0.0
 var last_angles: Array[float] = []
@@ -59,6 +60,8 @@ func _attach(actor: Node3D,path: String,leg_pivots: Array,knee_pivots: Array,arm
 		old_meshes.append(mesh)
 		old_visibility.append(mesh.visible)
 	actor.add_child(self)
+	add_to_group("mycity_humanoid_visuals")
+	if OS.get_cmdline_user_args().has("--static-humans"): render_mode = 1
 	_initialize_model.call_deferred()
 	return true
 
@@ -156,6 +159,9 @@ func _initialize_model() -> void:
 		if mesh.get_skin_reference()!=null:
 			baked = mesh.bake_mesh_from_current_skeleton_pose()
 		var geometry: Mesh = baked if baked!=null else mesh.mesh
+		# Cull against the real skinned local bounds, not the bind pose.
+		var posed_box := geometry.get_aabb()
+		mesh.custom_aabb = posed_box.grow(maxf(.01,posed_box.size.length()*.65))
 		var relative := model_mount.global_transform.affine_inverse()*mesh.global_transform
 		var box: AABB = relative*geometry.get_aabb()
 		if not box.size.is_finite() or box.size.y<=.000001:
@@ -216,7 +222,6 @@ func _initialize_model() -> void:
 		await get_tree().process_frame
 		if not is_inside_tree(): return
 		_update_baked()
-	model.hide()
 	initialized = true
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
@@ -251,9 +256,15 @@ func _abort(reason: String) -> void:
 
 func _set_detail(value: bool) -> void:
 	detail_visible = value
-	snapshot.visible = value
+	var use_human := value and render_mode!=2
+	model.visible = use_human and render_mode==0
+	snapshot.visible = use_human and render_mode==1
 	for i in range(old_meshes.size()):
-		if is_instance_valid(old_meshes[i]): old_meshes[i].visible = not value and old_visibility[i]
+		if is_instance_valid(old_meshes[i]): old_meshes[i].visible = not use_human and old_visibility[i]
+
+func set_render_mode(mode: int) -> void:
+	render_mode = posmod(mode,3)
+	if initialized: _set_detail(detail_visible)
 
 func _rotate(key: String,pitch: float,roll: float = 0.0) -> void:
 	if not bone_ids.has(key): return
@@ -303,17 +314,15 @@ func _process(delta: float) -> void:
 		var distance := camera.global_position.distance_to(person.global_position)
 		var near := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
 		if near!=detail_visible: _set_detail(near)
-	if not detail_visible: return
-	if bake_pending:
-		bake_pending = false
-		_update_baked()
+	if not detail_visible or render_mode==2: return
 	# Original facial blink code can re-enable a proxy eye. Keep proxy hidden.
 	for mesh in old_meshes:
 		if is_instance_valid(mesh) and mesh.visible: mesh.hide()
+	if render_mode==1: return
 	sample_clock += delta
 	if sample_clock<SAMPLE_INTERVAL: return
 	sample_clock = 0.0
-	var changed := _sample_pose()
+	_sample_pose()
 	var previous := blink_clock
 	blink_clock = fposmod(blink_clock+SAMPLE_INTERVAL,4.4)
 	if blink_clock<.16 or previous<.16:
@@ -323,6 +332,5 @@ func _process(delta: float) -> void:
 			var indices := blink_indices[i]
 			if indices.x>=0: mesh.set_blend_shape_value(indices.x,blink)
 			if indices.y>=0: mesh.set_blend_shape_value(indices.y,blink)
-		changed = changed or not blink_meshes.is_empty()
-	# Sample the posed skeleton on the next frame, not the stale render pose.
-	if changed: bake_pending = true
+	# The native renderer handles skeletal deformation; no mesh readback or
+	# allocation takes place during movement.
