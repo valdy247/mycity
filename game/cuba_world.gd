@@ -3141,6 +3141,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if not home_wall.is_empty():
 			var home_at: Vector3 = Geometry3D.get_closest_point_to_segment(home_pin,home_wall.a,home_wall.b)
 			preserve_home = home_at.distance_to(home_pin)<9.0
+		if photo_home: preserve_home = true
 		if not monte_front.is_empty() and not market: front = monte_front
 		if not market and not preserve_home and not avenue_faces.is_empty(): front = avenue_faces[0]
 		if front.is_empty() and not faces.is_empty(): front = faces[0]
