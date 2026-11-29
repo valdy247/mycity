@@ -992,6 +992,15 @@ func _input(event: InputEvent) -> void:
 	if home_exit_loading:
 		get_viewport().set_input_as_handled()
 		return
+	# Daniel owns his doorway and interior interaction before the generic
+	# home/commerce handlers. Consume the key once, including a blocked visit.
+	if is_instance_valid(daniel_mission) and not touch_blocked() and not business.modal_open() and event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E):
+		if daniel_mission.inside or daniel_mission.action_text()=="[E] Entrar a casa de Daniel":
+			interact_requested = false
+			daniel_mission.interact()
+			_update_hud()
+			get_viewport().set_input_as_handled()
+			return
 	# In free play the home portal must not depend on mouse capture or legacy mission input.
 	if adaptation_mode and player!=null and garage!=null and not driving and not taxi_riding and not bus_riding and not garage.riding and not touch_blocked() and (arrival_story==null or not arrival_story.active()) and event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E):
 		if garage.rental_entry_near(player.global_position) or (garage.inside and garage.action_text(player.global_position).begins_with("[E]")):
