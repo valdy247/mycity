@@ -70,11 +70,13 @@ static func install(home) -> void:
 		for child in parent.get_children():
 			if child is MeshInstance3D and child.mesh is TorusMesh: child.hide()
 	var basin := _lathe([Vector2(.13,-.095),Vector2(.25,-.08),Vector2(.35,-.018),Vector2(.38,.055),Vector2(.37,.08),Vector2(.32,.08),Vector2(.29,.043),Vector2(.23,-.02),Vector2(.12,-.055),Vector2(.001,-.055)])
-	var bowl := _mesh(sink,basin,Vector3(0,.88,.055),mats["porcelain"])
+	var shell_mat: StandardMaterial3D = mats["porcelain"].duplicate()
+	shell_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var bowl := _mesh(sink,basin,Vector3(0,.88,.055),shell_mat)
 	bowl.scale.z = .72
 	_cylinder(sink,Vector3(0,.829,.055),.024,.009,mats["chrome"])
 	var toilet_bowl := _lathe([Vector2(.15,-.10),Vector2(.23,-.07),Vector2(.26,.02),Vector2(.26,.08),Vector2(.235,.095),Vector2(.185,.09),Vector2(.16,.02),Vector2(.09,-.035),Vector2(.001,-.04)])
-	var wc := _mesh(toilet,toilet_bowl,Vector3(0,.46,.08),mats["porcelain"])
+	var wc := _mesh(toilet,toilet_bowl,Vector3(0,.46,.08),shell_mat)
 	wc.scale.z = 1.26
 	var seat := TorusMesh.new()
 	seat.inner_radius = .185
@@ -166,7 +168,7 @@ static func _lathe(profile: Array) -> ArrayMesh:
 			var v1 := Vector3(cos(t1)*a.x,a.y,sin(t1)*a.x)
 			var v2 := Vector3(cos(t1)*b.x,b.y,sin(t1)*b.x)
 			var v3 := Vector3(cos(t0)*b.x,b.y,sin(t0)*b.x)
-			for v in [v0,v3,v2,v0,v2,v1]:
+			for v in [v0,v1,v2,v0,v2,v3]:
 				st.add_vertex(v)
 	st.index()
 	st.generate_normals()
