@@ -1888,7 +1888,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 	if was_speaking:
 		if migration_voice.playing: migration_voice.stop()
 		active_speaker = ""
-	if progress.stage==1 and not migration_greeted and _near(PASSPORT_INTERACTION,1.35):
+	if progress.stage==1 and not migration_greeted and (_near_passport_window() or _near(PASSPORT_INTERACTION,1.35)):
 		migration_greeted = true
 		_migration_line("greeting")
 	elif progress.stage==2 and not spoken_welcome:
@@ -1981,7 +1981,11 @@ func _position_marker() -> void:
 		marker_arrow.pixel_size = .010
 
 func _near_passport_window() -> bool:
-	return _near(PASSPORT_INTERACTION,.85) and player.global_position.z<=-23.85 and absf(player.global_position.x+2.7)<=.85
+	# Front face of the solid booth panel is z=-23.52; the capsule
+	# (radius .29) can stop at about -23.81, not necessarily -23.85.
+	# Measure from the actual service window, including its whole width.
+	var at := player.global_position
+	return absf(at.x+2.7)<=1.10 and at.z<=-23.55 and at.z>=-25.35
 
 func _near(at: Vector3,radius: float=1.45) -> bool:
 	return Vector2(player.global_position.x,player.global_position.z).distance_to(Vector2(at.x,at.z))<=radius
@@ -2198,7 +2202,7 @@ func _interact() -> void:
 	if step in [1,2] and not _near_passport_window():
 		_notice("Acércate de frente a la ventanilla de migración.")
 		return
-	if (step==16 and not _can_board()) or (step!=16 and not _near(_target(),1.60)):
+	if (step==16 and not _can_board()) or (step not in [1,2,16] and not _near(_target(),1.60)):
 		_notice("Acércate a una de las puertas traseras." if step==16 else "Acércate al objetivo marcado.")
 		return
 	if step==16 and not driver_ready:
@@ -2699,7 +2703,7 @@ func _physics_process(delta: float) -> void:
 	if progress.stage==Progress.COMPLETE: return
 	if marker.visible:
 		_position_marker()
-		marker_arrow.visible = not _near(_target(),1.60)
+		marker_arrow.visible = not (_near_passport_window() if progress.stage in [1,2] else _near(_target(),1.60))
 	var near := _can_board() if progress.stage==16 else _near(_target(),1.60)
 	if progress.stage in [1,2]: near = _near_passport_window()
 	var actions := ["","Entregar pasaporte","Recoger pasaporte","","Recoger maleta","Recoger primera maleta","Cargar maleta en carrito","Recoger segunda maleta","Cargar maleta en carrito","","","Tomar primera maleta","Guardar en maletero","Tomar segunda maleta","Guardar en maletero","","Subir al taxi"]
