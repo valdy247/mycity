@@ -14,7 +14,7 @@ $null = New-Item -ItemType Directory -Path $backup
 $names = @('home_garage.gd','arrival_story.gd','main.gd')
 $written = $false
 function Read-Code([string]$p) {
-    return [IO.File]::ReadAllText($p).Replace(([string][char]13+[char]10),[string][char]10)
+    return [IO.File]::ReadAllText($p).Replace(([string][char]13+[string][char]10),[string][char]10)
 }
 function One([string]$s,[string]$pattern) {
     $m = [regex]::Matches($s,$pattern)
@@ -25,7 +25,7 @@ function Patch([string]$s,[string]$pattern,[string]$replacement) {
     $m = One $s $pattern
     return $s.Substring(0,$m.Index)+$replacement+$s.Substring($m.Index+$m.Length)
 }
-function From([string]$s,[string]$pattern) {
+function Get-CodeSection([string]$s,[string]$pattern) {
     return (One $s $pattern).Value
 }
 try {
@@ -48,32 +48,32 @@ try {
     }
     $furniture = '(?ms)^func _model_rental_furniture\([^\n]*\n.*?(?=^func )'
     $bed = '(?ms)^\t\t"cama":\n.*?(?=^\t\t"armario":)'
-    $section = From $h $furniture
-    $newSection = Patch $section $bed (From (From $hr $furniture) $bed)
+    $section = Get-CodeSection $h $furniture
+    $newSection = Patch $section $bed (Get-CodeSection (Get-CodeSection $hr $furniture) $bed)
     $h = Patch $h $furniture $newSection
     $h = Patch $h 'floor_image = Image\.create\(FLOOR_COLS\*3,FLOOR_ROWS\*3,false,Image\.FORMAT_RGBA8\)' 'floor_image = Image.create(FLOOR_COLS*16,FLOOR_ROWS*16,false,Image.FORMAT_RGBA8)'
     $filter = '(?m)^\tmat\.albedo_texture = floor_texture\n\tmat\.texture_filter = BaseMaterial3D\.TEXTURE_FILTER_NEAREST'
     $h = Patch $h $filter ($tab+'mat.albedo_texture = floor_texture'+$nl+$tab+'mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR')
     $marks = '(?ms)^func _refresh_floor_marks\(\) -> void:\n.*?(?=^func _floor_mark\()'
-    $h = Patch $h $marks (From $hr $marks)
-    $h += $nl + (From $hr '(?ms)^# The existing bed collision, saved position.*\z')
+    $h = Patch $h $marks (Get-CodeSection $hr $marks)
+    $h += $nl + (Get-CodeSection $hr '(?ms)^# The existing bed collision, saved position.*\z')
     $interact = '(?ms)^func interact\(\) -> void:\n.*?(?=^\tif phase=="investment")'
-    $a = Patch $a $interact (From $ar $interact)
+    $a = Patch $a $interact (Get-CodeSection $ar $interact)
     $look = '(?ms)^func handle_look\(relative: Vector2\) -> void:\n.*?(?=^\tif phase=="approach")'
-    $a = Patch $a $look (From $ar $look)
+    $a = Patch $a $look (Get-CodeSection $ar $look)
     $tick = '(?ms)^\t_update_bag_markers\(\)\n.*?(?=^\tmatch phase:)'
-    $a = Patch $a $tick (From $ar $tick)
+    $a = Patch $a $tick (Get-CodeSection $ar $tick)
     $beforeMat = One $a '(?m)^func _mat\(color: Color\)'
     $prefix = $a.Substring(0,$beforeMat.Index)
     $funcs = [regex]::Matches($prefix,'(?m)^func [^\n]+')
     if ($funcs[$funcs.Count-1].Value -ne 'func tick(delta: float) -> void:') { throw 'Unexpected arrival tick boundary.' }
-    $extra = From $ar '(?ms)^\tif _home_side_allowed\(\) and not _home_story_target\(\):\n.*?(?=^func _mat\(color: Color\))'
+    $extra = Get-CodeSection $ar '(?ms)^\tif _home_side_allowed\(\) and not _home_story_target\(\):\n.*?(?=^func _mat\(color: Color\))'
     $a = $prefix.TrimEnd([char]10)+$nl+$extra+$a.Substring($beforeMat.Index)
-    $a += $nl+(From $ar '(?ms)^# Free household interactions do not advance.*\z')
+    $a += $nl+(Get-CodeSection $ar '(?ms)^# Free household interactions do not advance.*\z')
     $touch = '(?ms)^func touch_action\(key: Key\) -> void:\n.*?(?=^\tif touch_blocked\(\): return)'
-    $m = Patch $m $touch (From $mr $touch)
+    $m = Patch $m $touch (Get-CodeSection $mr $touch)
     $key = '(?ms)^\tif arrival_story!=null and arrival_story\.active\(\) and event is InputEventKey:\n.*?(?=^\tif player!=null and \(event is InputEventScreenTouch)'
-    $m = Patch $m $key (From $mr $key)
+    $m = Patch $m $key (Get-CodeSection $mr $key)
     $new = @{'home_garage.gd'=$h;'arrival_story.gd'=$a;'main.gd'=$m}
     foreach ($n in $names) {
         Copy-Item -LiteralPath (Join-Path $Repo "game\$n") -Destination (Join-Path $backup $n)
