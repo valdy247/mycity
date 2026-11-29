@@ -139,6 +139,9 @@ func _save() -> void:
 	story._save()
 
 func _set_phase(value: String,checkpoint: String = "") -> void:
+	if value!="table_carry" and is_instance_valid(actor):
+		actor.remove_meta("mycity_grip_prop")
+		actor.remove_meta("mycity_table_grip")
 	phase = value
 	clock = 0.0
 	retry = 0.0
@@ -530,6 +533,7 @@ func _build_cabin(body: CharacterBody3D) -> void:
 	_attach_mission_human(ride_driver,"driver",false)
 
 func _seat(person: Person,at: Vector3) -> void:
+	person.set_meta("mycity_seated",true)
 	person.position = at
 	person.rotation = Vector3.ZERO
 	person.scale = Vector3.ONE*.74
@@ -583,6 +587,7 @@ func _ride_tick(delta: float) -> void:
 	if is_instance_valid(ride_view): ride_view.queue_free()
 	game.play_camera.make_current()
 	actor.reparent(self,true)
+	actor.remove_meta("mycity_seated")
 	actor.scale = actor_scale
 	actor.rotation.x = 0.0
 	for leg in actor.limbs: leg.rotation.x = 0.0
@@ -1077,12 +1082,16 @@ func _table_tick(delta: float) -> void:
 	forward = forward.normalized()
 	table.global_position = game.player.global_position+forward*.82-Vector3.UP*.35
 	table.rotation.y = atan2(forward.x,forward.z)+PI*.5
+	actor.set_meta("mycity_grip_prop",table)
+	actor.set_meta("mycity_table_grip",true)
 	var target: Vector3 = game.player.global_position+forward*1.55-Vector3.UP*.86
 	var actor_start: Vector3 = actor.global_position
 	if absf(actor_start.y-target.y)<3.0 and not _actor_overlaps_player(target) and world.pedestrian_segment_clear(actor_start,target):
-		actor.global_position = target
-		actor.rotation.y = atan2(-forward.x,-forward.z)
-		actor.animate(delta,game.player.velocity.length()>.15)
+		# Ease toward the carrying position instead of snapping every frame.
+		var movement := actor_start.move_toward(target,delta*2.1)
+		actor.global_position = movement
+		actor.rotation.y = lerp_angle(actor.rotation.y,atan2(-forward.x,-forward.z),minf(delta*10.0,1.0))
+		actor.animate(delta,movement.distance_to(actor_start)>.006,2.1)
 	else:
 		actor.animate(delta,false)
 	for arm in actor.arms: arm.rotation.x = -1.0
@@ -1329,6 +1338,8 @@ func tick(delta: float) -> void:
 			_mark(Vector3(-.7,111.3,4.25))
 			story.subtitle.text = "[E] Abrir puerta" if _near_return_door() else "Acércate a la puerta de entrada."
 		"enter_actor":
+			var avatar := actor.get_node_or_null("AlberticoHumanoid")
+			if is_instance_valid(avatar) and not bool(avatar.get("initialized")): return
 			_face(actor.global_position+Vector3.UP*1.69)
 			# Same short, authored threshold walk used for the first visit.
 			# The closed wall behind the visual door is not a street route.
