@@ -80,8 +80,12 @@ func _attach(actor: Node3D,path: String,leg_pivots: Array,knee_pivots: Array,arm
 	actor.add_child(self)
 	add_to_group("mycity_humanoid_visuals")
 	if OS.get_cmdline_user_args().has("--static-humans"): render_mode = 1
-	_initialize_model.call_deferred()
+	if not airport_role or airport_delay>=0: _initialize_model.call_deferred()
 	return true
+
+func begin_airport_load() -> void:
+	airport_delay = 0
+	_initialize_model.call_deferred()
 
 func _normalized(value: String) -> String:
 	return value.to_lower().replace("mixamorig","").replace("bip01","").replace(" ","").replace("_","").replace(".","").replace(":","").replace("-","")
@@ -229,7 +233,7 @@ func _initialize_model() -> void:
 	var first := true
 	for mesh in sources:
 		var baked: ArrayMesh
-		if mesh.get_skin_reference()!=null:
+		if not airport_role and mesh.get_skin_reference()!=null:
 			baked = mesh.bake_mesh_from_current_skeleton_pose()
 		var geometry: Mesh = baked if baked!=null else mesh.mesh
 		# Cull against the real skinned local bounds, not the bind pose.
@@ -242,15 +246,16 @@ func _initialize_model() -> void:
 			return
 		bounds = box if first else bounds.merge(box)
 		first = false
-		var copy := MeshInstance3D.new()
-		copy.mesh = geometry
-		copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		snapshot.add_child(copy)
-		copy.transform = relative
-		for i in range(geometry.get_surface_count()):
-			var material := mesh.get_active_material(i)
-			if material!=null: copy.set_surface_override_material(i,material)
-		copies.append(copy)
+		if not airport_role:
+			var copy := MeshInstance3D.new()
+			copy.mesh = geometry
+			copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			snapshot.add_child(copy)
+			copy.transform = relative
+			for i in range(geometry.get_surface_count()):
+				var material := mesh.get_active_material(i)
+				if material!=null: copy.set_surface_override_material(i,material)
+			copies.append(copy)
 	if first or bounds.size.y<=.000001:
 		_abort("sin geometría")
 		return
@@ -260,10 +265,26 @@ func _initialize_model() -> void:
 	if foot>=0 and toe>=0:
 		var direction: Vector3 = global_basis.inverse()*rig.global_basis*(rig.get_bone_global_pose(toe).origin-rig.get_bone_global_pose(foot).origin)
 		if direction.z<0.0: facing = PI
-	var factor := 1.78/bounds.size.y
-	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
+	var height := bounds.size.y
 	var anchor := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
+	if airport_role:
+		var head := _bone("Head")
+		var hips := _bone("Hips")
+		if head>=0 and hips>=0 and foot>=0:
+			var head_pos := to_local(rig.to_global(rig.get_bone_global_pose(head).origin))
+			var foot_pos := to_local(rig.to_global(rig.get_bone_global_pose(foot).origin))
+			var hip_pos := to_local(rig.to_global(rig.get_bone_global_pose(hips).origin))
+			var estimate := (head_pos.y-foot_pos.y)/.82
+			if estimate>.00001 and (height<.35 or height>4.0 or absf(height-estimate)>estimate*.35):
+				height = estimate
+				anchor = Vector3(hip_pos.x,foot_pos.y-height*.045,hip_pos.z)
+	var factor := 1.78/height
+	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
 	model_mount.transform = Transform3D(orientation,Vector3.UP*base_offset-orientation*anchor)
+	if airport_role:
+		for mesh in sources:
+			var relative := global_transform.affine_inverse()*mesh.global_transform
+			mesh.custom_aabb = relative.affine_inverse()*AABB(Vector3(-1.1,-.6,-1.1),Vector3(2.2,3.0,2.2))
 	var left := _bone("LeftUpLeg")
 	var right := _bone("RightUpLeg")
 	var sides: Array[String] = ["Left","Right"]
@@ -296,7 +317,7 @@ func _initialize_model() -> void:
 		if not is_inside_tree(): return
 		await get_tree().process_frame
 		if not is_inside_tree(): return
-		_update_baked()
+		if not airport_role: _update_baked()
 	initialized = true
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
@@ -332,8 +353,8 @@ func _abort(reason: String) -> void:
 func _set_detail(value: bool) -> void:
 	detail_visible = value
 	var use_human := value and render_mode!=2
-	model.visible = use_human and render_mode==0
-	snapshot.visible = use_human and render_mode==1
+	model.visible = use_human and (render_mode==0 or airport_role)
+	snapshot.visible = use_human and render_mode==1 and not airport_role
 	for i in range(old_meshes.size()):
 		if is_instance_valid(old_meshes[i]): old_meshes[i].visible = not use_human and old_visibility[i]
 
@@ -413,7 +434,9 @@ func _process(delta: float) -> void:
 	if render_mode==1: return
 	sample_clock += delta
 	var interval := SAMPLE_INTERVAL
-	if airport_role and not airport_priority: interval = 1.0/20.0 if distance<10.0 else (1.0/10.0 if distance<22.0 else 1.0/4.0)
+	if airport_role and not airport_priority:
+		if distance>24.0 or (camera!=null and not camera.is_position_in_frustum(person.global_position+Vector3.UP)): return
+		interval = 1.0/15.0 if distance<10.0 else 1.0/6.0
 	if sample_clock<interval: return
 	var step := sample_clock
 	sample_clock = 0.0
