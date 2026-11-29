@@ -1051,9 +1051,8 @@ func _spawn_local_walker(focus: Vector3) -> void:
 					candidates.append({"p":p,"direction":direction,"distance":distance,"run":minf(3.2,minf(at,length-at))})
 	candidates.sort_custom(func(a,b): return float(a.distance)<float(b.distance))
 	var scanned := 0
+	var checked: Dictionary = {}
 	for candidate in candidates:
-		scanned += 1
-		if scanned>40: break
 		var p: Vector3 = candidate.p
 		var crowded := false
 		for entry in local_walkers:
@@ -1061,6 +1060,11 @@ func _spawn_local_walker(focus: Vector3) -> void:
 				crowded = true
 				break
 		if crowded or not world.pedestrian_space_clear(null,p,1.2,false) or _road_point(p): continue
+		var cell := Vector2i(roundi(p.x*2.0),roundi(p.z*2.0))
+		if checked.has(cell): continue
+		checked[cell] = true
+		scanned += 1
+		if scanned>48: break
 		var direction: Vector3 = candidate.direction
 		var run: float = candidate.run
 		var ga := _ground(p-direction*run)
@@ -1079,4 +1083,6 @@ func _spawn_local_walker(focus: Vector3) -> void:
 		person.global_position = center
 		person.rotation.y = atan2(direction.x,direction.z)
 		local_walkers.append({"node":person,"a":a,"b":b,"forward":true,"pause":0.0})
+		var loader: Variant = load("res://city_human_visual.gd")
+		if loader!=null: loader.watch(person)
 		return
