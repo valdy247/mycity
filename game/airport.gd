@@ -15,6 +15,12 @@ var city_glb_requested := false
 var warmed_glb: Resource
 var warm_start_ms := 0
 const Person = preload("res://street_person.gd")
+const HumanVisual = preload("res://daniel_humanoid.gd")
+const AIRPORT_HUMANS := "res://characters/local/airport_"
+var airport_human_count := 0
+var airport_fps: Label
+var airport_fps_clock := 0.0
+var airport_human_mode := 0
 const Lights = preload("res://vehicle_lights.gd")
 const DESK := Vector3(-2.7,0,-24.4)
 const GATE := Vector3(0,0,-20)
@@ -170,6 +176,17 @@ func _ready() -> void:
 	_make_terminal_people()
 	_update_belt(0.0)
 	_make_hud()
+	if not OS.get_cmdline_user_args().has("--classic-people"):
+		airport_fps = Label.new()
+		hud.add_child(airport_fps)
+		airport_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		airport_fps.offset_left = -350
+		airport_fps.offset_right = -18
+		airport_fps.offset_top = 10
+		airport_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		airport_fps.add_theme_font_size_override("font_size",16)
+		airport_fps.add_theme_color_override("font_outline_color",Color.BLACK)
+		airport_fps.add_theme_constant_override("outline_size",4)
 	_make_first_person()
 	_prepare_dialogue_face(officer)
 	_prepare_dialogue_face(driver)
@@ -418,6 +435,8 @@ func _tick_actor_faces(delta: float) -> void:
 			if actor==officer and progress.stage==2 and not talking: target_pitch = .19
 		head.rotation.y = lerpf(head.rotation.y,target_yaw,minf(delta*5.0,1.0))
 		head.rotation.x = lerpf(head.rotation.x,target_pitch+(sin(speech_clock*4.5)*.028 if talking else 0.0),minf(delta*6.0,1.0))
+		var adapter := actor.get_node_or_null("AirportHumanoid")
+		if is_instance_valid(adapter): adapter.set_airport_face(head.rotation.y,head.rotation.x,strength if talking else 0.0)
 		face["blink"] = float(face["blink"])-delta
 		if float(face["blink"])<=0.0:
 			face["blink"] = 3.4+sin(speech_clock)*.7
@@ -1044,11 +1063,25 @@ func _make_taxi() -> void:
 		# Parked props are outside the mission's walkable interaction area.
 		_box(other,Vector3(0,.75,0),Vector3(1.75,1.5,4.5),Color("#777777"),true).hide()
 
+func _airport_human(person: Person,asset: String,priority: bool=false) -> void:
+	var path := AIRPORT_HUMANS+asset+".glb"
+	if not HumanVisual.available(path):
+		if not OS.get_cmdline_user_args().has("--classic-people"): push_warning("MyCity aeropuerto: falta "+path)
+		return
+	var adapter := HumanVisual.new()
+	adapter.name = "AirportHumanoid"
+	# Capture the original body before adding luggage, shadows and props.
+	if adapter.attach_airport(person,path,priority,airport_human_count*2):
+		airport_human_count += 1
+	else: adapter.free()
+
 func _make_people() -> void:
 	for i in range(8):
 		var person := Person.new()
 		add_child(person)
 		person.setup(330+i*17,i==0 or i==5,true)
+		var asset: String = ["worker","female_06","male_02","female_10","male_16","worker","female_06","male_02"][i]
+		_airport_human(person,asset)
 		person.position = Vector3(-28+float(i)*7.7,.03,6.4 if i%2==0 else 8.4)
 		_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
 		person.rotation.y = PI*.5
@@ -1061,6 +1094,7 @@ func _make_people() -> void:
 	driver = Person.new()
 	add_child(driver)
 	driver.setup(414)
+	_airport_human(driver,"driver",true)
 	driver.position = taxi.to_global(Vector3(1.65,0,2.15))
 	driver.rotation.y = PI
 	if progress.stage>=11 and progress.stage<16:
@@ -1069,10 +1103,11 @@ func _make_people() -> void:
 		driver.position = taxi.to_global(Vector3(1.65,0,.30))
 		driver_ready = true
 
-func _terminal_person(style: int,at: Vector3,worker: bool=false) -> Person:
+func _terminal_person(style: int,at: Vector3,worker: bool=false,asset: String="male_02") -> Person:
 	var person := Person.new()
 	add_child(person)
 	person.setup(style,worker,true)
+	_airport_human(person,asset)
 	person.position = at
 	_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
 	return person
@@ -1082,21 +1117,21 @@ func _make_terminal_people() -> void:
 	for i in range(2):
 		var x := -10.5 if i==0 else 7.3
 		var z := -26.8 if i==0 else -5.1
-		var a := _terminal_person(561+i*39,Vector3(x,.03,z))
-		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12))
+		var a := _terminal_person(561+i*39,Vector3(x,.03,z),false,"female_06" if i==0 else "male_16")
+		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12),false,"male_02" if i==0 else "female_10")
 		a.rotation.y = PI*.5
 		b.rotation.y = -PI*.5
 		terminal_people.append({"node":a,"role":"talk","partner":b,"offset":float(i)*3.0})
 		terminal_people.append({"node":b,"role":"talk","partner":a,"offset":float(i)*3.0+2.8})
 	# Workers patrol along the side wall rather than crossing the player's gate.
-	var worker := _terminal_person(617,Vector3(-11.2,.03,-18.0),true)
+	var worker := _terminal_person(617,Vector3(-11.2,.03,-18.0),true,"worker")
 	terminal_people.append({"node":worker,"role":"patrol","route":[Vector3(-11.2,.03,-18),Vector3(-11.2,.03,-10),Vector3(-11.2,.03,-4.6)],"index":1,"pause":1.7})
 	# A passenger takes a non-player suitcase from the moving belt and carries it away.
-	var collector := _terminal_person(643,Vector3(5,.03,-15.9))
+	var collector := _terminal_person(643,Vector3(5,.03,-15.9),false,"male_16")
 	collector.rotation.y = 0.0
 	terminal_people.append({"node":collector,"role":"collect","state":0,"pause":2.0,"bag_slot":0,"index":0,"route":[Vector3(5,.03,-13.40),Vector3(5,.03,-16.0),Vector3(9.5,.03,-16.0)],"bag":null})
 	# A separate ambient trolley, never used by the player's mission.
-	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6))
+	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6),false,"female_10")
 	pusher.rotation.y = 0.0
 	ambient_trolley = Node3D.new()
 	add_child(ambient_trolley)
@@ -1345,6 +1380,7 @@ func _make_arrivals_props() -> void:
 	officer = Person.new()
 	add_child(officer)
 	officer.setup(331)
+	_airport_human(officer,"officer",true)
 	officer.position = Vector3(-2.7,-.33,-22.30)
 	officer.rotation.y = PI
 	officer.scale = Vector3(.94,.94,.94)
@@ -1360,6 +1396,7 @@ func _make_arrivals_props() -> void:
 	previous = Person.new()
 	add_child(previous)
 	previous.setup(343)
+	_airport_human(previous,"male_02")
 	previous.position = DESK+Vector3(0,.03,.0)
 	# Passport is a real prop that changes parent between hand and officer.
 	passport = Node3D.new()
@@ -2301,6 +2338,11 @@ func _exit_tree() -> void:
 	if not voice_id.is_empty(): DisplayServer.tts_stop()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7:
+		airport_human_mode = (airport_human_mode+1)%3
+		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",airport_human_mode)
+		_notice(["Humanos animados","Humanos estáticos","Personajes clásicos"][airport_human_mode])
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_ESCAPE:
 			_toggle_menu()
@@ -2330,6 +2372,14 @@ func _pressed(key: Key,touch: String) -> bool:
 
 func _physics_process(delta: float) -> void:
 	if player==null or objective==null: return
+	if is_instance_valid(airport_fps):
+		airport_fps_clock += delta
+		if airport_fps_clock>=.4:
+			airport_fps_clock = 0.0
+			var loaded := 0
+			for adapter in get_tree().get_nodes_in_group("mycity_humanoid_visuals"):
+				if adapter.initialized: loaded += 1
+			airport_fps.text = "%d FPS | %d/18 humanos | F7: %s" % [Engine.get_frames_per_second(),loaded,["animados","estáticos","clásicos"][airport_human_mode]]
 	if note_time>0:
 		note_time -= delta
 		if note_time<=0: message.text = ""
