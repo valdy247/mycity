@@ -277,6 +277,25 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		_part(self,"box",Vector3(0,1.14,.14),Vector3(.38,.075,.018),Color("#eee0a0"))
 		_part(self,"box",Vector3(0,1.14,-.14),Vector3(.38,.075,.018),Color("#eee0a0"))
 
+	# The original primitive body is now a motion rig only. Rendering layer
+	# zero prevents all cameras from drawing it even if old animation code
+	# toggles visibility. Future carried goods are not part of this capture.
+	for item in find_children("*","MeshInstance3D",true,false):
+		var part := item as MeshInstance3D
+		part.layers = 0
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.set_meta("motion_proxy_only",true)
+	for item in find_children("AlberticoJerseyNumber*","Label3D",true,false):
+		(item as Label3D).layers = 0
+	# Explicit story and airport attachments run before the deferred watcher.
+	_request_real_visual.call_deferred()
+
+func _request_real_visual() -> void:
+	if not is_inside_tree() or is_queued_for_deletion(): return
+	if not ResourceLoader.exists("res://city_human_visual.gd"): return
+	var service: Variant = load("res://city_human_visual.gd")
+	if service!=null: service.watch(self)
+
 # Ambient pedestrians only. Keep story characters and municipal uniforms intact.
 # Hair silhouettes use the existing shared sphere; tiny decorations use the
 # existing 38-metre visibility range and never change the articulated rig.
