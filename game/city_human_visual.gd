@@ -7,6 +7,7 @@ var person: Node3D
 var visual: Node3D
 var wait := 0.0
 var counted := false
+var attempted := false
 var failed := false
 var proxy_meshes: Array[MeshInstance3D] = []
 var proxy_visibility: Array[bool] = []
@@ -45,6 +46,7 @@ func _process(delta: float) -> void:
 			if pending!=null and pending.get_ref()==visual: pending = null
 			visual.queue_free()
 			visual = null
+			attempted = false
 			if counted: active_count = maxi(0,active_count-1)
 			counted = false
 			return
@@ -56,9 +58,9 @@ func _process(delta: float) -> void:
 				visual.call("set_ambient_activity",role,float(posmod(person.get_instance_id(),100))*.2)
 				current_activity = role
 		return
-	if counted:
-		# A failed adapter restores its own fallback; never repeatedly reload it.
-		active_count = maxi(0,active_count-1)
+	if attempted:
+		# Never retry a failed import continuously, even for priority actors.
+		if counted: active_count = maxi(0,active_count-1)
 		counted = false
 		failed = true
 	if failed or distance>(65.0 if priority_actor else 45.0) or not person.is_visible_in_tree(): return
@@ -105,6 +107,7 @@ func _process(delta: float) -> void:
 		return
 	if style==810: person.scale = Vector3(.89,1.07,.89)
 	current_activity = ""
+	attempted = true
 	counted = not priority_actor
 	if counted: active_count += 1
 	pending = weakref(visual)
