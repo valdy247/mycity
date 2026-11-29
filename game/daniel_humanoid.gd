@@ -460,7 +460,9 @@ func _pose_officer_arms(blend: float) -> void:
 		var desired := shoulder+Vector3(lateral*.035,-.22,.37)
 		if officer_document:
 			if side==1:
-				desired = shoulder+Vector3(-lateral*.075,-.13,.39 if not officer_returning else .53)
+				# Rest the inspecting hand next to the actual passport on the counter.
+				# The book stays supported even if the arm cannot reach fully.
+				desired = to_local(Vector3(-2.80,1.13,-23.43))
 			else:
 				desired = shoulder+Vector3(-lateral*.025,-.24,.32)
 		while officer_targets.size()<=side: officer_targets.append(desired)
