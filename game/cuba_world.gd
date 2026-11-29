@@ -1676,6 +1676,7 @@ func _link_original_house() -> void:
 	garage_home_site = {"id":"original_home","name":"Mi casa","center":door-front*2.0,"door":door,"basis":basis,"road":road,"edge":edge,"door_width":float(chosen.get("width",1.15))}
 	home_gps_status = "Mi casa: acceso interior en la fachada GPS."
 	print(home_gps_status)
+	if monte_history_enabled: print("MyCity FOTO PUERTA MISION | ",door," | normal=",front)
 
 func _place_temporary_business() -> void:
 	var requested := home_spawn
@@ -2773,7 +2774,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["photo_home_v1",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
+	var inputs: Array = ["photo_home_v2",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3089,7 +3090,9 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 	var market_poly_id := ""
 	var home_pin := geography.project(23.1223007,-82.3668138)
 	var corrected := _corrected_alborada_pair(home_pin)
-	var house_id := String(corrected.get("home",{}).get("id",""))
+	var photo_target := _photo_home_target(home_pin) if monte_history_enabled else {}
+	var house_id := String(photo_target.get("id",corrected.get("home",{}).get("id","")))
+	if monte_history_enabled: print("MyCity FOTO OBJETIVO | id=",house_id," | candidato=",not photo_target.is_empty())
 	var alborada_poly_id := String(corrected.get("shop",{}).get("id",""))
 	if not market_block.is_empty():
 		_make_market_landmark(market_block,market_pos)
@@ -3120,7 +3123,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if market and height_source=="estimated":
 			h = 10.0
 		var edit: Dictionary = map_edits.get(String(fp.id),{})
-		var photo_home := monte_history_enabled and not house_id.is_empty() and String(fp.id)==house_id and edit.is_empty() and not market
+		var photo_home := monte_history_enabled and not house_id.is_empty() and String(fp.id)==house_id and not market
 		if not photo_home and edit.is_empty() and not market and real_facades.build(fp,tile):
 			mapped_buildings += 1
 			kept_footprints.append(fp)
@@ -3145,6 +3148,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if not monte_front.is_empty() and not market: front = monte_front
 		if not market and not preserve_home and not avenue_faces.is_empty(): front = avenue_faces[0]
 		if front.is_empty() and not faces.is_empty(): front = faces[0]
+		if photo_home and not photo_target.is_empty(): front = photo_target.front
 		var monte := not front.is_empty() and _arcade_edge(front.road) and not market
 		var on_history := not front.is_empty() and _historic_monte_edge(front.road)
 		for face in faces:
@@ -3161,7 +3165,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if photo_home: h = maxf(h,5.10)
 		var base_color: Color = Color("#8b8c84") if photo_home else (_historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))))
 		var paint := String(edit.get("paint",""))
-		if Color.html_is_valid(paint):
+		if not photo_home and Color.html_is_valid(paint):
 			base_color = Color(paint)
 		# Phase 2: dress only ordinary, unedited residential footprints near the playable district.
 		var residential_kind := String(tags.get("building","yes"))
@@ -3170,11 +3174,12 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
 		if historic: wall_key = "mapped_wall_historic_"+str(history_seed%16)
 		if photo_home: wall_key = "mapped_wall_historic_photo_home"
-		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
+		if (not paint.is_empty() and not photo_home) or market: wall_key = "custom_wall_"+String(fp.id)
 		var wall := _mat(wall_key,base_color)
 		wall.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var portal := false
 		var portal_depth := 2.85 if monte else 2.25
+		if photo_home and not photo_target.is_empty(): portal_depth = float(photo_target.depth)
 		var portal_ceiling := minf(3.4,h-.26) if monte else 3.4
 		if historic and h>=7.0: portal_ceiling = minf(4.02+float(history_seed%5)*.11,h-2.75)
 		if photo_home: portal_ceiling = 4.30
@@ -3193,6 +3198,15 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if clipped.size()>=3 and not Geometry2D.triangulate_polygon(clipped).is_empty():
 				lower = clipped
 				portal = true
+		if photo_home and not portal and not front.is_empty():
+			for depth in [2.25,1.95,1.65]:
+				var candidate := _arcade_cut(poly,front,float(depth))
+				if not candidate.is_empty():
+					lower = candidate
+					portal_depth = float(depth)
+					portal = true
+					break
+			if not portal: push_warning("MyCity FOTO: la huella no permite portal seguro.")
 		# A corner block may face Monte and an intersecting street. Add
 		# the second arcade only when its cut is valid and preserves the
 		# original home frontage. Side streets get direct wall detail.
@@ -5220,3 +5234,57 @@ func _photo_home_shaft(p: Vector3,bottom: float,top: float,width: float,mat: Sta
 	var key := str(tile)+":"+str(material.get_instance_id())
 	if not monte_columns.has(key): monte_columns[key] = {"origin":origin,"material":material,"transforms":[]}
 	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(width,top-bottom,width)),p+Vector3.UP*((top+bottom)*.5)-origin))
+
+
+# Choose the photo building using the same threshold scoring as the
+# arrival entrance, not just the distance to an arbitrary facade edge.
+func _photo_home_target(pin: Vector3) -> Dictionary:
+	var edge := _nearest_monte_street(pin,Vector3(sin(deg_to_rad(34.0)),0,-cos(deg_to_rad(34.0))))
+	if edge.is_empty(): edge = _nearest_street(pin)
+	if edge.is_empty(): return {}
+	var ra: Vector3 = edge.a
+	var rb: Vector3 = edge.b
+	var axis := (rb-ra).normalized()
+	var road := Geometry3D.get_closest_point_to_segment(pin,ra,rb)
+	var toward := Vector3(-axis.z,0,axis.x)
+	if toward.dot(pin-road)<0.0: toward = -toward
+	var chosen: Dictionary = {}
+	var best := INF
+	for fp in geography.footprints_near(pin,22.0):
+		if _overlaps_game_lot(fp) or _stadium_reserved(fp.poly): continue
+		if parks!=null and parks.suppress_building(fp): continue
+		if market_drawn and not market_reservation.is_empty() and not Geometry2D.intersect_polygons(fp.poly,market_reservation).is_empty(): continue
+		var poly: PackedVector2Array = fp.poly
+		var front := _front_edge(poly,true)
+		if front.is_empty(): front = _front_edge(poly)
+		if front.is_empty(): continue
+		var n: Vector3 = front.normal
+		if n.dot(-toward)<.65: continue
+		var a: Vector3 = front.a
+		var b: Vector3 = front.b
+		var length := a.distance_to(b)
+		var count := clampi(roundi(length/2.9),1,48)
+		var step := length/float(count)
+		if minf(step*.58,1.5)<.72: continue
+		var depths: Array[float] = [2.85,2.25,1.95,1.65] if _arcade_edge(front.road) else [2.25,1.95,1.65]
+		var depth := 0.0
+		var lower := PackedVector2Array()
+		for d in depths:
+			lower = _arcade_cut(poly,front,d)
+			if not lower.is_empty():
+				depth = d
+				break
+		if depth<=0.0: continue
+		for i in range(count):
+			var q := a.lerp(b,(float(i)+.5)/float(count))-n*(depth-.07)
+			if not _wall_has_opening(lower,q,n): continue
+			var door := q+n*.04
+			if (door-road).dot(toward)<0.0: continue
+			var along := absf((door-pin).dot(axis))
+			var across := absf((door-pin).dot(toward))
+			if along>6.0 or across>14.0: continue
+			var score := along*3.0+across
+			if score<best:
+				best = score
+				chosen = {"id":String(fp.id),"front":front,"depth":depth,"door":door}
+	return chosen
