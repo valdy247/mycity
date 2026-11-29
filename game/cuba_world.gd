@@ -2773,7 +2773,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = [derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
+	var inputs: Array = ["photo_home_v1",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3120,7 +3120,8 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if market and height_source=="estimated":
 			h = 10.0
 		var edit: Dictionary = map_edits.get(String(fp.id),{})
-		if edit.is_empty() and not market and real_facades.build(fp,tile):
+		var photo_home := monte_history_enabled and not house_id.is_empty() and String(fp.id)==house_id and edit.is_empty() and not market
+		if not photo_home and edit.is_empty() and not market and real_facades.build(fp,tile):
 			mapped_buildings += 1
 			kept_footprints.append(fp)
 			continue
@@ -3156,7 +3157,8 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if history_seed%8==0: levels = 2
 			elif history_seed%8==1: levels = 4
 			h = 4.20+float(levels-1)*(3.05+float(history_seed%4)*.13)
-		var base_color: Color = _historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc")))
+		if photo_home: h = maxf(h,5.10)
+		var base_color: Color = Color("#8b8c84") if photo_home else (_historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))))
 		var paint := String(edit.get("paint",""))
 		if Color.html_is_valid(paint):
 			base_color = Color(paint)
@@ -3166,6 +3168,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
 		if historic: wall_key = "mapped_wall_historic_"+str(history_seed%16)
+		if photo_home: wall_key = "mapped_wall_historic_photo_home"
 		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
 		var wall := _mat(wall_key,base_color)
 		wall.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -3173,9 +3176,10 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var portal_depth := 2.85 if monte else 2.25
 		var portal_ceiling := minf(3.4,h-.26) if monte else 3.4
 		if historic and h>=7.0: portal_ceiling = minf(4.02+float(history_seed%5)*.11,h-2.75)
+		if photo_home: portal_ceiling = 4.30
 		var lower := poly
 		var extra: Array = []
-		if not front.is_empty() and bool(edit.get("portal",front.road.portal or monte)) and h>(3.10 if monte else 3.8):
+		if not front.is_empty() and (photo_home or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
 			var clipped := _clip_inward(poly,front,portal_depth) if preserve_home or avenue_faces.is_empty() else _arcade_cut(poly,front,portal_depth)
 			# Narrow historic lots can still support a shallower walkable arcade.
 			if monte and not preserve_home and not avenue_faces.is_empty() and clipped.is_empty():
@@ -3230,13 +3234,15 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if local_dressing and h>=3.0 and h<=15.0 and posmod(String(fp.id).hash(),5)==0:
 			_havana_roof_cistern(poly,center,h)
 		if not front.is_empty():
-			if historic:
+			if photo_home and portal:
+				_photo_home_front(front,h,portal_ceiling,portal_depth,lower,home_pin)
+			elif historic:
 				monte_history_count += 1
 				_historic_front(front,h,portal_ceiling,history_seed,portal,portal_depth,lower)
 			else:
 				_detail_front(front,h,idx,portal,market,monte,portal_depth,PackedVector2Array() if preserve_home or market or avenue_faces.is_empty() else lower,local_dressing)
-			if monte and portal:
-				_monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color,history_seed if historic else -1)
+			if portal and (monte or photo_home):
+				_monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color,history_seed if historic else -1,photo_home)
 			if not historic and not preserve_home and not market and _avenue_edge(front.road):
 				_avenue_bays(front,h,portal_ceiling,portal_depth,lower,idx,base_color,portal,local_dressing)
 			for entry in extra:
@@ -3272,7 +3278,8 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if geography.normalized(name_value).contains("alborada"): name_value = ""
 			if String(fp.id)==house_id:
 				var gate := _landmark_bay(front,portal,portal_depth,lower,home_pin)
-				if not gate.is_empty(): _residential_gate(gate.p,front.normal,float(gate.width))
+				if not gate.is_empty() and not (photo_home and portal): _residential_gate(gate.p,front.normal,float(gate.width))
+				if photo_home: print("MyCity FACHADA FOTO | id=",fp.id," | ancho=",front.a.distance_to(front.b)," | alto=",h," | portal=",portal," | puerta=",gate.get("p",Vector3.INF))
 			if String(fp.id)==alborada_poly_id:
 				var shop := _landmark_bay(front,portal,portal_depth,lower,front.mid)
 				if not shop.is_empty():
@@ -3786,7 +3793,7 @@ func _flush_monte_columns() -> void:
 		node.position = entry.origin
 	monte_columns.clear()
 
-func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceiling: float,idx: int,paint: Color,history_seed: int = -1) -> void:
+func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceiling: float,idx: int,paint: Color,history_seed: int = -1,photo_home: bool = false) -> void:
 	var a: Vector3 = front.a
 	var b: Vector3 = front.b
 	var n: Vector3 = front.normal
@@ -3804,7 +3811,7 @@ func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceili
 		_draw_street_polygon(piece,.072,floor_mat,"monte_portal")
 	for i in range(count):
 		var p := a+t*(float(i)+.17)*step-n*.26
-		if Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),poly):
+		if not photo_home and Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),poly):
 			_monte_column(p,ceiling,mat,angle,history_seed)
 		var door := a+t*(float(i)+.5)*step-n*(depth-.40)
 		var walk_depth := minf(1.37,depth*.53)
@@ -3812,8 +3819,9 @@ func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceili
 		var run_b := a+t*float(i+1)*step-n*walk_depth
 		if Geometry2D.is_point_in_polygon(Vector2(door.x,door.z),poly):
 			monte_walkways.append({"a":run_a,"b":run_b,"door":door,"kind":"shop" if (idx+i)%3==0 else "home"})
-	_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling-.03),Vector3(length,.22,.27),trim,angle)
-	_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling+.18),Vector3(length,.14,.21),trim,angle)
+	if not photo_home:
+		_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling-.03),Vector3(length,.22,.27),trim,angle)
+		_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling+.18),Vector3(length,.14,.21),trim,angle)
 
 func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool,monte: bool = false,portal_depth: float = 2.25,lower: PackedVector2Array = PackedVector2Array(),local_dressing: bool = false) -> void:
 	var a: Vector3 = front.a
@@ -5084,3 +5092,130 @@ func _architecture_inspect_view() -> void:
 				nearest = distance
 				description = "mesh=%s hit=%s bounds=%s material=%s" % [node.name,str(world),str(node.get_aabb()),str(node.material_override)]
 	print("MyCity F12 ARQUITECTURA | ",description if not description.is_empty() else "sin geometria urbana en la mira"," | camera=",origin)
+
+
+# Photo-specific house frontage. Keep the mapped footprint, original
+# doorway lattice, portal depth and mission thresholds. No street moves.
+func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,pin: Vector3) -> void:
+	var a: Vector3 = front.a
+	var b: Vector3 = front.b
+	var n: Vector3 = front.normal
+	var right := Vector3(n.z,0,-n.x)
+	var length := a.distance_to(b)
+	var mid := (a+b)*.5
+	var angle := atan2(n.x,n.z)
+	var basis := Basis(Vector3.UP,angle)
+	var count := clampi(roundi(length/2.9),1,48)
+	var step := length/float(count)
+	var gray := _mat("mapped_wall_historic_photo_cornice",Color("#777d79"))
+	var stone := _mat("mapped_wall_historic_photo_stone",Color("#a29e92"))
+	var dark := _mat("photo_home_dark",Color("#262b29"))
+	var yellow := _mat("mapped_wall_historic_photo_yellow",Color("#c59a24"))
+	var rose := _mat("mapped_wall_historic_photo_rose",Color("#aa7772"))
+	var blue := _mat("mapped_wall_historic_photo_blue",Color("#294d79"))
+	var iron := _mat("photo_home_iron",Color("#303633"))
+	var white := _mat("photo_home_gate",Color("#aeb1a4"))
+	var exposed := _mat("photo_home_exposed",Color("#6d6558"))
+	var gate := _landmark_bay(front,true,depth,lower,pin)
+	var gate_x := 0.0
+	if not gate.is_empty(): gate_x = (Vector3(gate.p)-mid).dot(right)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 74123
+	# Tall round columns: grey/rose at the left; ochre at the shop.
+	# Both endpoints stay inside the original facade span.
+	var columns := maxi(2,count+1)
+	for i in range(columns):
+		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
+		var p := mid+right*x-n*.36
+		var material := yellow if x>gate_x else gray
+		var foot := rose if x<=gate_x else yellow
+		_cube(p+Vector3.UP*.12,Vector3(.64,.24,.64),foot,angle,true)
+		_cube(p+Vector3.UP*.27,Vector3(.54,.12,.54),foot,angle)
+		_photo_home_shaft(p,.33,1.55,.45,foot)
+		_photo_home_shaft(p,1.55,ceiling-.31,.45,material)
+		_cube(p+Vector3.UP*(ceiling-.25),Vector3(.55,.18,.55),material,angle)
+		_cube(p+Vector3.UP*(ceiling-.10),Vector3(.68,.13,.66),material,angle)
+		# Small worn spots on the visible face of each column.
+		for k in range(8):
+			var y := rng.randf_range(.37,ceiling-.48)
+			_cube(p+n*.225+right*rng.randf_range(-.09,.09)+Vector3.UP*y,Vector3(rng.randf_range(.025,.10),rng.randf_range(.035,.16),.012),stone,angle,false,true)
+	# Recessed wall: blue residential bay and yellow grilled shop bay.
+	for i in range(count):
+		var x := -length*.5+(float(i)+.5)*step
+		var q := mid+right*x-n*(depth-.07)
+		if not _wall_has_opening(lower,q,n): continue
+		var w := minf(step*.58,1.5)
+		_register_npc_door(q+n*.04,n,"home",w)
+		var is_gate := absf(x-gate_x)<step*.48
+		var is_shop := x>gate_x+step*.48 and x<gate_x+step*1.55
+		var paint := yellow if is_shop else (blue if is_gate else gray)
+		_cube(q+n*.011+Vector3.UP*1.76,Vector3(step-.055,3.38,.035),paint,angle)
+		var opening := minf(step*.78,2.25) if is_shop else w
+		_cube(q+n*.038+Vector3.UP*1.53,Vector3(opening,2.90,.055),dark,angle)
+		if is_shop:
+			_cube(q+n*.076+Vector3.UP*1.55,Vector3(opening-.13,2.72,.025),iron,angle)
+			for k in range(9):
+				_cube(q+n*.11+right*(float(k)/8.0-.5)*(opening-.10)+Vector3.UP*1.55,Vector3(.034,2.72,.045),white,angle)
+			for y in [.23,1.05,2.25,2.90]:
+				_cube(q+n*.11+Vector3.UP*float(y),Vector3(opening,.045,.045),white,angle)
+			_cube(q+n*.065+Vector3.UP*3.13,Vector3(opening,.36,.055),yellow,angle)
+			var sign := _label("KING KONG",q+n*.11+Vector3.UP*3.16,minf(.007,opening/270.0),angle,Color("#2c2419"))
+			sign.outline_size = 0
+		elif is_gate:
+			# Maintain the actual residential entry at its original threshold.
+			_cube(q+n*.075+Vector3.UP*1.53,Vector3(w-.09,2.82,.026),blue,angle)
+			for k in range(5):
+				_cube(q+n*.105+right*(float(k)/4.0-.5)*(w-.09)+Vector3.UP*1.55,Vector3(.036,2.81,.04),iron,angle)
+			for y in [.19,.90,1.63,2.30,2.91]:
+				_cube(q+n*.11+Vector3.UP*float(y),Vector3(w,.04,.04),iron,angle)
+		else:
+			_cube(q+n*.07+Vector3.UP*1.53,Vector3(w-.08,2.80,.04),gray,angle)
+		# Deep dark high transoms shown in the reference.
+		_cube(q+n*.06+Vector3.UP*3.79,Vector3(minf(step*.59,1.65),.68,.065),dark,angle)
+		for k in range(5):
+			var xx := rng.randf_range(-step*.43,step*.43)
+			_cube(q+n*.045+right*xx+Vector3.UP*rng.randf_range(.20,.57),Vector3(rng.randf_range(.09,.24),rng.randf_range(.08,.21),.015),exposed,angle,false,true)
+	# Heavy layered entablature, rounded upper opening corners.
+	for band in [[ceiling-.06,.18,.32],[ceiling+.10,.16,.38],[ceiling+.29,.20,.27],[ceiling+.51,.17,.44],[ceiling+.67,.14,.26]]:
+		_cube(mid-n*.07+Vector3.UP*float(band[0]),Vector3(length,float(band[1]),float(band[2])),gray if float(band[0])<ceiling+.3 else stone,angle)
+	for i in range(columns-1):
+		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
+		var next_x := lerpf(-length*.5+.32,length*.5-.32,float(i+1)/float(columns-1))
+		for side in [-1.0,1.0]:
+			var edge_x := x+.25 if side<0.0 else next_x-.25
+			for k in range(4):
+				var shift := float(k)*.075
+				_cube(mid+right*(edge_x-shift*float(side))-n*.22+Vector3.UP*(ceiling-.12-shift),Vector3(.095,.12,.22),gray,angle)
+	# Rooftop balustrade with stepped masonry piers, anchored to the slab.
+	var roof := h
+	var pier_count := maxi(2,mini(columns,6))
+	_cube(mid-n*.24+Vector3.UP*(roof+.10),Vector3(length-.16,.20,.36),stone,angle)
+	for i in range(pier_count):
+		var x := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))
+		var p := mid+right*x-n*.24
+		_cube(p+Vector3.UP*(roof+.58),Vector3(.55,.96,.46),stone,angle)
+		_cube(p+Vector3.UP*(roof+1.03),Vector3(.64,.17,.53),gray,angle)
+		_cube(p+Vector3.UP*(roof+1.16),Vector3(.47,.12,.41),stone,angle)
+		_cube(p+Vector3.UP*(roof+1.25),Vector3(.31,.08,.29),gray,angle)
+	for i in range(pier_count-1):
+		var x1 := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))+.28
+		var x2 := lerpf(-length*.5+.35,length*.5-.35,float(i+1)/float(pier_count-1))-.28
+		if x2<=x1: continue
+		var p := mid+right*(x1+x2)*.5-n*.22
+		for y in [.25,.84]:
+			_cube(p+Vector3.UP*(roof+float(y)),Vector3(x2-x1,.045,.055),iron,angle)
+		var bars := maxi(2,ceili((x2-x1)/.20))
+		for k in range(bars+1):
+			_cube(mid+right*lerpf(x1,x2,float(k)/float(bars))-n*.22+Vector3.UP*(roof+.55),Vector3(.025,.60,.025),iron,angle)
+	# Weathered cornice streaks rather than high-frequency mottling.
+	for i in range(24):
+		var x := rng.randf_range(-length*.47,length*.47)
+		_cube(mid+right*x+n*.105+Vector3.UP*(ceiling+.37),Vector3(rng.randf_range(.08,.35),rng.randf_range(.025,.09),.012),exposed,angle,false,true)
+
+func _photo_home_shaft(p: Vector3,bottom: float,top: float,width: float,mat: StandardMaterial3D) -> void:
+	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
+	var origin := Vector3(float(tile.x)*96.0,0,float(tile.y)*96.0)
+	var material := _textured(mat,p)
+	var key := str(tile)+":"+str(material.get_instance_id())
+	if not monte_columns.has(key): monte_columns[key] = {"origin":origin,"material":material,"transforms":[]}
+	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(width,top-bottom,width)),p+Vector3.UP*((top+bottom)*.5)-origin))
