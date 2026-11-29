@@ -32,6 +32,11 @@ var airport_load_started_ms := 0
 var airport_load_finished := 0
 var airport_load_failures := 0
 const Lights = preload("res://vehicle_lights.gd")
+const ClassicTaxi = preload("res://classic_taxi_visual.gd")
+var airport_flight_board: Label3D
+var airport_flight_clock := 0.0
+var airport_flight_page := 0
+var taxi_cabin_clock := 0.0
 const DESK := Vector3(-2.7,0,-24.4)
 const PASSPORT_INTERACTION := Vector3(-2.7,0,-24.15)
 # Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
@@ -874,6 +879,7 @@ func _make_terminal() -> void:
 	var flight_sign := _label3(self,"LLEGADAS  /  ARRIVALS\nMIAMI      LANDED\nMADRID     LANDED\nPANAMÁ     EXPECTED",Vector3(8.5,2.66,-20.28),.0045,Color("#e4d381"))
 	flight_sign.rotation.y = PI
 	flight_sign.double_sided = false
+	airport_flight_board = flight_sign
 	for z in [-17.0,-14.0,-8.0]:
 		_box(self,Vector3(-13.5,.46,float(z)),Vector3(1.0,.13,2.2),blue,true)
 		_box(self,Vector3(-13.95,.85,float(z)),Vector3(.13,.75,2.2),blue)
@@ -1040,6 +1046,8 @@ func _car_shell(root: Node3D,paint: Color,interactive: bool) -> void:
 		_make_taxi_interior(root,door)
 	else:
 		_box(root,Vector3(0,1.0,-1.65),Vector3(1.72,.09,1.2),paint)
+	if interactive: ClassicTaxi.refine(root,paint,true,lid,door,opposite_door)
+	else: ClassicTaxi.refine(root,paint,false)
 
 func _make_rear_door(root: Node3D,side: float,paint: Color,chrome: Color) -> Node3D:
 	var panel := Node3D.new()
@@ -1188,9 +1196,9 @@ func _make_taxi() -> void:
 	taxi.rotation.y = PI*.5
 	_car_shell(taxi,Color("#d6ad47"),true)
 	_make_contact_shadow(taxi,Vector3(0,.012,0),Vector2(2.5,5.3))
-	_box(taxi,Vector3(0,1.65,-.1),Vector3(.54,.18,.30),Color("#ead16e"))
-	var sign_label := _label3(taxi,"TAXI",Vector3(0,1.65,.061),.003,Color("#222222"))
-	sign_label = _label3(taxi,"TAXI",Vector3(0,1.65,-.261),.003,Color("#222222"))
+	_box(taxi,Vector3(0,1.84,-.1),Vector3(.54,.15,.30),Color("#ead16e"))
+	var sign_label := _label3(taxi,"TAXI",Vector3(0,1.84,.061),.003,Color("#222222"))
+	sign_label = _label3(taxi,"TAXI",Vector3(0,1.84,-.261),.003,Color("#222222"))
 	sign_label.rotation.y = PI
 	Lights.attach(taxi,Vector3(.70,.76,2.25),Vector3(.70,.75,-2.35),Vector3(.23,.16,.025),Vector3(.18,.13,.025))
 	for i in range(3):
@@ -1448,6 +1456,12 @@ func _idle_person(person: Person,delta: float,offset: float) -> void:
 		person.knees[i].rotation.x = maxf(0.0,sin(t*.83+float(i)*PI)*.045)
 
 func _tick_ambient_people(delta: float) -> void:
+	airport_flight_clock += delta
+	if airport_flight_clock>=18.0 and is_instance_valid(airport_flight_board):
+		airport_flight_clock = 0.0
+		airport_flight_page = (airport_flight_page+1)%3
+		var pages: Array[String] = ["LLEGADAS / ARRIVALS\nMIAMI       ATERRIZADO\nMADRID      ATERRIZADO\nPANAMÁ      EN HORARIO","LLEGADAS / ARRIVALS\nMIAMI       EQUIPAJE 2\nMADRID      EQUIPAJE 1\nPANAMÁ      EN APROX.","LLEGADAS / ARRIVALS\nPANAMÁ      ATERRIZADO\nCANCÚN      EN HORARIO\nBOGOTÁ      EN HORARIO"]
+		airport_flight_board.text = pages[airport_flight_page]
 	ambient_clock = fposmod(ambient_clock+delta,600.0)
 	_tick_terminal_people(delta)
 	for person in waiting_people:
@@ -2332,6 +2346,10 @@ func _move_departure_taxi(delta: float) -> void:
 	var slope := (5.0/13.0)*6.0*t*(1.0-t)
 	taxi.position = Vector3(x,.025,z)
 	taxi.rotation.y = atan2(1.0,slope)
+	ClassicTaxi.spin(taxi,departure_speed*delta)
+	# Small cabin vibration, independent of the view direction.
+	taxi_cabin_clock += delta*7.0
+	camera.rotation.z = lerpf(camera.rotation.z,sin(taxi_cabin_clock)*.006+slope*.015,minf(delta*5.0,1.0))
 	for arm in driver.arms: arm.rotation.x = -1.15
 
 func _seat_player(animate_entry: bool=false) -> void:
@@ -2456,7 +2474,7 @@ func _make_hud() -> void:
 	chapter_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	chapter_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	chapter_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	chapter_title.text = "CAPÍTULO 1\nLA ADAPTACIÓN"
+	chapter_title.text = "MYCITY\nCAPÍTULO 1 · LA ADAPTACIÓN"
 	chapter_title.add_theme_font_size_override("font_size",44)
 	chapter_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chapter_title.hide()
