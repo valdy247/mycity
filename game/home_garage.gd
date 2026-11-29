@@ -168,6 +168,14 @@ var home_fixture_materials: Dictionary = {}
 var home_shadow_active := false
 var television: Node3D
 var television_screen: MeshInstance3D
+var television_led: MeshInstance3D
+var tv_viewport: SubViewport
+var tv_program: RentalTVProgram
+var tv_clock := 0.0
+var tv_frame_clock := 0.0
+var tv_off_material: StandardMaterial3D
+var tv_on_material: StandardMaterial3D
+const TV_CHANNEL_NAMES := ["Noticias","Deportes","Animados"]
 var kitchen_tap: Node3D
 var tap_water: MeshInstance3D
 var furniture_nodes: Dictionary = {}
@@ -1201,17 +1209,28 @@ func _decorate_rental_home() -> void:
 	var adaptation: Dictionary = business.ledger.life_data.get("adaptation",{})
 	var stock: Dictionary = adaptation.get("investment_boxes",{})
 	show_rental_oil(String(stock.get("aceite",""))=="stored")
-	# Small CRT and stand along the south wall, outside the luggage area.
+	# Modest flat-screen TV, retaining the original cabinet and footprint.
 	var tv := _rental_root(decor,Vector3(-4.65,0,5.44),PI)
 	television = tv
 	_solid(tv,Vector3(0,.36,0),Vector3(1.25,.72,.44),Color("#78614a"))
 	_rental_part(tv,Vector3(0,.40,.23),Vector3(1.12,.46,.035),Color("#8b7155"))
 	_rental_part(tv,Vector3(0,.55,.26),Vector3(.18,.035,.04),Color("#b8a98b"))
-	_rental_part(tv,Vector3(0,.98,0),Vector3(.61,.49,.43),Color("#4c504c"))
-	television_screen = _rental_round(tv,Vector3(-.055,.99,.226),Vector3(.43,.33,.06),Color("#666e69"))
-	_rental_cylinder(tv,Vector3(.24,.98,.233),.045,.034,Color("#b4b0a0")).rotation.x = PI*.5
-	for i in range(4):
-		_rental_part(tv,Vector3(.24,.87+float(i)*.021,.24),Vector3(.07,.008,.01),Color("#242a28"))
+	_rental_part(tv,Vector3(0,.75,0),Vector3(.46,.045,.23),Color("#24282b"))
+	_rental_part(tv,Vector3(0,.81,-.025),Vector3(.12,.10,.09),Color("#323638"))
+	_rental_part(tv,Vector3(0,1.10,0),Vector3(1.03,.61,.072),Color("#25292c"))
+	_rental_part(tv,Vector3(0,1.10,.039),Vector3(.99,.56,.012),Color("#15191b"))
+	television_screen = MeshInstance3D.new()
+	var tv_quad := QuadMesh.new()
+	tv_quad.size = Vector2(.96,.54)
+	television_screen.mesh = tv_quad
+	television_screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tv.add_child(television_screen)
+	television_screen.position = Vector3(0,1.115,.048)
+	# Small physical channel and power buttons on the lower bezel.
+	_rental_part(tv,Vector3(-.36,.813,.045),Vector3(.10,.018,.012),Color("#666b6c"))
+	_rental_part(tv,Vector3(.38,.813,.045),Vector3(.08,.018,.012),Color("#666b6c"))
+	television_led = _rental_part(tv,Vector3(.46,.813,.047),Vector3(.016,.009,.01),Color("#722f2c"))
+	_build_tv_program()
 	# Bedside shelf and small lamp do not alter the movable bed.
 	var bedside := _rental_root(decor,Vector3(-6.40,0,-4.60))
 	_solid(bedside,Vector3(0,.31,0),Vector3(.54,.62,.46),Color("#82694e"))
@@ -2358,6 +2377,7 @@ func _clean_coffee_async() -> void:
 	business._notify("Cocina limpia." if int(state.coffee_machine.dirty)==0 else "Quedan %d zonas sucias." % int(state.coffee_machine.dirty))
 
 func _physics_process(delta: float) -> void:
+	_tick_tv(delta)
 	if not state.is_empty() and state.has("coffee_machine"): _tick_coffee_machine(delta)
 	if not state.is_empty() and state.has("home_food"):
 		_tick_home_pan(delta)
@@ -2433,15 +2453,148 @@ func _coffee_burst_visual() -> void:
 	puff.emitting = true
 	get_tree().create_timer(1.2).timeout.connect(puff.queue_free)
 
+func _build_tv_program() -> void:
+	tv_viewport = SubViewport.new()
+	tv_viewport.size = Vector2i(320,180)
+	tv_viewport.disable_3d = true
+	tv_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(tv_viewport)
+	tv_program = RentalTVProgram.new()
+	tv_program.size = Vector2(320,180)
+	tv_viewport.add_child(tv_program)
+	tv_off_material = StandardMaterial3D.new()
+	tv_off_material.albedo_color = Color("#171d20")
+	tv_off_material.roughness = .27
+	tv_on_material = StandardMaterial3D.new()
+	tv_on_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tv_on_material.albedo_texture = tv_viewport.get_texture()
+	tv_on_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
 func _refresh_tv_screen() -> void:
-	if not is_instance_valid(television_screen): return
+	if not is_instance_valid(television_screen) or not is_instance_valid(tv_viewport): return
 	var on := bool(state.get("tv_on",false))
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("#8fa7aa") if on else Color("#666e69")
-	mat.emission_enabled = on
-	mat.emission = Color("#a9c2c9")
-	mat.emission_energy_multiplier = .5
-	television_screen.material_override = mat
+	television_screen.material_override = tv_on_material if on else tv_off_material
+	television_led.material_override = business._mat(Color("#60b982") if on else Color("#722f2c"))
+	if on:
+		tv_program.channel = posmod(int(state.get("tv_channel",0)),TV_CHANNEL_NAMES.size())
+		tv_program.elapsed = tv_clock
+		tv_program.queue_redraw()
+		tv_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	else:
+		tv_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+func _tick_tv(delta: float) -> void:
+	if not is_instance_valid(tv_viewport) or not inside or not bool(state.get("tv_on",false)): return
+	if not is_instance_valid(game.player) or game.player.global_position.distance_squared_to(television.global_position)>64.0: return
+	tv_clock += delta
+	tv_frame_clock += delta
+	if tv_frame_clock<.125: return
+	tv_frame_clock = fmod(tv_frame_clock,.125)
+	tv_program.elapsed = tv_clock
+	tv_program.queue_redraw()
+	tv_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+# Original fictional broadcasts, drawn in a small 2D viewport at 8 fps.
+# No media downloads, video decoder, 3D camera or extra world lighting.
+class RentalTVProgram extends Control:
+	var channel := 0
+	var elapsed := 0.0
+
+	func panel(x: float,y: float,w: float,h: float,c: Color) -> void:
+		draw_rect(Rect2(x,y,w,h),c)
+
+	func words(at: Vector2,value: String,font_size: int,c: Color = Color.WHITE) -> void:
+		draw_string(ThemeDB.fallback_font,at,value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,c)
+
+	func _draw() -> void:
+		match channel:
+			0: _news()
+			1: _sports()
+			_: _cartoon()
+		panel(270,7,42,17,Color("#17232e"))
+		words(Vector2(277,19),"TV "+str(channel+1),10)
+
+	func _news() -> void:
+		panel(0,0,320,180,Color("#172d48"))
+		panel(0,0,320,15,Color("#263f60"))
+		panel(12,25,138,100,Color("#284c71"))
+		for i in range(5):
+			var x := 18.0+float(i)*26.0
+			panel(x,39.0+float(i%2)*13.0,19,70-float(i%2)*13.0,Color("#547797"))
+			for j in range(3):
+				panel(x+4,54.0+float(j)*14.0,5,6,Color("#abc0cf"))
+		panel(12,105,138,20,Color("#16415c"))
+		words(Vector2(18,119),"LA HABANA",12)
+		# Presenter: subtle head and mouth animation behind studio desk.
+		var nod := sin(elapsed*2.0)*1.5
+		draw_circle(Vector2(226,58+nod),17,Color("#b98765"))
+		draw_circle(Vector2(226,49+nod),15,Color("#39302c"))
+		draw_circle(Vector2(226,61+nod),13,Color("#b98765"))
+		draw_circle(Vector2(221,57+nod),1.3,Color("#32251f"))
+		draw_circle(Vector2(231,57+nod),1.3,Color("#32251f"))
+		panel(222,66+nod,8,1.5+absf(sin(elapsed*9.0))*2,Color("#744538"))
+		draw_colored_polygon(PackedVector2Array([Vector2(198,113),Vector2(202,83),Vector2(218,76),Vector2(234,76),Vector2(250,83),Vector2(256,113)]),Color("#3c4e60"))
+		draw_colored_polygon(PackedVector2Array([Vector2(216,77),Vector2(236,77),Vector2(226,99)]),Color("#e9e5dd"))
+		panel(224,83,4,17,Color("#a83d45"))
+		panel(170,109,150,17,Color("#597a98"))
+		panel(0,126,320,30,Color("#e7ebec"))
+		words(Vector2(12,145),"NOTICIAS   |   ACTUALIDAD",14,Color("#20364b"))
+		panel(0,156,320,24,Color("#963b43"))
+		var crawl := "INFORMACION LOCAL     /     CULTURA     /     EL TIEMPO     /     "
+		var offset := fmod(elapsed*20.0,310.0)
+		words(Vector2(8-offset,172),crawl,11)
+		words(Vector2(318-offset,172),crawl,11)
+
+	func _sports() -> void:
+		panel(0,0,320,180,Color("#234a38"))
+		for i in range(8):
+			panel(float(i)*40,26,40,128,Color("#4b8c50") if i%2==0 else Color("#427f47"))
+		draw_rect(Rect2(12,30,296,119),Color("#dce9d5"),false,1.5)
+		draw_line(Vector2(160,30),Vector2(160,149),Color("#dce9d5"),1.5)
+		draw_arc(Vector2(160,90),23,0,TAU,32,Color("#dce9d5"),1.5)
+		draw_rect(Rect2(12,55,37,68),Color("#dce9d5"),false,1.5)
+		draw_rect(Rect2(271,55,37,68),Color("#dce9d5"),false,1.5)
+		for i in range(10):
+			var x := 45.0+float(i%5)*54.0+sin(elapsed*1.4+float(i))*16.0
+			var y := (62.0 if i<5 else 118.0)+cos(elapsed*1.8+float(i)*2.0)*18.0
+			var team := Color("#eee2bf") if i<5 else Color("#bd4246")
+			draw_circle(Vector2(x,y-5),3,Color("#d5a57d"))
+			draw_line(Vector2(x,y+4),Vector2(x-3+sin(elapsed*9.0+float(i))*3,y+10),Color("#202b30"),2)
+			draw_line(Vector2(x,y+4),Vector2(x+3-sin(elapsed*9.0+float(i))*3,y+10),Color("#202b30"),2)
+			panel(x-4,y-2,8,8,team)
+		draw_circle(Vector2(160+sin(elapsed*.85)*96,90+cos(elapsed*1.7)*32),3,Color.WHITE)
+		panel(8,6,115,18,Color("#162b32"))
+		words(Vector2(14,19),"AZU  1 - 0  ROJ",11)
+		panel(0,156,320,24,Color("#172f37"))
+		words(Vector2(12,172),"DEPORTES  |  LIGA LOCAL",12)
+
+	func _cartoon() -> void:
+		panel(0,0,320,180,Color("#91c9dc"))
+		draw_circle(Vector2(264,41),19,Color("#f5d36e"))
+		for i in range(3):
+			var x := fmod(float(i)*115.0+elapsed*5.0,360.0)-20.0
+			draw_circle(Vector2(x,38),12,Color("#f3f2dc"))
+			draw_circle(Vector2(x+15,35),15,Color("#f3f2dc"))
+			draw_circle(Vector2(x+29,39),11,Color("#f3f2dc"))
+		draw_circle(Vector2(40,174),77,Color("#74aa65"))
+		draw_circle(Vector2(250,179),89,Color("#83b770"))
+		panel(0,130,320,50,Color("#5b9b56"))
+		panel(0,151,320,17,Color("#d9bb89"))
+		var x := 160.0+sin(elapsed*.8)*100.0
+		var y := 120.0-absf(sin(elapsed*3.4))*14.0
+		draw_circle(Vector2(x,y+11),18,Color("#c98749"))
+		draw_circle(Vector2(x-10,y-24),7,Color("#c98749"))
+		draw_circle(Vector2(x+10,y-24),7,Color("#c98749"))
+		draw_circle(Vector2(x,y-10),18,Color("#e5b66e"))
+		draw_circle(Vector2(x-6,y-12),2.7,Color("#252c32"))
+		draw_circle(Vector2(x+6,y-12),2.7,Color("#252c32"))
+		draw_circle(Vector2(x,y-5),3.5,Color("#674339"))
+		draw_arc(Vector2(x,y-2),5,0,PI,12,Color("#674339"),1.6)
+		draw_circle(Vector2(x-9,y+25),6,Color("#ae713e"))
+		draw_circle(Vector2(x+9,y+25),6,Color("#ae713e"))
+		panel(8,7,101,18,Color("#496e83"))
+		words(Vector2(15,20),"LOS AMIGUITOS",11)
+
 
 func _update_wall_clock() -> void:
 	if not is_instance_valid(wall_hour_hand) or business.life==null: return
@@ -3287,7 +3440,8 @@ func _domestic_target() -> Dictionary:
 		if _aim_tool(root,Vector3(0,0,.12),Vector3(width*.5,.58,.12)): return {"kind":"window","window":entry}
 	if _aim_tool(bedside_drawer,Vector3(0,0,.25),Vector3(.24,.12,.10)): return {"kind":"drawer"}
 	if _aim_tool(bedside_lamp,Vector3(0,.22,0),Vector3(.20,.25,.20)): return {"kind":"lamp"}
-	if _aim_tool(television,Vector3(0,.98,.12),Vector3(.32,.26,.20)): return {"kind":"tv"}
+	if bool(state.get("tv_on",false)) and _aim_tool(television,Vector3(-.36,.813,.055),Vector3(.09,.035,.06)): return {"kind":"tv_channel"}
+	if _aim_tool(television,Vector3(0,1.10,.055),Vector3(.53,.32,.10)): return {"kind":"tv"}
 	if _aim_tool(kitchen_tap,Vector3(0,.06,.08),Vector3(.08,.16,.14)): return {"kind":"tap"}
 	if _coffee_machine_phase()=="idle" and _aim_tool(coffee_pot,Vector3(0,.15,0),Vector3(.14,.17,.12)): return {"kind":"brew"}
 	if _aim_tool(coffee_cup,Vector3(0,.05,0),Vector3(.09,.07,.09)): return {"kind":"drink"}
@@ -3303,6 +3457,7 @@ func domestic_action() -> String:
 		"drawer": return "[E] "+("Cerrar cajón" if bedside_drawer.position.z>.15 else "Abrir cajón")
 		"lamp": return "[E] "+("Apagar lámpara" if bedside_glow.visible else "Encender lámpara")
 		"tv": return "[E] "+("Apagar televisor" if bool(state.get("tv_on",false)) else "Encender televisor")
+		"tv_channel": return "[E] Cambiar canal · "+TV_CHANNEL_NAMES[posmod(int(state.get("tv_channel",0)),TV_CHANNEL_NAMES.size())]
 		"tap": return "[E] "+("Cerrar grifo" if tap_water.visible else "Abrir grifo")
 		"brew":
 			if int(business.life.state.coffee_cups)==0: return "[E] Preparar colada"
@@ -3347,6 +3502,11 @@ func domestic_interact() -> bool:
 			_save()
 		"tv":
 			state.tv_on = not bool(state.get("tv_on",false))
+			_refresh_tv_screen()
+			_save()
+		"tv_channel":
+			state.tv_channel = posmod(int(state.get("tv_channel",0))+1,TV_CHANNEL_NAMES.size())
+			tv_clock = 0.0
 			_refresh_tv_screen()
 			_save()
 		"tap": tap_water.visible = not tap_water.visible
