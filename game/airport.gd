@@ -21,6 +21,9 @@ var airport_human_count := 0
 var airport_fps: Label
 var airport_fps_clock := 0.0
 var airport_human_mode := 0
+var airport_human_queue: Array[Node3D] = []
+var airport_human_loading: Node3D
+var airport_next_load_ms := 0
 const Lights = preload("res://vehicle_lights.gd")
 const DESK := Vector3(-2.7,0,-24.4)
 const GATE := Vector3(0,0,-20)
@@ -200,8 +203,9 @@ func _ready() -> void:
 	var male_voices := DisplayServer.tts_get_voices_for_language("es")
 	if male_voices.size()>1: protagonist_voice_id = male_voices[1]
 	_sync()
-	# Warm CPU-only city data before the baggage sequence, including resumed games.
-	_start_city_warmup()
+	# Do not compete with the avatar imports for CPU/RAM at migration.
+	airport_next_load_ms = Time.get_ticks_msec()+500
+	if progress.stage>=16: _start_city_warmup()
 	if progress.stage==2: _migration_line("handover")
 	elif progress.stage==3: _migration_line("thanks")
 	if progress.stage==Progress.COMPLETE: _seat_player()
@@ -1071,9 +1075,45 @@ func _airport_human(person: Person,asset: String,priority: bool=false) -> void:
 	var adapter := HumanVisual.new()
 	adapter.name = "AirportHumanoid"
 	# Capture the original body before adding luggage, shadows and props.
-	if adapter.attach_airport(person,path,priority,airport_human_count*2):
+	if adapter.attach_airport(person,path,priority,-1):
 		airport_human_count += 1
+		airport_human_queue.append(adapter)
 	else: adapter.free()
+
+func _tick_airport_human_queue() -> void:
+	if airport_human_mode==2 or not is_instance_valid(camera): return
+	if is_instance_valid(airport_human_loading):
+		if not airport_human_loading.initialized: return
+		airport_human_loading = null
+		airport_next_load_ms = Time.get_ticks_msec()+450
+		return
+	if Time.get_ticks_msec()<airport_next_load_ms: return
+	# Prefer the actor in front of the player rather than loading the outside
+	# crowd first. Import only one at a time and stop if the frame budget drops.
+	var best := -1
+	var score := INF
+	var fps := Engine.get_frames_per_second()
+	for i in range(airport_human_queue.size()):
+		var adapter: Node3D = airport_human_queue[i]
+		if not is_instance_valid(adapter): continue
+		var actor: Node3D = adapter.get_parent()
+		if not is_instance_valid(actor) or not actor.is_visible_in_tree(): continue
+		var distance := camera.global_position.distance_to(actor.global_position)
+		if distance>23.0: continue
+		if fps<20 and not (adapter.airport_priority and distance<12.0): continue
+		var weight := distance
+		if adapter.airport_priority: weight -= 8.0
+		if camera.is_position_in_frustum(actor.global_position+Vector3.UP): weight -= 6.0
+		if actor==previous and progress.stage==0: weight -= 8.0
+		if weight<score:
+			score = weight
+			best = i
+	if best<0: return
+	airport_human_loading = airport_human_queue[best]
+	airport_human_queue.remove_at(best)
+	airport_human_loading.set_render_mode(airport_human_mode)
+	airport_human_loading.begin_airport_load()
+	airport_next_load_ms = Time.get_ticks_msec()+450
 
 func _make_people() -> void:
 	for i in range(8):
@@ -2372,6 +2412,7 @@ func _pressed(key: Key,touch: String) -> bool:
 
 func _physics_process(delta: float) -> void:
 	if player==null or objective==null: return
+	_tick_airport_human_queue()
 	if is_instance_valid(airport_fps):
 		airport_fps_clock += delta
 		if airport_fps_clock>=.4:
@@ -2379,14 +2420,14 @@ func _physics_process(delta: float) -> void:
 			var loaded := 0
 			for adapter in get_tree().get_nodes_in_group("mycity_humanoid_visuals"):
 				if adapter.initialized: loaded += 1
-			airport_fps.text = "%d FPS | %d/18 humanos | F7: %s" % [Engine.get_frames_per_second(),loaded,["animados","estáticos","clásicos"][airport_human_mode]]
+			airport_fps.text = "%d FPS | %d/18 humanos | F7: %s" % [Engine.get_frames_per_second(),loaded,["animados","pose fija","clásicos"][airport_human_mode]]
 	if note_time>0:
 		note_time -= delta
 		if note_time<=0: message.text = ""
 	if menu_open: return
 	_tick_ambient_people(delta)
 	_tick_actor_faces(delta)
-	if progress.stage>=4: _start_city_warmup()
+	if progress.stage>=16: _start_city_warmup()
 	if progress.stage==Progress.COMPLETE:
 		_tick_airport_audio(delta)
 		if not boarding_transition and not entering_adaptation: _tick_departure(delta)
