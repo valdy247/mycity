@@ -35,6 +35,9 @@ var props: Node3D
 var teeth_prop: Node3D
 var hand_l: Node3D
 var hand_r: Node3D
+var brush_hand: Node3D
+var cupped_water: MeshInstance3D
+var hygiene_oval: SphereMesh
 var handoff_index := 0
 var walk_index := 0
 var handed_bags: Array[Node3D] = []
@@ -198,22 +201,112 @@ func _play_effect(sound: AudioStreamWAV) -> void:
 func _make_props() -> void:
 	props = Node3D.new()
 	game.play_camera.add_child(props)
-	var skin := Color("#c28b66")
-	hand_l = Node3D.new()
-	props.add_child(hand_l)
-	hand_r = Node3D.new()
-	props.add_child(hand_r)
-	for hand in [hand_l,hand_r]:
-		story._box(hand,Vector3(0,-.055,.045),Vector3(.075,.16,.075),skin)
-		story._box(hand,Vector3(0,.022,0),Vector3(.085,.077,.045),skin)
-		for i in range(4):
-			story._box(hand,Vector3(-.03+float(i)*.02,.067,-.015),Vector3(.017,.061,.029),skin)
-		story._box(hand,Vector3(.047,.018,-.018),Vector3(.027,.05,.031),skin)
+	hygiene_oval = SphereMesh.new()
+	hygiene_oval.radius = .5
+	hygiene_oval.height = 1.0
+	hygiene_oval.radial_segments = 12
+	hygiene_oval.rings = 6
+	hand_l = _make_hygiene_hand(-1.0,false)
+	hand_r = _make_hygiene_hand(1.0,false)
+	brush_hand = _make_hygiene_hand(1.0,true)
 	teeth_prop = Node3D.new()
-	hand_r.add_child(teeth_prop)
-	story._box(teeth_prop,Vector3(0,.12,0),Vector3(.018,.23,.018),Color("#4d9aa5"))
-	story._box(teeth_prop,Vector3(0,.246,-.006),Vector3(.031,.062,.026),Color("#e7e1ce"))
+	brush_hand.add_child(teeth_prop)
+	teeth_prop.position = Vector3(0,.012,.027)
+	var handle := SurfaceTool.new()
+	handle.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_hygiene_ellipsoid(handle,Vector3(0,.073,0),Vector3(.012,.164,.010))
+	_hygiene_ellipsoid(handle,Vector3(0,.133,-.002),Vector3(.008,.056,.008))
+	handle.set_material(story._mat(Color("#4d9aa5")))
+	var head := SurfaceTool.new()
+	head.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_hygiene_ellipsoid(head,Vector3(0,.167,-.001),Vector3(.014,.032,.009))
+	for i in range(4):
+		_hygiene_ellipsoid(head,Vector3(0,.155+float(i)*.007,.007),Vector3(.013,.005,.012))
+	head.set_material(story._mat(Color("#e7e1ce")))
+	var brush_mesh := ArrayMesh.new()
+	handle.commit(brush_mesh)
+	head.commit(brush_mesh)
+	_hygiene_mesh(teeth_prop,brush_mesh)
+	# A tiny pooled water shape follows the cupped hands; no particle system.
+	cupped_water = MeshInstance3D.new()
+	cupped_water.mesh = hygiene_oval
+	var water_mat := StandardMaterial3D.new()
+	water_mat.albedo_color = Color(.65,.83,.88,.55)
+	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	water_mat.roughness = .25
+	cupped_water.material_override = water_mat
+	cupped_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	props.add_child(cupped_water)
+	cupped_water.hide()
 	props.hide()
+
+func _hygiene_ellipsoid(batch: SurfaceTool,at: Vector3,dimensions: Vector3,tilt: float = 0.0) -> void:
+	var basis := Basis(Vector3.RIGHT,tilt).scaled_local(dimensions)
+	batch.append_from(hygiene_oval,0,Transform3D(basis,at))
+
+func _hygiene_mesh(root: Node3D,mesh: ArrayMesh) -> void:
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(visual)
+
+func _make_hygiene_hand(side: float,grip: bool) -> Node3D:
+	var hand := Node3D.new()
+	props.add_child(hand)
+	var skin := SurfaceTool.new()
+	var nail := SurfaceTool.new()
+	skin.begin(Mesh.PRIMITIVE_TRIANGLES)
+	nail.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Smooth palm, tapered wrist and forearm, all baked into one skin surface.
+	_hygiene_ellipsoid(skin,Vector3(0,-.10,.022),Vector3(.063,.24,.065),-.12)
+	_hygiene_ellipsoid(skin,Vector3(0,-.035,.012),Vector3(.055,.085,.050))
+	_hygiene_ellipsoid(skin,Vector3(0,.012,0),Vector3(.083,.085,.044))
+	var lengths: Array[float] = [.057,.072,.076,.061]
+	for i in range(4):
+		var x := side*(-.030+float(i)*.019)
+		var length := lengths[i]
+		var curl := .025 if grip else .012
+		_hygiene_ellipsoid(skin,Vector3(x,.046+length*.14,.004),Vector3(.019,length*.65,.020),.18)
+		_hygiene_ellipsoid(skin,Vector3(x,.046+length*(.42 if grip else .58),curl*.55),Vector3(.017,length*.56,.018),.65 if grip else .28)
+		_hygiene_ellipsoid(skin,Vector3(x,.046+length*(.50 if grip else .83),curl),Vector3(.015,length*.32,.017),1.2 if grip else .38)
+		_hygiene_ellipsoid(nail,Vector3(x,.046+length*(.50 if grip else .83),curl-.008),Vector3(.011,.013,.003),.5)
+	_hygiene_ellipsoid(skin,Vector3(side*.038,.012,.014),Vector3(.033,.047,.030))
+	_hygiene_ellipsoid(skin,Vector3(side*.052,.035,.025),Vector3(.022,.037,.024),.45)
+	_hygiene_ellipsoid(skin,Vector3(side*(.042 if grip else .056),.053,.035),Vector3(.020,.028,.021),.70)
+	skin.set_material(story._mat(Color("#c28b66")))
+	nail.set_material(story._mat(Color("#d6ad97")))
+	var mesh := ArrayMesh.new()
+	skin.commit(mesh)
+	nail.commit(mesh)
+	_hygiene_mesh(hand,mesh)
+	return hand
+
+func _pose_brushing() -> void:
+	# Lift into view, then leave the camera frustum at mouth level. Only
+	# the brushing sound is heard during contact, as in real first person.
+	var lift := smoothstep(0.0,.62,clock)*(1.0-smoothstep(3.08,3.65,clock))
+	brush_hand.visible = clock<.62 or clock>=3.08
+	brush_hand.position = Vector3(.24,-.39,-.37).lerp(Vector3(.11,-.16,.04),lift)
+	brush_hand.rotation = Vector3(-.32,-.14,-.26).lerp(Vector3(-.85,0,-.80),lift)
+
+func _pose_face_wash() -> void:
+	# Two scoops: hands cup at the basin, approach the face, eyes close
+	# before contact, then reopen only when the hands are withdrawing.
+	var t := fmod(clock,1.85)
+	var raise := smoothstep(.40,.94,t)*(1.0-smoothstep(1.25,1.74,t))
+	var closed := smoothstep(.79,.94,t)*(1.0-smoothstep(1.32,1.60,t))
+	var near_face := Vector3(0,-.13,-.12)
+	var basin := Vector3(0,-.35,-.39)
+	var center := basin.lerp(near_face,raise)
+	var spread := lerpf(.045,.057,raise)
+	hand_l.position = center+Vector3(-spread,0,0)
+	hand_r.position = center+Vector3(spread,0,0)
+	hand_l.rotation = Vector3(lerpf(-1.05,-.38,raise),.12,-.17)
+	hand_r.rotation = Vector3(lerpf(-1.05,-.38,raise),-.12,.17)
+	cupped_water.visible = t>.22 and t<.90
+	cupped_water.position = center+Vector3(0,.035,-.043)
+	cupped_water.scale = Vector3(.095,.018,.055)*smoothstep(.22,.40,t)
+	story.fade.color.a = closed
 
 func _walk(delta: float) -> void:
 	var direction: Vector2 = game._read_controls()
@@ -261,9 +354,14 @@ func _begin_hygiene(value: String) -> void:
 	game.player.global_position = SINK
 	props.show()
 	hand_l.visible = value=="washing"
-	hand_r.show()
-	teeth_prop.visible = value=="brushing"
+	hand_r.visible = value=="washing"
+	brush_hand.visible = value=="brushing"
+	cupped_water.hide()
+	story.fade.color.a = 0.0
+	story.objective.text = ""
 	story.subtitle.text = ""
+	if value=="brushing": _pose_brushing()
+	else: _pose_face_wash()
 	_play_effect(brush if value=="brushing" else water)
 
 func _spawn_visitor() -> void:
@@ -374,17 +472,12 @@ func tick(delta: float) -> void:
 			_mark(SINK,delta)
 			story.subtitle.text = ("[E] Cepillarte los dientes" if phase=="brush" else "[E] Lavarte la cara") if _near(SINK,1.1) else "Acércate al lavabo del baño."
 		"brushing","washing":
-			if phase=="brushing":
-				hand_r.position = Vector3(.13+sin(clock*17.0)*.065,-.22,-.30)
-				hand_r.rotation = Vector3(-.40,0,-.35)
-			else:
-				var raise := sin(clampf(clock/1.1,0,1)*PI*.5)
-				hand_l.position = Vector3(-.12,-.43+.23*raise+sin(clock*8.0)*.04,-.31)
-				hand_r.position = Vector3(.12,-.43+.23*raise+sin(clock*8.0+.5)*.04,-.31)
-				hand_l.rotation.z = -.35
-				hand_r.rotation.z = .35
+			if phase=="brushing": _pose_brushing()
+			else: _pose_face_wash()
 			if clock>=3.7:
 				props.hide()
+				cupped_water.hide()
+				story.fade.color.a = 0.0
 				if phase=="brushing":
 					phase = "wash"
 					_checkpoint("wash")
