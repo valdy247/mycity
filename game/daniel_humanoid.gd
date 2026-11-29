@@ -29,6 +29,7 @@ var bone_axes: Dictionary = {}
 var human_names: Dictionary = {}
 var detail_visible := false
 var initialized := false
+var bake_pending := false
 var sample_clock := 0.0
 var blink_clock := 0.0
 var last_angles: Array[float] = []
@@ -69,14 +70,17 @@ func _bone(label: String) -> int:
 	if exact>=0: return exact
 	var standard := {"Hips":"hips","Head":"head","LeftUpLeg":"leftUpperLeg","RightUpLeg":"rightUpperLeg","LeftLeg":"leftLowerLeg","RightLeg":"rightLowerLeg","LeftArm":"leftUpperArm","RightArm":"rightUpperArm","LeftForeArm":"leftLowerArm","RightForeArm":"rightLowerArm","LeftFoot":"leftFoot","RightFoot":"rightFoot","LeftToeBase":"leftToes"}
 	var mapped := _normalized(String(human_names.get(standard.get(label,label),"")))
-	var aliases := {"LeftUpLeg":["lthigh","leftthigh","upperlegl","leftupperleg"],"RightUpLeg":["rthigh","rightthigh","upperlegr","rightupperleg"],"LeftLeg":["lcalf","leftcalf","lowerlegl","leftlowerleg"],"RightLeg":["rcalf","rightcalf","lowerlegr","rightlowerleg"],"LeftArm":["lupperarm","upperarml","leftupperarm"],"RightArm":["rupperarm","upperarmr","rightupperarm"],"LeftForeArm":["lforearm","leftlowerarm"],"RightForeArm":["rforearm","rightlowerarm"],"LeftFoot":["lfoot","footl"],"RightFoot":["rfoot","footr"],"LeftToeBase":["ltoe0","lefttoes","toel"]}
+	var aliases := {"LeftUpLeg":["lthigh","leftthigh","upperlegl","leftupperleg","lupperleg"],"RightUpLeg":["rthigh","rightthigh","upperlegr","rightupperleg","rupperleg"],"LeftLeg":["lcalf","leftcalf","lowerlegl","leftlowerleg","llowerleg"],"RightLeg":["rcalf","rightcalf","lowerlegr","rightlowerleg","rlowerleg"],"LeftArm":["lupperarm","upperarml","leftupperarm"],"RightArm":["rupperarm","upperarmr","rightupperarm"],"LeftForeArm":["lforearm","leftlowerarm","llowerarm"],"RightForeArm":["rforearm","rightlowerarm","rlowerarm"],"LeftFoot":["lfoot","footl"],"RightFoot":["rfoot","footr"],"LeftToeBase":["ltoe0","lefttoes","toel","ltoes"]}
 	var keys: Array = [_normalized(label)]
 	keys.append_array(aliases.get(label,[]))
 	if not mapped.is_empty(): keys.push_front(mapped)
-	for i in range(rig.get_bone_count()):
-		var candidate := _normalized(String(rig.get_bone_name(i)))
-		for key in keys:
-			if candidate==String(key) or candidate.ends_with(String(key)): return i
+	# Prefer the explicit VRM humanoid mapping and exact aliases before suffix matches.
+	for key in keys:
+		for i in range(rig.get_bone_count()):
+			if _normalized(String(rig.get_bone_name(i)))==String(key): return i
+	for key in keys:
+		for i in range(rig.get_bone_count()):
+			if _normalized(String(rig.get_bone_name(i))).ends_with(String(key)): return i
 	return -1
 
 func _read_humanoid(data: Dictionary) -> void:
@@ -192,13 +196,53 @@ func _initialize_model() -> void:
 			var index := _bone(sides[i]+part)
 			if index<0: continue
 			bone_ids[str(i)+part] = index
-			baseline[index] = rig.get_bone_pose_rotation(index)
-			var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
-			bone_axes[index] = [basis.inverse()*Vector3.RIGHT,basis.inverse()*Vector3.BACK]
+	# Imported VRM avatars often have a T-pose. Calibrate the actual
+	# shoulder-to-elbow vector before recording the animation baseline.
+	# Daniel is already relaxed, so do not alter his authored pose.
+	if player_role:
+		for i in range(2): _relax_arm(i)
+		rig.force_update_all_bone_transforms()
+	for key in bone_ids:
+		var index: int = bone_ids[key]
+		baseline[index] = rig.get_bone_pose_rotation(index)
+		var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
+		bone_axes[index] = [basis.inverse()*Vector3.RIGHT,basis.inverse()*Vector3.BACK]
+	if player_role:
+		print("MyCity humano: mapa protagonista=",bone_ids)
+		# Let the render skeleton receive the calibrated rest pose before
+		# baking. Keep the original proxy visible until then.
+		await get_tree().process_frame
+		if not is_inside_tree(): return
+		await get_tree().process_frame
+		if not is_inside_tree(): return
+		_update_baked()
 	model.hide()
 	initialized = true
 	_set_detail(true)
 	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
+
+func _relax_arm(side: int) -> void:
+	var upper: int = bone_ids.get(str(side)+"Arm",-1)
+	var elbow: int = bone_ids.get(str(side)+"ForeArm",-1)
+	if upper<0 or elbow<0:
+		push_warning("MyCity humano: falta brazo o codo para relajar lado "+str(side))
+		return
+	rig.force_update_all_bone_transforms()
+	var start := to_local(rig.to_global(rig.get_bone_global_pose(upper).origin))
+	var end := to_local(rig.to_global(rig.get_bone_global_pose(elbow).origin))
+	var direction := (end-start).normalized()
+	# Already hanging naturally: leave the original shape intact.
+	if direction.y<-.94: return
+	var lateral := -1.0 if start.x<0.0 else 1.0
+	var target := Vector3(lateral*.14,-1.0,.035).normalized()
+	var basis: Basis = (global_basis.inverse()*rig.global_basis*rig.get_bone_global_pose(upper).basis).orthonormalized()
+	var local_from := (basis.inverse()*direction).normalized()
+	var local_to := (basis.inverse()*target).normalized()
+	var correction := Quaternion(local_from,local_to)
+	rig.set_bone_pose_rotation(upper,(rig.get_bone_pose_rotation(upper)*correction).normalized())
+	rig.force_update_all_bone_transforms()
+	var relaxed := (to_local(rig.to_global(rig.get_bone_global_pose(elbow).origin))-start).normalized()
+	print("MyCity humano: brazo ",side," antes=",direction," después=",relaxed)
 
 func _abort(reason: String) -> void:
 	print("MyCity humano: respaldo procedural ",source_path," | ",reason)
@@ -260,6 +304,9 @@ func _process(delta: float) -> void:
 		var near := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
 		if near!=detail_visible: _set_detail(near)
 	if not detail_visible: return
+	if bake_pending:
+		bake_pending = false
+		_update_baked()
 	# Original facial blink code can re-enable a proxy eye. Keep proxy hidden.
 	for mesh in old_meshes:
 		if is_instance_valid(mesh) and mesh.visible: mesh.hide()
@@ -277,4 +324,5 @@ func _process(delta: float) -> void:
 			if indices.x>=0: mesh.set_blend_shape_value(indices.x,blink)
 			if indices.y>=0: mesh.set_blend_shape_value(indices.y,blink)
 		changed = changed or not blink_meshes.is_empty()
-	if changed: _update_baked()
+	# Sample the posed skeleton on the next frame, not the stale render pose.
+	if changed: bake_pending = true
