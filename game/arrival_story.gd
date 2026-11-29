@@ -1,6 +1,7 @@
 extends Node3D
 # Chapter 1. Uses the normal Havana street graph and the airport taxi's cabin.
 const Person = preload("res://street_person.gd")
+const AirportHuman = preload("res://daniel_humanoid.gd")
 const MorningStory = preload("res://morning_story.gd")
 const InvestmentStory = preload("res://investment_story.gd")
 var investment: InvestmentStory
@@ -345,6 +346,9 @@ func _build_story_cab() -> void:
 	driver = Person.new()
 	cab.add_child(driver)
 	driver.setup(414)
+	var human := AirportHuman.new()
+	human.name = "AirportHumanoid"
+	if not human.attach_airport(driver,"res://characters/local/airport_driver.glb",true,0): human.free()
 	driver.position = Vector3(.39,.17,.19)
 	driver.scale = Vector3(.74,.74,.74)
 	for leg in driver.limbs: leg.rotation.x = -1.45
