@@ -1309,7 +1309,7 @@ func _make_people() -> void:
 		var person := Person.new()
 		add_child(person)
 		person.setup(330+i*17,i==0 or i==5,true)
-		var asset: String = ["worker","female_02","male_02","female_08","male_16","worker","female_02","male_02"][i]
+		var asset: String = ["worker","female_01","male_02","female_17","male_16","worker","female_01","male_02"][i]
 		_airport_human(person,asset)
 		person.position = Vector3(-28+float(i)*7.7,.03,6.4 if i%2==0 else 8.4)
 		_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
@@ -1363,8 +1363,8 @@ func _make_terminal_people() -> void:
 	for i in range(2):
 		var x := -10.5 if i==0 else 7.3
 		var z := -26.8 if i==0 else -5.1
-		var a := _terminal_person(561+i*39,Vector3(x,.03,z),false,"female_02" if i==0 else "male_16")
-		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12),false,"male_02" if i==0 else "female_08")
+		var a := _terminal_person(561+i*39,Vector3(x,.03,z),false,"female_01" if i==0 else "male_16")
+		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12),false,"male_02" if i==0 else "female_17")
 		a.rotation.y = PI*.5
 		b.rotation.y = -PI*.5
 		terminal_people.append({"node":a,"role":"talk","partner":b,"offset":float(i)*3.0})
@@ -1377,7 +1377,7 @@ func _make_terminal_people() -> void:
 	collector.rotation.y = 0.0
 	terminal_people.append({"node":collector,"role":"collect","state":0,"pause":2.0,"bag_slot":0,"index":0,"route":[Vector3(5,.03,-13.40),Vector3(5,.03,-16.0),Vector3(9.5,.03,-16.0)],"bag":null})
 	# A separate ambient trolley, never used by the player's mission.
-	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6),false,"female_08")
+	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6),false,"female_17")
 	pusher.rotation.y = 0.0
 	ambient_trolley = Node3D.new()
 	add_child(ambient_trolley)
