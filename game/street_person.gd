@@ -283,6 +283,21 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		print("MyCity Daniel HD: personaje creado | modelo disponible=",DanielHumanoid.available())
 		if DanielHumanoid.available(): _attach_daniel_humanoid.call_deferred()
 
+for item in find_children("*","MeshInstance3D",true,false):
+var part := item as MeshInstance3D
+part.layers = 0
+part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+part.set_meta("motion_proxy_only",true)
+for item in find_children("AlberticoJerseyNumber*","Label3D",true,false):
+(item as Label3D).layers = 0
+_request_real_visual.call_deferred()
+
+func _request_real_visual() -> void:
+if not is_inside_tree() or is_queued_for_deletion(): return
+if not ResourceLoader.exists("res://city_human_visual.gd"): return
+var service: Variant = load("res://city_human_visual.gd")
+if service!=null: service.watch(self)
+
 func _attach_daniel_humanoid() -> void:
 	if not is_inside_tree() or is_queued_for_deletion() or has_node("DanielHumanoid"): return
 	var adapter := DanielHumanoid.new()
