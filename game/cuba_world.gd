@@ -4144,21 +4144,15 @@ func _citizen(lot: Dictionary,index: int,sitting: bool) -> Node3D:
 	var f: Vector3 = lot.front
 	var basis := Basis(Vector3.UP,atan2(f.x,f.z))
 	var p := c+basis*Vector3(-2.1,0,2.55)
-	var npc := Node3D.new()
+	# Use the shared invisible motion rig and realistic streamed avatar,
+	# not a separate block-built human. A vendor stands beside the stool.
+	var npc: Node3D = load("res://street_person.gd").new()
 	add_child(npc)
+	npc.call("setup",2000+index,false,true)
+	if sitting: p -= basis.x*.65
 	npc.position = p
 	npc.rotation.y = atan2(f.x,f.z)
-	npc.add_to_group("social_people")
-	npc.set_meta("female",posmod(index,3)==1)
-	npc.set_meta("social_context","worker" if sitting else "street")
-	var skin := _mat("skin_cuba"+str(index%3),[Color("#bc8b65"),Color("#896044"),Color("#d1a47f")][index%3])
-	var shirt := _mat("shirt_cuba"+str(index%4),[Color("#77939d"),Color("#ad8954"),Color("#8e6661"),Color("#b9b4a5")][index%4])
-	var pants := _mat("pants_cuba",Color("#4d555b"))
-	_visual_box(npc,Vector3(0,.92 if not sitting else .82,0),Vector3(.42,.53,.30),shirt)
-	_visual_box(npc,Vector3(0,1.38 if not sitting else 1.25,0),Vector3(.32,.34,.31),skin)
-	for side in [-1.0,1.0]:
-		_visual_box(npc,Vector3(float(side)*.115,.39 if not sitting else .44,.16 if sitting else 0),Vector3(.17,.53,.19),pants)
-		_visual_box(npc,Vector3(float(side)*.27,.91,0),Vector3(.13,.40,.15),skin)
+	npc.set("social_context","worker" if sitting else "street")
 	residents.append({"id":"citizen_"+str(index),"node":npc,"role":"vendedor" if sitting else "vecino","home":str(lot.edge.name),"origin":p,"direction":basis.x,"sitting":sitting,"phase":float(index)*.87})
 	return npc
 
@@ -4569,7 +4563,9 @@ func tick(delta: float) -> void:
 		if person.has_meta("incident_role"): continue
 		var near := cam == null or person.global_position.distance_squared_to(cam.global_position)<14400.0
 		person.visible = near
-		if not near or bool(resident.sitting) or Time.get_ticks_msec()<int(person.get_meta("conversation_until",0)):
+		if not near: continue
+		if bool(resident.sitting) or Time.get_ticks_msec()<int(person.get_meta("conversation_until",0)):
+			person.call("animate",.10,false)
 			continue
 		var npc: Node3D = resident.node
 		var base: Vector3 = resident.origin
@@ -4578,9 +4574,12 @@ func tick(delta: float) -> void:
 		var target := base+direction*sin(phase)*1.2
 		var next := npc.position.move_toward(target,.15)
 		if pedestrian_segment_clear(npc.position,next) and pedestrian_space_clear(npc,next):
+			var moving := npc.position.distance_squared_to(next)>.0001
 			npc.position = next
 			var d: Vector3 = direction if cos(phase)>0.0 else -direction
 			npc.rotation.y = atan2(d.x,d.z)
+			npc.call("animate",.10,moving,1.5)
+		else: npc.call("animate",.10,false)
 
 # Small unlit signal lenses; no dynamic lights, shadows or physics bodies.
 var signal_visuals: Array = []
