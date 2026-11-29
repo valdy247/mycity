@@ -11,8 +11,8 @@ $assets = [ordered]@{
     worker = 'rocketbox-delivery-male-01'
     male_02 = 'rocketbox-male-adult-02'
     male_16 = 'rocketbox-male-adult-16'
-    female_02 = 'rocketbox-female-adult-02'
-    female_08 = 'rocketbox-female-adult-08'
+    female_01 = 'rocketbox-female-adult-01'
+    female_17 = 'rocketbox-female-adult-17'
 }
 function Test-Glb([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
