@@ -33,6 +33,12 @@ var airport_load_finished := 0
 var airport_load_failures := 0
 const Lights = preload("res://vehicle_lights.gd")
 const DESK := Vector3(-2.7,0,-24.4)
+# Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
+# z=-23.53±.215. Include the document corner radius (~.10 m).
+const PASSPORT_COUNTER_TOP := 1.09
+const PASSPORT_CLEARANCE := .135
+const PASSPORT_HELD := Vector3(.31,-.38,-.55)
+const PASSPORT_ANGLE := Vector3(.55,0,-.18)
 const GATE := Vector3(0,0,-20)
 const CART_START := Vector3(-5,.03,-16)
 const EXIT := Vector3(0,0,1)
@@ -346,6 +352,8 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	if is_instance_valid(carried_bag) and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
 		carried_bag.transform = _carried_bag_transform()
 	var body_to_view := camera.global_transform.affine_inverse()*player.global_transform
+	if step<=3 and passport.get_parent()==camera and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
+		_update_held_passport()
 	var passport_held := step<=3 and passport.get_parent()==camera
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
@@ -425,6 +433,45 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.085)
 		joint.position = body_to_view*elbow
 
+func _passport_clear_counter(pose: Transform3D) -> Transform3D:
+	var at := pose.origin
+	# Conservative clearance works for any rotation of the 10.5 x 15 cm book.
+	if absf(at.x+2.7)<=1.105+PASSPORT_CLEARANCE and absf(at.z+23.53)<=.215+PASSPORT_CLEARANCE:
+		at.y = maxf(at.y,PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE)
+	pose.origin = at
+	return pose
+
+func _update_held_passport() -> void:
+	var local := Transform3D(Basis.from_euler(PASSPORT_ANGLE),PASSPORT_HELD)
+	var pose := camera.global_transform*local
+	# Prefer withdrawing the book toward the player to raising it out of
+	# reach. On the approach side, keep it in front of the counter edge.
+	var front_edge := -23.745-PASSPORT_CLEARANCE
+	if camera.global_position.z<front_edge and absf(pose.origin.x+2.7)<=1.105+PASSPORT_CLEARANCE:
+		if pose.origin.z>front_edge and pose.origin.z<-23.315+PASSPORT_CLEARANCE and pose.origin.y<PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE:
+			pose.origin.z = front_edge
+	passport.global_transform = _passport_clear_counter(pose)
+
+func _passport_transfer_frame(t: float,from: Transform3D,destination: Transform3D) -> void:
+	if not is_instance_valid(passport): return
+	# Re-evaluate the endpoint in world space: the officer's hand can move.
+	var parent := passport.get_parent() as Node3D
+	if parent==null: return
+	var finish := _passport_clear_counter(parent.global_transform*destination)
+	var start := _passport_clear_counter(from)
+	var lift := maxf(maxf(start.origin.y,finish.origin.y),PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE+.07)
+	var a := start.origin
+	var b := finish.origin
+	var high_a := Vector3(a.x,lift,a.z)
+	var high_b := Vector3(b.x,lift,b.z)
+	var at: Vector3
+	if t<.25: at = a.lerp(high_a,smoothstep(0.0,.25,t))
+	elif t<.75: at = high_a.lerp(high_b,smoothstep(.25,.75,t))
+	else: at = high_b.lerp(b,smoothstep(.75,1.0,t))
+	var pose := start.interpolate_with(finish,t)
+	pose.origin = at
+	passport.global_transform = _passport_clear_counter(pose)
+
 func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	if not is_instance_valid(prop): return
 	if fp_prop_tween!=null and fp_prop_tween.is_running(): fp_prop_tween.kill()
@@ -433,7 +480,11 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	fp_action_prop = prop
 	fp_action_time = .48
 	fp_prop_tween = create_tween()
-	fp_prop_tween.tween_property(prop,"transform",destination,.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if prop==passport:
+		fp_action_time = .75
+		fp_prop_tween.tween_method(_passport_transfer_frame.bind(from,destination),0.0,1.0,.68)
+	else:
+		fp_prop_tween.tween_property(prop,"transform",destination,.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	fp_prop_tween.tween_callback(func(): fp_action_prop = null)
 
 # Airport actors only: retain the shared city rig and its original body poses.
@@ -1911,6 +1962,7 @@ func _place_officer_passport() -> void:
 	if passport.get_parent()!=grip: passport.reparent(grip,false)
 	passport.position = Vector3(0,.009,-.018)
 	passport.rotation = Vector3(0,0,-.08)
+	passport.global_transform = _passport_clear_counter(passport.global_transform)
 
 func _sync() -> void:
 	var step := progress.stage
@@ -1928,8 +1980,7 @@ func _sync() -> void:
 	elif step<=3:
 		passport.show()
 		if passport.get_parent()!=camera: passport.reparent(camera,false)
-		passport.position = Vector3(.31,-.38,-.55)
-		passport.rotation = Vector3(.55,0,-.18)
+		_update_held_passport()
 	else: passport.hide()
 	for i in range(bags.size()):
 		var bag := bags[i]
@@ -2515,6 +2566,7 @@ func _physics_process(delta: float) -> void:
 	_update_belt(delta)
 	stage_time += delta
 	var axis := Vector2(float(_pressed(KEY_D,"right"))-float(_pressed(KEY_A,"left")),float(_pressed(KEY_S,"back"))-float(_pressed(KEY_W,"forward"))).limit_length(1.0)
+	if fp_action_prop==passport and fp_prop_tween!=null and fp_prop_tween.is_running(): axis = Vector2.ZERO
 	var direction := player.transform.basis*Vector3(axis.x,0,axis.y)
 	var running := _pressed(KEY_SHIFT,"run")
 	var carrying := progress.stage in [6,8,12,14]
@@ -2536,6 +2588,9 @@ func _physics_process(delta: float) -> void:
 	var actual_distance := Vector2(player.global_position.x-before_move.x,player.global_position.z-before_move.z).length()
 	_tick_airport_audio(delta,actual_distance>.002 and player.is_on_floor())
 	_tick_migration_dialogue(delta)
+	if progress.stage==2 and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
+		# Refresh from the moving wrist every frame, keeping the book out of the counter.
+		_place_officer_passport()
 	_tick_first_person(delta,actual_distance>.002)
 	mission_panel.modulate.a = lerpf(mission_panel.modulate.a,.22 if not active_speaker.is_empty() else 1.0,minf(delta*5.0,1.0))
 	# Keep the seated pose. Raise the document above the counter to inspect it,
