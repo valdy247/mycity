@@ -4884,8 +4884,11 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 		var p := a+t*(float(i)+.5)*step
 		var q := p+n*offset
 		var w := minf(step*.58,1.5)
-		if lower.is_empty() or _wall_has_opening(lower,q,n):
-			# Street level: only tall doors, no residential windows.
+		var window_bay := count>=3 and i>0 and i<count-1 and posmod(seed_value+i*7,5)==0 and ground>=2.65 and step>=1.65
+		if (lower.is_empty() or _wall_has_opening(lower,q,n)) and window_bay:
+			_historic_window(q,t,n,1.65,minf(step*.66,1.68),minf(1.35,ground-.95),angle,seed_value+i*13,door,trim,iron,dark,true)
+		elif lower.is_empty() or _wall_has_opening(lower,q,n):
+			# Most ground-floor bays remain tall residential doors.
 			var dh := minf(ground-.22,2.85+float(seed_value%5)*.12)
 			var cy := .13+dh*.5
 			_cube(q+Vector3.UP*cy,Vector3(w,dh,.065),door,angle)
@@ -4898,20 +4901,32 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 			_cube(q+n*.06+Vector3.UP*(dh*.80),Vector3(w*.76,.05,.045),iron,angle)
 			_cube(q+n*.065+Vector3.UP*cy,Vector3(.04,dh-.06,.045),dark,angle)
 			_cube(q+t*w*.15+n*.08+Vector3.UP*1.12,Vector3(.06,.10,.05),iron,angle)
+			# A separate narrow window beside some doors on wider bays.
+			if step>=3.45 and ground>=2.65 and posmod(seed_value+i,4)==1:
+				var side_window := q+t*(step*.32)
+				if lower.is_empty() or _wall_has_opening(lower,side_window,n):
+					_historic_window(side_window,t,n,1.72,minf(.76,step*.21),1.22,angle,seed_value+i,door,trim,iron,dark,true)
 		for level in range(floors):
 			var y0 := ground+float(level)*story_height
 			var dh := minf(2.5,story_height-.40)
 			if dh<1.3: continue
 			var y := y0+.17+dh*.5
 			var uw := minf(step*.59,1.54)
-			# Tall French doors with old shutters, opening onto balconies.
-			_cube(p+n*.05+Vector3.UP*y,Vector3(uw,dh,.075),dark,angle)
-			for side in [-1.0,1.0]:
-				_cube(p+t*float(side)*uw*.27+n*.097+Vector3.UP*y,Vector3(uw*.40,dh-.10,.045),door,angle)
-			_cube(p+n*.12+Vector3.UP*(y+dh*.5+.06),Vector3(uw+.26,.12,.18),trim,angle)
-			if style==1 or style==3:
+			var upper_window := posmod(seed_value+i*7+level*3,5)<2
+			if upper_window:
+				var wh := minf(1.62,story_height-.60)
+				if wh>=.85:
+					_historic_window(p,t,n,y0+story_height*.55,uw,wh,angle,seed_value+i*17+level*11,door,trim,iron,dark,false)
+				if not continuous: continue
+			else:
+				# Tall French doors with old shutters opening onto balconies.
+				_cube(p+n*.05+Vector3.UP*y,Vector3(uw,dh,.075),dark,angle)
 				for side in [-1.0,1.0]:
-					_cube(p+t*float(side)*(uw*.5+.07)+n*.10+Vector3.UP*y,Vector3(.11,dh,.16),trim,angle)
+					_cube(p+t*float(side)*uw*.27+n*.097+Vector3.UP*y,Vector3(uw*.40,dh-.10,.045),door,angle)
+				_cube(p+n*.12+Vector3.UP*(y+dh*.5+.06),Vector3(uw+.26,.12,.18),trim,angle)
+				if style==1 or style==3:
+					for side in [-1.0,1.0]:
+						_cube(p+t*float(side)*(uw*.5+.07)+n*.10+Vector3.UP*y,Vector3(.11,dh,.16),trim,angle)
 			var balcony := style!=4 or (i+level)%2==0
 			if balcony and not continuous:
 				var bw := minf(step-.10,uw+.55)
@@ -4961,6 +4976,46 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 		for k in range(5):
 			_cube(p+t*float(k%3)*.17-Vector3.UP*float(k)*.11,Vector3(.25,.14,.022),brick if k%2==0 else worn,angle)
 
+
+# Shallow, wall-mounted window assemblies using shared city materials.
+# These are exterior visuals; the existing building shell stays solid.
+func _historic_window(p: Vector3,t: Vector3,n: Vector3,y: float,w: float,h: float,angle: float,seed_value: int,wood: StandardMaterial3D,trim: StandardMaterial3D,iron: StandardMaterial3D,dark: StandardMaterial3D,ground_floor: bool) -> void:
+	if w<.45 or h<.65: return
+	var center := p+Vector3.UP*y
+	var style := posmod(seed_value,5)
+	var glass := _mat("historic_window_glass_"+str(style%3),[Color("#52696a"),Color("#788b88"),Color("#46595e")][style%3])
+	_cube(center+n*.035,Vector3(w,h,.085),dark,angle)
+	# Frame and masonry sill, overlapping the wall so no panel floats.
+	for side in [-1.0,1.0]:
+		_cube(center+t*float(side)*(w*.5-.035)+n*.085,Vector3(.07,h,.095),wood,angle)
+		_cube(center+Vector3.UP*(float(side)*(h*.5-.035))+n*.085,Vector3(w,.07,.095),wood,angle)
+	_cube(center-Vector3.UP*(h*.5+.045)+n*.075,Vector3(w+.16,.105,.22),trim,angle)
+	if style==0 or style==1:
+		# Cuban wooden louver shutters, closed or half open.
+		for side in [-1.0,1.0]:
+			var x := float(side)*w*.24
+			var leaf := w*.43
+			if style==1 and side>0:
+				_cube(center+t*x+n*.085,Vector3(leaf,h-.14,.035),glass,angle)
+				continue
+			_cube(center+t*x+n*.065,Vector3(leaf,h-.14,.055),wood,angle)
+			var slats := clampi(roundi(h/.17),4,12)
+			for k in range(slats):
+				var sy := (float(k)+.5)/float(slats)*(h-.19)-(h-.19)*.5
+				_cube(center+t*x+Vector3.UP*sy+n*.105,Vector3(leaf-.035,.035,.055),wood,angle)
+	else:
+		# Glazed casements with simple wooden muntins.
+		_cube(center+n*.081,Vector3(w-.14,h-.14,.035),glass,angle)
+		_cube(center+n*.112,Vector3(.055,h-.10,.045),wood,angle)
+		_cube(center+n*.112,Vector3(w-.10,.055,.045),wood,angle)
+	# Protective iron grilles on selected ground-floor windows.
+	if (ground_floor and style!=1) or style==4:
+		var bars := clampi(roundi(w/.22),3,8)
+		for k in range(bars):
+			var x := (float(k)/float(bars-1)-.5)*(w-.14)
+			_cube(center+t*x+n*.155,Vector3(.032,h-.09,.034),iron,angle)
+		for v in [-.29,.29]:
+			_cube(center+Vector3.UP*(float(v)*h)+n*.155,Vector3(w-.08,.038,.035),iron,angle)
 
 # Conservative envelope check for ordinary facade pieces. The centre
 # must be on/near the source footprint, and long ornaments must remain
