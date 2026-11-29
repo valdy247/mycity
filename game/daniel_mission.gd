@@ -29,6 +29,15 @@ var world
 var business
 var state: Dictionary
 var inside := false
+var interaction_after := 0
+const ENTRY_GRACE_MS := 650
+var preview_pending := false
+var preview_inside := false
+var preview_humans := false
+var human_fps: Label
+var preview_enabled := false
+var entry_requested := false
+var entry_settle_frames := 0
 var previous_first := false
 var room: Node3D
 var marker: Node3D
@@ -73,6 +82,11 @@ func setup(controller) -> void:
 	var life: Dictionary = business.ledger.life_data
 	if not life.has("daniel_party"): life.daniel_party = {"stage":0,"activities":{},"drinks":0,"domino":{},"contacts":{},"track":0}
 	state = life.daniel_party
+	var args := OS.get_cmdline_user_args()
+	preview_humans = args.has("--test-humans")
+	preview_inside = args.has("--test-daniel-inside") or preview_humans
+	preview_enabled = (preview_inside or args.has("--test-daniel-house")) and game.adaptation_mode
+	preview_pending = preview_enabled
 	night = Night.new()
 	add_child(night)
 	night.setup(self)
@@ -216,12 +230,84 @@ func _mark_home() -> void:
 	_save()
 	business.close()
 
+func _test_start() -> void:
+	preview_pending = false
+	if night.active() or int(state.stage)<2:
+		business._notify("Prueba Daniel: necesitas una partida con su visita desbloqueada y sin arresto activo.")
+		print("MyCity prueba Daniel: visita no desbloqueada o arresto activo.")
+		return
+	if not _find_house():
+		business._notify("No se encontró el portal de Daniel.")
+		return
+	var at := _house()
+	# Find a safe standing position near the saved residential doorway.
+	var destination := Vector3.INF
+	var offsets: Array[Vector3] = [Vector3.ZERO,Vector3(.45,0,0),Vector3(-.45,0,0),Vector3(0,0,.45),Vector3(0,0,-.45),Vector3(.8,0,.8),Vector3(-.8,0,-.8)]
+	for offset in offsets:
+		var ground: Dictionary = game.carlos_mission._ground(at+offset)
+		if ground.is_empty(): continue
+		var candidate: Vector3 = Vector3(ground.p)+Vector3.UP*.86
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = game.player_shape.shape
+		query.transform = Transform3D(Basis.IDENTITY,candidate)
+		query.collision_mask = 1|4|8|32
+		query.exclude = [game.player.get_rid()]
+		if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty():
+			destination = candidate
+			break
+	if not destination.is_finite() and not preview_inside:
+		business._notify("Portal ocupado. Usa --test-daniel-inside para probar directamente.")
+		print("MyCity prueba Daniel: sin posición exterior libre.")
+		return
+	business.close()
+	# This opt-in QA launch changes position only. It does not reset or grant
+	# missions, money or inventory. Existing hand items are retained.
+	if game.garage.inside:
+		game.garage.inside = false
+		game.garage._stop_home_paint()
+	game.player.velocity = Vector3.ZERO
+	game.interact_requested = false
+	game.context_requested = false
+	game.cargo_requested = false
+	game.reset_requested = false
+	game.first_person = true
+	if preview_inside:
+		entry_requested = true
+		print("MyCity prueba Daniel: entrada directa al interior solicitada.")
+		return
+	game.player.global_position = destination
+	var closest := INF
+	var toward := Vector3.FORWARD
+	for entry in world.npc_doorways:
+		if String(entry.get("kind",""))!="home": continue
+		var door: Vector3 = entry.threshold
+		var distance := door.distance_to(at)
+		if distance<closest:
+			closest = distance
+			toward = door-destination
+	if toward.length_squared()>.01: game.yaw = atan2(-toward.x,-toward.z)
+	game.pitch = 0.0
+	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+	game._apply_camera_mode()
+	_target(false)
+	game.begin_home_exit_loading()
+	business._notify("Prueba Daniel: estás frente a su casa. Pulsa E para entrar.")
+	print("MyCity prueba Daniel: posición exterior=",destination," | portal=",at)
+
+func _looking_towards(target: Vector3) -> bool:
+	var camera: Camera3D = game.play_camera
+	var direction: Vector3 = target-camera.global_position
+	direction.y = 0.0
+	var forward: Vector3 = -camera.global_basis.z
+	forward.y = 0.0
+	return direction.length_squared()>.01 and forward.length_squared()>.01 and direction.normalized().dot(forward.normalized())>.45
+
 func action_text() -> String:
 	if night.active(): return night.action()
 	if inside:
 		if play.active(): return play.hint()
 		var p: Vector3 = game.player.global_position-ROOM
-		if p.distance_to(Vector3(0,.86,5.1))<2.0:
+		if p.distance_to(Vector3(0,.86,5.1))<1.65 and _looking_towards(ROOM+Vector3(0,1.1,5.72)):
 			if is_instance_valid(escort): return "[E] Acompañar al invitado hasta la puerta"
 			return "[E] Salir de casa de Daniel"
 		if p.distance_to(Vector3(0,.86,-.7))<2.2: return "[E] Jugar dominó"
@@ -231,19 +317,25 @@ func action_text() -> String:
 			return "[E] Equipo de música"
 		if p.distance_to(Vector3(3,.86,2.5))<2.2: return "[E] Bebidas y comida"
 		if p.distance_to(Vector3(-3,.86,2.8))<2.2: return "[E] Conversar con Daniel"
-		return "[E] Bailar · [F] Invitar / conversar"
+		if p.distance_to(Vector3(-3,.86,-3.0))<2.0: return "[E] Bailar · [F] Invitar / conversar"
+		return "[F] Invitar / conversar"
 	if int(state.stage)>=2 and _house().is_finite() and not _busy() and not game.garage.inside and game.player.global_position.distance_to(_house()+Vector3.UP*.86)<2.8:
 		return "[E] Entrar a casa de Daniel"
 	return ""
 
 func interact() -> bool:
 	if night.active(): return night.interact()
+	if inside and Time.get_ticks_msec()<interaction_after: return true
 	var action := action_text()
 	if action.is_empty(): return false
 	if play.active(): return true
 	if not inside:
-		if game.garage._free_hands(): _enter()
-		else: business._notify("Deja lo que llevas antes de entrar.")
+		if game.garage._free_hands() or preview_enabled:
+			entry_requested = true
+			game.player.velocity = Vector3.ZERO
+		else:
+			business._notify("Deja o guarda el objeto que llevas antes de entrar a casa de Daniel.")
+			print("MyCity Daniel: entrada bloqueada por manos ocupadas.")
 	elif action.contains("Acompañar"): _finish_escort()
 	elif action.contains("batería") or action.contains("Bajar volumen por"): _resolve_event()
 	elif action.contains("Salir"): _leave()
@@ -251,7 +343,7 @@ func interact() -> bool:
 	elif action.contains("música"): _music_menu()
 	elif action.contains("Bebidas"): _drink_menu()
 	elif action.contains("Daniel"): _daniel_menu()
-	else: play.begin_dance(false)
+	elif action.begins_with("[E] Bailar"): play.begin_dance(false)
 	return true
 
 func _solid(p: Vector3,size: Vector3,color: Color) -> void:
@@ -283,7 +375,13 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	return person
 
 func _enter() -> void:
+	if inside: return
+	entry_requested = false
+	print("MyCity Daniel entrada: iniciando desde ",game.player.global_position)
 	inside = true
+	interaction_after = Time.get_ticks_msec()+ENTRY_GRACE_MS
+	game.interact_requested = false
+	if play.active(): play.end_session(false)
 	previous_first = game.first_person
 	marker.hide()
 	exterior.stop()
@@ -314,7 +412,25 @@ func _enter() -> void:
 	_solid(Vector3(0,1.6,5.9),Vector3(12,3.2,.2),wall)
 	_solid(Vector3(0,3.2,0),Vector3(12,.18,12),wall)
 	_solid(Vector3(0,1.05,5.72),Vector3(1.25,2.1,.12),Color("#77584c"))
-	_label("SALIR",Vector3(0,2.5,5.6))
+	# Move as soon as the safe shell exists, before optional props or NPCs.
+	# A visual asset failure must never strand the player outside.
+	_place_entry_player()
+	print("MyCity Daniel entrada: interior base y jugador colocados")
+	# Create the two-character test before optional party decoration.
+	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
+	if is_instance_valid(daniel_actor): daniel_actor.rotation.y = 1.4
+	print("MyCity Daniel entrada: Daniel creado")
+	if preview_humans:
+		var overlay := CanvasLayer.new()
+		room.add_child(overlay)
+		overlay.layer = 19
+		human_fps = Label.new()
+		overlay.add_child(human_fps)
+		human_fps.position = Vector2(22,128)
+		human_fps.add_theme_font_size_override("font_size",18)
+		human_fps.add_theme_color_override("font_outline_color",Color.BLACK)
+		human_fps.add_theme_constant_override("outline_size",4)
+		human_fps.text = "Prueba de dos personajes · V: cambiar cámara"
 	_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
 	for x in [-.65,.65]:
 		for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
@@ -327,8 +443,6 @@ func _enter() -> void:
 	# The playable domino controller builds the actual hand and chain.
 	_solid(Vector3(3,.75,-3.2),Vector3(.85,1.5,.5),Color("#30343c"))
 	business._box(room,Vector3(3,.9,-2.93),Vector3(.62,.60,.06),Color("#12151b"))
-	_label("DOMINÓ",Vector3(0,1.8,-.7))
-	_label("MÚSICA",Vector3(3,1.95,-3.2))
 	# A small backup battery is physically beside the speaker.
 	business._box(room,Vector3(3.64,.24,-3.2),Vector3(.34,.44,.30),Color("#485258"))
 	business._box(room,Vector3(3.64,.48,-3.2),Vector3(.20,.05,.10),Color("#202527"))
@@ -342,15 +456,10 @@ func _enter() -> void:
 	for x in [-.12,.12]:
 		business._box(party_photo,Vector3(x,.045,.052),Vector3(.065,.065,.008),Color("#806047"))
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
-	_label("BEBIDAS",Vector3(3,1.75,2.7))
-	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
-	daniel_actor.rotation.y = 1.4
-	_label("Daniel",Vector3(-3,2.05,2.8))
+	print("MyCity Daniel entrada: mobiliario listo")
 	if gathering=="Cumpleaños":
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
 		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
-		_label("¡Felicidades!",Vector3(0,2.6,-5.4))
-	elif gathering=="Torneo de dominó": _label("Torneo · 100 tantos",Vector3(-3,2.3,-3.0))
 	for i in range(3):
 		var p: Vector3 = [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
 		var guest := _guest(920+i,p,["Mario","Luis","Rafa"][i],false)
@@ -381,23 +490,31 @@ func _enter() -> void:
 	speaker.max_distance = 25.0
 	speaker.volume_db = -7.0
 	speaker.finished.connect(_next_track)
-	game.player.global_position = ROOM+Vector3(0,.86,4.5)
-	game.player.velocity = Vector3.ZERO
-	game.first_person = true
-	game.yaw = 0.0
-	game.pitch = -.08
-	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
-	game._apply_camera_mode()
-	game._update_visual_lighting(true)
+	_place_entry_player()
 	_build_guest_nav()
 	play.rebuild_table()
 	_refresh_party_phase()
 	_play_track()
+	print("MyCity Daniel entrada: terminada | jugador=",game.player.global_position)
 	if not bool(state.get("welcomed",false)):
 		state.welcomed = true
 		_save()
 		business._open("¡Sorpresa!","Daniel: ¡Asere! Hoy no se habla de trabajo. Ven, que estamos entre amigos. Hay dominó, baile, comida y música.")
 		business._button("¡Vamos a pasarla bien!",business.close)
+
+func _place_entry_player() -> void:
+	game.player.global_position = ROOM+(Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8))
+	game.player.velocity = Vector3.ZERO
+	game.first_person = not preview_humans
+	game.yaw = .55 if preview_humans else 0.0
+	game.pitch = -.12 if preview_humans else -.08
+	if preview_humans: game.avatar.rotation.y = -1.32
+	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
+	game.play_camera.make_current()
+	game._apply_camera_mode()
+	game.player.reset_physics_interpolation()
+	game._update_visual_lighting(true)
+	entry_settle_frames = 2
 
 func _activity(key: String) -> void:
 	state.activities[key] = true
@@ -719,6 +836,8 @@ func _exit() -> void:
 	business.close()
 	play.end_session(false)
 	inside = false
+	entry_requested = false
+	entry_settle_frames = 0
 	dance_active = false
 	smoking = 0.0
 	drink_time = 0.0
@@ -753,6 +872,19 @@ func reset() -> bool:
 	return true
 
 func tick(delta: float) -> void:
+	if entry_requested:
+		_enter()
+		return
+	if inside and entry_settle_frames>0:
+		entry_settle_frames -= 1
+		if game.player.global_position.distance_to(ROOM)>12.0:
+			game.player.global_position = ROOM+Vector3(0,.86,3.8)
+			game.player.velocity = Vector3.ZERO
+			game.player.reset_physics_interpolation()
+		return
+	if preview_pending and not game.home_exit_loading and (game.arrival_story==null or not game.arrival_story.active()):
+		_test_start()
+		return
 	if night.active():
 		night.tick(delta)
 		return
@@ -774,6 +906,7 @@ func tick(delta: float) -> void:
 			elif not exterior.playing: exterior.play()
 		elif exterior.playing: exterior.stop()
 	if not inside: return
+	if is_instance_valid(human_fps): human_fps.text = "Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second()
 	elapsed += delta
 	play.tick(delta)
 	if food_time>0.0:

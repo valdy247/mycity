@@ -33,6 +33,7 @@ var garage: HomeGarage
 const CarlosMission = preload("res://carlos_mission.gd")
 var carlos_mission: CarlosMission
 const DanielMission = preload("res://daniel_mission.gd")
+const HumanoidVisual = preload("res://daniel_humanoid.gd")
 var daniel_mission: DanielMission
 const ParkLeisure = preload("res://park_leisure.gd")
 var park_leisure: ParkLeisure
@@ -67,6 +68,7 @@ var pilar_editor: PilarEditor
 var context_requested := false
 var cuba_world: CubaWorld
 var first_person := false
+var human_render_mode := 0
 var reticle: Label
 var performance_label: Label
 var diagnostics_panel: PanelContainer
@@ -161,7 +163,7 @@ func _ready() -> void:
 	if fresh and not bool(get_tree().get_meta("mycity_new_story_initialized",false)):
 		get_tree().change_scene_to_file.call_deferred("res://airport.tscn")
 		return
-	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival")
+	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival") or args.has("--test-humans") or args.has("--test-daniel-inside") or args.has("--test-daniel-house")
 	print("MyCity HISTORIA: modo=", "adaptación" if adaptation_mode else "clásico", " | datos=",OS.get_user_data_dir())
 	mobile_mode = OS.has_feature("android") or OS.has_feature("ios") or args.has("--touch-controls")
 	if OS.has_feature("web"):
@@ -571,6 +573,10 @@ func _make_player() -> void:
 	cam.far = 320.0 if cuba_world != null else 800.0
 	arm.add_child(cam)
 	add_child(player)
+	if HumanoidVisual.available(HumanoidVisual.PLAYER_PATH):
+		var human := HumanoidVisual.new()
+		human.name = "ProtagonistHumanoid"
+		if not human.attach_player(avatar,limb_legs,limb_arms): human.free()
 	player.position = spawn_position
 	arm.add_excluded_object(player.get_rid())
 	if van != null:
@@ -977,6 +983,15 @@ func _open_city_map() -> void:
 	city_navigation.open()
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7 and OS.get_cmdline_user_args().has("--test-humans"):
+		human_render_mode = (human_render_mode+1)%3
+		get_tree().set_meta("mycity_human_render_mode",human_render_mode)
+		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",human_render_mode)
+		var mode_name: String = ["Humanos animados","Humanos estáticos","Personajes clásicos"][human_render_mode]
+		print("MyCity rendimiento humano: ",mode_name," | FPS antes del cambio=",Engine.get_frames_per_second())
+		if business!=null: business._notify("F7 · "+mode_name)
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
 		if event is InputEventMouseMotion: daniel_mission.night.handle_look(event.relative)
 		get_viewport().set_input_as_handled()
@@ -992,6 +1007,15 @@ func _input(event: InputEvent) -> void:
 	if home_exit_loading:
 		get_viewport().set_input_as_handled()
 		return
+	# Daniel owns his doorway and interior interaction before the generic
+	# home/commerce handlers. Consume the key once, including a blocked visit.
+	if is_instance_valid(daniel_mission) and not touch_blocked() and not business.modal_open() and event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E):
+		if daniel_mission.inside or daniel_mission.action_text()=="[E] Entrar a casa de Daniel":
+			interact_requested = false
+			daniel_mission.interact()
+			_update_hud()
+			get_viewport().set_input_as_handled()
+			return
 	# In free play the home portal must not depend on mouse capture or legacy mission input.
 	if adaptation_mode and player!=null and garage!=null and not driving and not taxi_riding and not bus_riding and not garage.riding and not touch_blocked() and (arrival_story==null or not arrival_story.active()) and event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E):
 		if garage.rental_entry_near(player.global_position) or (garage.inside and garage.action_text(player.global_position).begins_with("[E]")):

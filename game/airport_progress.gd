@@ -6,6 +6,7 @@ const ACTIONS := ["next","passport","return_passport","pass_gate","cart","pickup
 const COMPLETE := 17
 const SPAWN := Vector3(0,.91,-29)
 var stage := 0
+var save_enabled := true
 var checkpoint := SPAWN
 var cart_position := Vector3(-5,.03,-16)
 var cart_attached := false
@@ -98,6 +99,7 @@ func load_game() -> bool:
 	return true
 
 func save_game() -> bool:
+	if not save_enabled: return true
 	var data := {"version":VERSION,"chapter":1,"scene":"airport","stage":stage,"ride_finished":ride_finished,"departure_revision":DEPARTURE_REVISION,"cash":0,"properties":[],"vehicles":[],"businesses":[],"checkpoint":[checkpoint.x,checkpoint.y,checkpoint.z],"cart_position":[cart_position.x,cart_position.y,cart_position.z],"cart_attached":cart_attached,"cart_angle":cart_angle,"first_bag":first_bag}
 	var temp := SAVE_PATH+".tmp"
 	var file := FileAccess.open(temp,FileAccess.WRITE)

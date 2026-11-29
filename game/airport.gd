@@ -15,8 +15,38 @@ var city_glb_requested := false
 var warmed_glb: Resource
 var warm_start_ms := 0
 const Person = preload("res://street_person.gd")
+const HumanVisual = preload("res://daniel_humanoid.gd")
+const AIRPORT_HUMANS := "res://characters/local/airport_"
+var airport_human_count := 0
+var airport_fps: Label
+var airport_fps_clock := 0.0
+var airport_human_mode := 0
+var airport_human_queue: Array[Node3D] = []
+var airport_human_loading: Node3D
+var airport_next_load_ms := 0
+var airport_preparing := false
+var airport_loading_layer: CanvasLayer
+var airport_loading_label: Label
+var airport_loading_bar: ProgressBar
+var airport_load_started_ms := 0
+var airport_load_finished := 0
+var airport_load_failures := 0
 const Lights = preload("res://vehicle_lights.gd")
+const ClassicTaxi = preload("res://classic_taxi_visual.gd")
+var airport_flight_board: Label3D
+var airport_flight_clock := 0.0
+var airport_flight_page := 0
+var taxi_cabin_clock := 0.0
+var airport_taxi_test := false
 const DESK := Vector3(-2.7,0,-24.4)
+const PASSPORT_INTERACTION := Vector3(-2.7,0,-24.15)
+# Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
+# z=-23.53±.215. Include the document corner radius (~.10 m).
+const PASSPORT_COUNTER_TOP := 1.09
+const PASSPORT_REST := Vector3(-2.80,1.098,-23.53)
+const PASSPORT_CLEARANCE := .135
+const PASSPORT_HELD := Vector3(.31,-.38,-.55)
+const PASSPORT_ANGLE := Vector3(.55,0,-.18)
 const GATE := Vector3(0,0,-20)
 const CART_START := Vector3(-5,.03,-16)
 const EXIT := Vector3(0,0,1)
@@ -32,6 +62,9 @@ const TASKS := ["Espera tu turno en migración.","Acércate a la agente y entreg
 var progress := Progress.new()
 var mats: Dictionary = {}
 var unit_box := BoxMesh.new()
+var outdoor_palm_mesh: ArrayMesh
+var outdoor_groundcover_mesh: ArrayMesh
+var outdoor_plant_material: StandardMaterial3D
 var contact_shadow_mesh: PlaneMesh
 var contact_shadow_material: StandardMaterial3D
 var player: CharacterBody3D
@@ -50,6 +83,10 @@ var menu: PanelContainer
 var hud: CanvasLayer
 var yaw := PI
 var pitch := -.08
+# Limit the view before the procedural upper-arm ends enter the frame.
+const CART_LOOK_DOWN := -.52 # about 30 degrees
+const BAG_LOOK_DOWN := -.61 # about 35 degrees
+const WALK_LOOK_DOWN := -.78 # about 45 degrees
 var menu_open := false
 var touch_keys: Dictionary = {}
 var mobile := false
@@ -60,6 +97,7 @@ var lid_tween: Tween
 var officer: Person
 var previous: Person
 var passport: Node3D
+var passport_putting_away := false
 var officer_grip: Node3D
 var cart: Node3D
 var gate_visual: MeshInstance3D
@@ -86,6 +124,7 @@ var fp_clock := 0.0
 var fp_action_time := 0.0
 var fp_action_prop: Node3D
 var fp_prop_tween: Tween
+var fp_bag_cut := false
 var actor_faces: Array[Dictionary] = []
 var mission_panel: PanelContainer
 var cinema_fade: ColorRect
@@ -123,6 +162,7 @@ var driver_return_index := 0
 var driver_ready := false
 var cabin_look := Vector2.ZERO
 var waiting_people: Array[Person] = []
+var outside_people: Array[Person] = []
 var terminal_people: Array[Dictionary] = []
 var ambient_bag_slots: Dictionary = {}
 var ambient_trolley: Node3D
@@ -142,7 +182,8 @@ const NewGameReset = preload("res://new_game_reset.gd")
 
 func _ready() -> void:
 	var tree := get_tree()
-	var fresh := OS.get_cmdline_user_args().has("--new-story")
+	airport_taxi_test = OS.get_cmdline_user_args().has("--test-airport-taxi")
+	var fresh := OS.get_cmdline_user_args().has("--new-story") and not airport_taxi_test
 	if fresh and not bool(tree.get_meta("mycity_new_story_initialized",false)):
 		var result := NewGameReset.reset()
 		if not bool(result.ok):
@@ -152,9 +193,13 @@ func _ready() -> void:
 		tree.set_meta("mycity_new_story_initialized",true)
 		if tree.has_meta("mycity_adaptation"): tree.remove_meta("mycity_adaptation")
 	mobile = OS.has_feature("android") or OS.has_feature("ios") or OS.get_cmdline_user_args().has("--touch-controls")
-	progress.load_game()
+	if airport_taxi_test:
+		progress.save_enabled = false
+		progress.stage = 10
+		progress.cart_attached = false
+	else: progress.load_game()
 	# Explicit QA entry point: replay only the taxi prologue, never delete saves.
-	replay_departure = not fresh and OS.get_cmdline_user_args().has("--replay-airport-ride")
+	replay_departure = not airport_taxi_test and not fresh and OS.get_cmdline_user_args().has("--replay-airport-ride")
 	if replay_departure:
 		progress.stage = Progress.COMPLETE
 		progress.ride_finished = false
@@ -163,6 +208,11 @@ func _ready() -> void:
 	_make_environment()
 	_make_terminal()
 	_make_taxi()
+	if airport_taxi_test:
+		progress.checkpoint = taxi.to_global(Vector3(-1.65,.91,-3.5))
+		progress.cart_position = taxi.to_global(Vector3(.1,.03,-3.6))
+		var direction := taxi.global_position-progress.checkpoint
+		yaw = atan2(-direction.x,-direction.z)
 	_make_people()
 	_make_player()
 	_make_arrivals_props()
@@ -170,6 +220,17 @@ func _ready() -> void:
 	_make_terminal_people()
 	_update_belt(0.0)
 	_make_hud()
+	if not OS.get_cmdline_user_args().has("--classic-people"):
+		airport_fps = Label.new()
+		hud.add_child(airport_fps)
+		airport_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		airport_fps.offset_left = -350
+		airport_fps.offset_right = -18
+		airport_fps.offset_top = 10
+		airport_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		airport_fps.add_theme_font_size_override("font_size",16)
+		airport_fps.add_theme_color_override("font_outline_color",Color.BLACK)
+		airport_fps.add_theme_constant_override("outline_size",4)
 	_make_first_person()
 	_prepare_dialogue_face(officer)
 	_prepare_dialogue_face(driver)
@@ -183,9 +244,56 @@ func _ready() -> void:
 	var male_voices := DisplayServer.tts_get_voices_for_language("es")
 	if male_voices.size()>1: protagonist_voice_id = male_voices[1]
 	_sync()
-	# Warm CPU-only city data before the baggage sequence, including resumed games.
-	_start_city_warmup()
-	if progress.stage==2: _migration_line("handover")
+	# Keep the entire prologue stopped behind a loading cover until the
+	# human models are ready. No visible classic-to-human replacement.
+	if not airport_human_queue.is_empty():
+		_begin_airport_loading()
+	else:
+		_finish_airport_loading()
+
+func _begin_airport_loading() -> void:
+	airport_preparing = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	airport_loading_layer = CanvasLayer.new()
+	airport_loading_layer.layer = 100
+	add_child(airport_loading_layer)
+	var cover := ColorRect.new()
+	airport_loading_layer.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cover.color = Color("#151a21")
+	var center := CenterContainer.new()
+	cover.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var stack := VBoxContainer.new()
+	center.add_child(stack)
+	stack.custom_minimum_size.x = 420
+	stack.add_theme_constant_override("separation",16)
+	var heading := Label.new()
+	stack.add_child(heading)
+	heading.text = "MYCITY"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size",40)
+	airport_loading_label = Label.new()
+	stack.add_child(airport_loading_label)
+	airport_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	airport_loading_label.text = "Preparando el aeropuerto…"
+	airport_loading_bar = ProgressBar.new()
+	stack.add_child(airport_loading_bar)
+	airport_loading_bar.custom_minimum_size.y = 12
+	airport_loading_bar.max_value = airport_human_count
+	airport_loading_bar.show_percentage = false
+	airport_next_load_ms = Time.get_ticks_msec()+350
+
+func _finish_airport_loading() -> void:
+	airport_preparing = false
+	if is_instance_valid(airport_loading_layer): airport_loading_layer.queue_free()
+	if airport_load_failures>0 or (airport_human_count<18 and not OS.get_cmdline_user_args().has("--classic-people")):
+		push_warning("MyCity aeropuerto: algunos modelos no pudieron cargarse; respaldo clásico sin cambios durante la partida.")
+	print("MyCity aeropuerto listo: ",airport_load_finished-airport_load_failures,"/",airport_human_count," humanos preparados")
+	if progress.stage>=16: _start_city_warmup()
+	if progress.stage==2:
+		_place_officer_passport()
+		_migration_line("handover")
 	elif progress.stage==3: _migration_line("thanks")
 	if progress.stage==Progress.COMPLETE: _seat_player()
 	else: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if mobile else Input.MOUSE_MODE_CAPTURED
@@ -223,8 +331,8 @@ func _fp_limb(color: Color,taper: float) -> MeshInstance3D:
 func _make_first_person() -> void:
 	fp_rig = Node3D.new()
 	camera.add_child(fp_rig)
-	var skin := Color("#c28b66")
-	var sleeve := Color("#8b969c")
+	var skin := Color("#cfa58e")
+	var sleeve := Color("#6889a4")
 	# Body-space shirt joins both shoulders. Looking down must reveal a
 	# continuous body, never the open end of a camera-mounted sleeve.
 	fp_body = Node3D.new()
@@ -236,16 +344,32 @@ func _make_first_person() -> void:
 		fp_rig.add_child(hand)
 		var upper := _fp_limb(skin,.40)
 		var cuff := _fp_rounded(fp_rig,Vector3.ZERO,Vector3.ONE,sleeve)
-		var fore := _fp_limb(skin,.31)
+		var fore := _fp_limb(skin,.34)
+		var fore_sleeve := _fp_limb(sleeve,.43)
 		var elbow := _fp_rounded(fp_rig,Vector3.ZERO,Vector3(.094,.105,.094),skin)
-		_fp_rounded(hand,Vector3(0,-.008,0),Vector3(.080,.085,.045),skin)
+		# More anatomical hand proportions, tapered fingers with separate
+		# phalanges, knuckles and nails. Still a lightweight procedural rig.
+		_fp_rounded(hand,Vector3(0,-.012,0),Vector3(.078,.090,.035),skin)
+		_fp_rounded(hand,Vector3(-float(side)*.023,-.021,-.008),Vector3(.043,.060,.030),skin)
+		var lengths: Array[float] = [.063,.073,.070,.054]
 		for finger in range(4):
-			var x := -.027+float(finger)*.018
-			_fp_rounded(hand,Vector3(x,.033,-.006),Vector3(.018,.048,.023),skin)
-			_fp_rounded(hand,Vector3(x,.052,-.021),Vector3(.017,.023,.036),skin)
-		var thumb := _fp_rounded(hand,Vector3(-float(side)*.043,.006,-.009),Vector3(.027,.055,.033),skin)
-		thumb.rotation.z = -float(side)*.48
-		fp_arms.append({"upper":upper,"cuff":cuff,"fore":fore,"elbow":elbow,"hand":hand,"target":Vector3(float(side)*.28,-.18,-.26)})
+			var x := (-.027+float(finger)*.018)*float(side)
+			var length: float = lengths[finger]
+			var a := Vector3(x,.026,0)
+			var b := a+Vector3(0,length*.46,-.008)
+			var c := b+Vector3(0,length*.26,-length*.20)
+			var d := c+Vector3(0,length*.09,-length*.22)
+			_fp_digit(hand,a,b,.018,skin)
+			_fp_digit(hand,b,c,.016,skin)
+			_fp_digit(hand,c,d,.014,skin)
+			var nail := _fp_rounded(hand,c.lerp(d,.56)+Vector3(0,.006,.004),Vector3(.010,.012,.006),Color("#dcb4a5"))
+			nail.rotation.x = -.60
+		var thumb_base := Vector3(-float(side)*.028,-.013,-.007)
+		var thumb_joint := Vector3(-float(side)*.047,.010,-.021)
+		var thumb_tip := Vector3(-float(side)*.039,.035,-.036)
+		_fp_digit(hand,thumb_base,thumb_joint,.023,skin)
+		_fp_digit(hand,thumb_joint,thumb_tip,.019,skin)
+		fp_arms.append({"upper":upper,"cuff":cuff,"fore":fore,"fore_sleeve":fore_sleeve,"elbow":elbow,"hand":hand,"target":Vector3(float(side)*.28,-.18,-.26)})
 	_tick_first_person(0.0,false)
 
 func _fp_segment(mesh: MeshInstance3D,a: Vector3,b: Vector3,width: float) -> void:
@@ -257,13 +381,28 @@ func _fp_segment(mesh: MeshInstance3D,a: Vector3,b: Vector3,width: float) -> voi
 func _carried_bag_transform() -> Transform3D:
 	# Carry beside the body, not directly in front of the camera. Pitching the
 	# view does not rotate the suitcase or stretch the arm.
-	return camera.global_transform.affine_inverse()*player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.36,-.50,-.37))
+	return camera.global_transform.affine_inverse()*player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.33,-.64,-.31))
+
+func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) -> void:
+	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
+	_fp_segment(part,a,b,width)
+
+func _look_down_limit() -> float:
+	if progress.cart_attached: return CART_LOOK_DOWN
+	if progress.stage in [6,8,12,14]: return BAG_LOOK_DOWN
+	return WALK_LOOK_DOWN
+
+func _limit_airport_pitch() -> void:
+	if progress.stage==Progress.COMPLETE or not is_instance_valid(camera): return
+	pitch = clampf(pitch,_look_down_limit(),1.25)
+	camera.rotation.x = pitch
 
 func _tick_first_person(delta: float,moving: bool) -> void:
 	if not is_instance_valid(fp_rig): return
 	var step := progress.stage
 	fp_rig.visible = step!=Progress.COMPLETE
 	if not fp_rig.visible: return
+	_limit_airport_pitch()
 	fp_clock += delta*(8.5 if moving else 2.0)
 	fp_action_time = maxf(0.0,fp_action_time-delta)
 	var carried_bag: Node3D
@@ -272,11 +411,13 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 	if is_instance_valid(carried_bag) and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
 		carried_bag.transform = _carried_bag_transform()
 	var body_to_view := camera.global_transform.affine_inverse()*player.global_transform
-	var passport_held := step<=3 and passport.get_parent()==camera
+	if step<=1 and passport.visible and passport.get_parent()==camera and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
+		_update_held_passport()
+	var passport_held := step<=3 and passport.visible and passport.get_parent()==camera
 	var reaching := fp_action_time>0.0 and is_instance_valid(fp_action_prop)
 	var using_hands := progress.cart_attached or is_instance_valid(carried_bag) or passport_held or reaching
 	fp_body.transform = body_to_view
-	fp_body.visible = using_hands
+	fp_body.visible = using_hands and not is_instance_valid(carried_bag) and not fp_bag_cut
 	for i in range(2):
 		var arm: Dictionary = fp_arms[i]
 		var side := -1.0 if i==0 else 1.0
@@ -284,14 +425,16 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		var upper: MeshInstance3D = arm["upper"]
 		var cuff: MeshInstance3D = arm["cuff"]
 		var fore: MeshInstance3D = arm["fore"]
+		var fore_sleeve: MeshInstance3D = arm["fore_sleeve"]
 		var joint: MeshInstance3D = arm["elbow"]
 		# The free hand stays outside the first-person view; never display
 		# a detached sleeve or idle fist beside the luggage.
-		var engaged := progress.cart_attached or (i==1 and using_hands)
+		var engaged := not fp_bag_cut and (progress.cart_attached or (i==1 and using_hands))
 		hand.visible = engaged
 		upper.visible = engaged
 		cuff.visible = engaged
 		fore.visible = engaged
+		fore_sleeve.visible = engaged
 		joint.visible = engaged
 		if not engaged: continue
 		# Anatomical shoulder position in body space, joined to the shirt.
@@ -306,18 +449,18 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			gripping = true
 		elif i==1 and is_instance_valid(carried_bag):
 			# Palm rests above the actual handle; fingers curve around its bar.
-			target = player.to_local(carried_bag.to_global(Vector3(0,.535,.023)))
+			target = player.to_local(carried_bag.to_global(Vector3(0,.521,.016)))
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
 			holding_bag = true
-		elif i==1 and step<=3 and passport.get_parent()==camera:
+		elif i==1 and passport_held:
 			target = player.to_local(passport.to_global(Vector3(.048,-.016,.015)))
 			angle = Vector3(-.72,0,-.18)
 		if i==1 and fp_action_time>0.0 and is_instance_valid(fp_action_prop):
 			if fp_action_prop==passport:
-				target = player.to_local(passport.to_global(Vector3(.048,-.015,.015)))
+				target = player.to_local(passport.to_global(Vector3(.048,.015,.015)))
 			else:
-				target = player.to_local(fp_action_prop.to_global(Vector3(0,.535,.025)))
+				target = player.to_local(fp_action_prop.to_global(Vector3(0,.521,.016)))
 				holding_bag = true
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
@@ -345,11 +488,64 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		# Rounded sleeves overlap the shirt and upper arm; the skin starts
 		# inside the fabric instead of leaving a visible gap or flat cap.
 		var sleeve_start := shoulder.lerp(Vector3(0,.32,.018),.23)
-		var sleeve_end := shoulder.lerp(elbow,.65)
+		var sleeve_end := elbow
 		_fp_segment(cuff,body_to_view*sleeve_start,body_to_view*sleeve_end,.135)
 		_fp_segment(upper,body_to_view*shoulder.lerp(elbow,.40),body_to_view*elbow,.105)
-		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.085)
+		_fp_segment(fore,body_to_view*elbow,body_to_view*wrist,.080)
+		_fp_segment(fore_sleeve,body_to_view*elbow,body_to_view*elbow.lerp(wrist,.40),.096)
 		joint.position = body_to_view*elbow
+
+func _passport_clear_counter(pose: Transform3D) -> Transform3D:
+	var at := pose.origin
+	# Calculate actual rotated book clearance rather than levitating its
+	# centre by a fixed 13.5 cm. A flat passport sits directly on the top.
+	if absf(at.x+2.7)<=1.105+PASSPORT_CLEARANCE and absf(at.z+23.53)<=.215+PASSPORT_CLEARANCE:
+		var low := INF
+		for x in [-.0525,.0525]:
+			for y in [-.006,.023]:
+				for z in [-.075,.075]:
+					low = minf(low,(pose.basis*Vector3(x,y,z)).y)
+		at.y = maxf(at.y,PASSPORT_COUNTER_TOP-low+.002)
+	pose.origin = at
+	return pose
+
+func _update_held_passport() -> void:
+	var local := Transform3D(Basis.from_euler(PASSPORT_ANGLE),PASSPORT_HELD)
+	var pose := camera.global_transform*local
+	# Prefer withdrawing the book toward the player to raising it out of
+	# reach. On the approach side, keep it in front of the counter edge.
+	var front_edge := -23.745-PASSPORT_CLEARANCE
+	if camera.global_position.z<front_edge and absf(pose.origin.x+2.7)<=1.105+PASSPORT_CLEARANCE:
+		if pose.origin.z>front_edge and pose.origin.z<-23.315+PASSPORT_CLEARANCE and pose.origin.y<PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE:
+			pose.origin.z = front_edge
+	passport.global_transform = _passport_clear_counter(pose)
+
+func _passport_transfer_frame(t: float,from: Transform3D,destination: Transform3D) -> void:
+	if not is_instance_valid(passport): return
+	var parent := passport.get_parent() as Node3D
+	if parent==null: return
+	var finish := _passport_clear_counter(parent.global_transform*destination)
+	var start := _passport_clear_counter(from)
+	# One continuous reach between the player's grip and the counter;
+	# actual rotated corners determine minimum clearance along the way.
+	var pose := start.interpolate_with(finish,smoothstep(0.0,1.0,t))
+	passport.global_transform = _passport_clear_counter(pose)
+
+func _pocket_passport_frame(t: float) -> void:
+	if not is_instance_valid(passport): return
+	# Lower the received book toward the right trouser pocket in body
+	# space, so looking down does not expose a camera-relative teleport.
+	var held := camera.global_transform*Transform3D(Basis.from_euler(PASSPORT_ANGLE),PASSPORT_HELD)
+	held = _passport_clear_counter(held)
+	var pocket := player.global_transform*Transform3D(Basis.from_euler(Vector3(PI*.5,0,-.15)),Vector3(.23,-.19,-.10))
+	var pose := held.interpolate_with(pocket,smoothstep(0.0,1.0,t))
+	passport.global_transform = _passport_clear_counter(pose)
+
+func _finish_passport_storage() -> void:
+	passport.hide()
+	passport_putting_away = false
+	fp_action_time = 0.0
+	fp_action_prop = null
 
 func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	if not is_instance_valid(prop): return
@@ -359,7 +555,30 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	fp_action_prop = prop
 	fp_action_time = .48
 	fp_prop_tween = create_tween()
-	fp_prop_tween.tween_property(prop,"transform",destination,.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if prop==passport:
+		fp_action_time = .75
+		fp_prop_tween.tween_method(_passport_transfer_frame.bind(from,destination),0.0,1.0,.68)
+		if passport_putting_away:
+			fp_action_time = 1.40
+			fp_prop_tween.tween_interval(.16)
+			fp_prop_tween.tween_method(_pocket_passport_frame,0.0,1.0,.48)
+			fp_prop_tween.tween_callback(_finish_passport_storage)
+	else:
+		# A short masked cut avoids a floating suitcase and arms stretched
+		# through the cart/trunk. Keep the real saved destination unchanged.
+		fp_bag_cut = true
+		fp_action_time = 0.0
+		fp_prop_tween.tween_property(cinema_fade,"color:a",1.0,.11)
+		fp_prop_tween.tween_callback(func():
+			if is_instance_valid(prop): prop.transform = destination
+			fp_action_prop = null
+		)
+		fp_prop_tween.tween_interval(.035)
+		fp_prop_tween.tween_property(cinema_fade,"color:a",0.0,.16)
+		fp_prop_tween.tween_callback(func():
+			fp_bag_cut = false
+			_tick_first_person(0.0,false)
+		)
 	fp_prop_tween.tween_callback(func(): fp_action_prop = null)
 
 # Airport actors only: retain the shared city rig and its original body poses.
@@ -418,6 +637,10 @@ func _tick_actor_faces(delta: float) -> void:
 			if actor==officer and progress.stage==2 and not talking: target_pitch = .19
 		head.rotation.y = lerpf(head.rotation.y,target_yaw,minf(delta*5.0,1.0))
 		head.rotation.x = lerpf(head.rotation.x,target_pitch+(sin(speech_clock*4.5)*.028 if talking else 0.0),minf(delta*6.0,1.0))
+		var adapter := actor.get_node_or_null("AirportHumanoid")
+		if is_instance_valid(adapter):
+			adapter.set_airport_face(head.rotation.y,head.rotation.x,strength if talking else 0.0)
+			if actor==officer: adapter.set_officer_document(progress.stage==2,spoken_welcome)
 		face["blink"] = float(face["blink"])-delta
 		if float(face["blink"])<=0.0:
 			face["blink"] = 3.4+sin(speech_clock)*.7
@@ -661,7 +884,7 @@ func _make_terminal() -> void:
 	var booth := Vector3(-2.7,0,-22.5)
 	var panel := Color("#d5d0c3")
 	_box(self,booth+Vector3(0,.51,-.96),Vector3(2.15,1.02,.12),panel,true)
-	_box(self,booth+Vector3(0,1.04,-1.03),Vector3(2.21,.10,.43),metal)
+	_box(self,booth+Vector3(0,1.04,-1.03),Vector3(2.21,.10,.43),metal,true)
 	_box(self,booth+Vector3(0,2.28,0),Vector3(2.25,.36,2.12),red)
 	_box(self,booth+Vector3(0,1.08,.97),Vector3(2.15,2.16,.12),panel,true)
 	for side in [-1.0,1.0]:
@@ -679,12 +902,19 @@ func _make_terminal() -> void:
 	var migration_sign := _label3(self,"MIGRACIÓN  •  01",booth+Vector3(0,2.29,-1.07),.004)
 	migration_sign.rotation.y = PI
 	migration_sign.double_sided = false
-	# Desk equipment and chair, leaving the officer's head visible in the window.
-	_box(self,booth+Vector3(-.65,1.22,-.66),Vector3(.42,.36,.09),Color("#333b40"))
-	_box(self,booth+Vector3(-.65,1.08,-.60),Vector3(.40,.035,.22),Color("#363b3f"))
-	_box(self,booth+Vector3(0,.48,.20),Vector3(.48,.10,.48),Color("#343a3e"))
-	_box(self,booth+Vector3(0,.81,.47),Vector3(.48,.65,.09),Color("#343a3e"))
-	_box(self,booth+Vector3(0,.24,.20),Vector3(.09,.45,.09),metal)
+	# A lower side desk leaves knee room and an unobstructed exchange
+	# window. The laptop faces the seated officer, not the passenger.
+	var desk_color := Color("#a2a6a4")
+	_box(self,booth+Vector3(-.75,.74,-.49),Vector3(.52,.06,.72),desk_color,true)
+	for z in [-.76,-.22]:
+		_box(self,booth+Vector3(-.91,.36,float(z)),Vector3(.055,.72,.055),metal)
+	_box(self,booth+Vector3(-.75,.789,-.51),Vector3(.37,.035,.27),Color("#363b3f"))
+	_box(self,booth+Vector3(-.75,.94,-.65),Vector3(.37,.29,.035),Color("#333b40")).rotation.x = -.12
+	_box(self,booth+Vector3(-.75,.94,-.628),Vector3(.33,.245,.012),Color("#596f7d")).rotation.x = -.12
+	# Shift the chair and officer 45 cm toward the service counter.
+	_box(self,booth+Vector3(0,.48,-.37),Vector3(.48,.10,.48),Color("#343a3e"))
+	_box(self,booth+Vector3(0,.81,-.10),Vector3(.48,.65,.09),Color("#343a3e"))
+	_box(self,booth+Vector3(0,.24,-.37),Vector3(.09,.45,.09),metal)
 	_terminal_sign("CONTROL DE PASAPORTES",Vector3(0,3.40,-20.23),Vector2(5.4,.65),.0065,false,PI)
 	for side in [-1.0,1.0]:
 		_box(self,Vector3(float(side)*1.7,.55,-20),Vector3(.32,1.10,.55),metal,true)
@@ -715,6 +945,7 @@ func _make_terminal() -> void:
 	var flight_sign := _label3(self,"LLEGADAS  /  ARRIVALS\nMIAMI      LANDED\nMADRID     LANDED\nPANAMÁ     EXPECTED",Vector3(8.5,2.66,-20.28),.0045,Color("#e4d381"))
 	flight_sign.rotation.y = PI
 	flight_sign.double_sided = false
+	airport_flight_board = flight_sign
 	for z in [-17.0,-14.0,-8.0]:
 		_box(self,Vector3(-13.5,.46,float(z)),Vector3(1.0,.13,2.2),blue,true)
 		_box(self,Vector3(-13.95,.85,float(z)),Vector3(.13,.75,2.2),blue)
@@ -744,13 +975,7 @@ func _make_terminal() -> void:
 	_box(self,Vector3(42,1,1),Vector3(.3,2,22),concrete,true)
 	_box(self,Vector3(42,1,24.5),Vector3(.3,2,3),concrete,true)
 	_make_departure_landscape()
-	_box(self,Vector3(0,1,26),Vector3(84,2,.3),concrete,true)
-	for x in [-28.0,-15.0,25.0,35.0]:
-		_box(self,Vector3(x,.24,23.4),Vector3(2.5,.48,1.5),Color("#a5a89b"))
-		_box(self,Vector3(x,1.6,23.4),Vector3(.21,2.5,.21),Color("#7e6c50"))
-		for leaf in [-1.0,1.0]:
-			var v := _box(self,Vector3(x+float(leaf)*.70,2.96,23.4),Vector3(1.8,.16,.62),Color("#668453"))
-			v.rotation.z = float(leaf)*-.25
+	_make_outdoor_gardens(concrete)
 
 func _make_baggage_carousel(metal: Color,cream: Color) -> void:
 	# The belt runs through two real openings into a screened service area.
@@ -833,6 +1058,10 @@ func _wheel(root: Node3D,p: Vector3) -> void:
 	wheel.rotation.z = PI*.5
 
 func _car_shell(root: Node3D,paint: Color,interactive: bool) -> void:
+	# Background cars use exterior geometry only; do not allocate the old shell.
+	if not interactive:
+		ClassicTaxi.refine(root,paint,false)
+		return
 	var glass := Color("#536b73")
 	var dark := Color("#333a3c")
 	var chrome := Color("#b9beb8")
@@ -881,6 +1110,8 @@ func _car_shell(root: Node3D,paint: Color,interactive: bool) -> void:
 		_make_taxi_interior(root,door)
 	else:
 		_box(root,Vector3(0,1.0,-1.65),Vector3(1.72,.09,1.2),paint)
+	if interactive: ClassicTaxi.refine(root,paint,true,lid,door,opposite_door)
+	else: ClassicTaxi.refine(root,paint,false)
 
 func _make_rear_door(root: Node3D,side: float,paint: Color,chrome: Color) -> Node3D:
 	var panel := Node3D.new()
@@ -996,6 +1227,181 @@ func _make_taxi_interior(root: Node3D,rear_door: Node3D) -> void:
 	_label3(root,"TAXI",Vector3(-.04,1.185,.70),.0017,black).rotation.y = PI
 
 # A lightweight original road and countryside, only for the airport prologue.
+# Original tropical vegetation: a palm is one cached, vertex-coloured
+# mesh, including the segmented trunk, ribs and individually tapered leaflets.
+# No transparency, textures, wind shader, or extra dynamic shadows.
+func _plant_triangle(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,color: Color,normal: Vector3=Vector3.ZERO) -> void:
+	var n := normal
+	if n.length_squared()<.000001:
+		n = (c-a).cross(b-a).normalized()
+		if n.y<0.0: n = -n
+	for v in [a,b,c]:
+		st.set_color(color)
+		st.set_normal(n)
+		st.add_vertex(v)
+
+func _plant_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,color: Color,normal: Vector3=Vector3.ZERO) -> void:
+	_plant_triangle(st,a,b,c,color,normal)
+	_plant_triangle(st,a,c,d,color,normal)
+
+func _plant_material() -> StandardMaterial3D:
+	if outdoor_plant_material==null:
+		outdoor_plant_material = StandardMaterial3D.new()
+		outdoor_plant_material.vertex_color_use_as_albedo = true
+		outdoor_plant_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		outdoor_plant_material.roughness = .88
+	return outdoor_plant_material
+
+func _palm_center(t: float) -> Vector3:
+	return Vector3(.18*t*t,3.35*t,.08*sin(t*PI))
+
+func _palm_frond_point(t: float,angle: float,length: float,rise: float) -> Vector3:
+	var forward := Vector3(cos(angle),0,sin(angle))
+	return _palm_center(1.0)+forward*(length*t)+Vector3.UP*(rise*sin(t*PI)-.68*t*t)
+
+func _build_outdoor_palm() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# A tapered trunk with subtle growth scars rather than a square post.
+	for ring in range(24):
+		var t0 := float(ring)/24.0
+		var t1 := float(ring+1)/24.0
+		var r0 := lerpf(.145,.085,t0)+.028*pow(1.0-t0,9.0)
+		var r1 := lerpf(.145,.085,t1)+.028*pow(1.0-t1,9.0)
+		var color := Color("#9a917a").darkened(.13 if ring%3==0 else .02+float(ring%4)*.018)
+		for j in range(10):
+			var a := TAU*float(j)/10.0
+			var b := TAU*float(j+1)/10.0
+			var d0 := Vector3(cos(a),0,sin(a))
+			var d1 := Vector3(cos(b),0,sin(b))
+			_plant_quad(st,_palm_center(t0)+d0*r0,_palm_center(t1)+d0*r1,_palm_center(t1)+d1*r1,_palm_center(t0)+d1*r0,color,(d0+d1).normalized())
+	# Two uneven layers of arching fronds. Split leaves give the distinctive
+	# feathered silhouette of a tropical palm, even against a bright sky.
+	for frond in range(10):
+		var angle := float(frond)*2.399963
+		var length := 1.75+float(frond%4)*.13
+		var rise := .42+float(frond%3)*.17
+		if frond>=7:
+			length *= .68
+			rise += .42
+		var forward := Vector3(cos(angle),0,sin(angle))
+		var lateral := Vector3(-forward.z,0,forward.x)
+		var color := Color("#4d7737").lightened(float(frond%3)*.07)
+		for k in range(10):
+			var u := float(k)/10.0
+			var v := float(k+1)/10.0
+			var a := _palm_frond_point(u,angle,length,rise)
+			var b := _palm_frond_point(v,angle,length,rise)
+			var width := lerpf(.026,.004,u)
+			_plant_quad(st,a-lateral*width,a+lateral*width,b+lateral*width*.86,b-lateral*width*.86,Color("#778c3c"),Vector3.UP)
+			var span := (.13+.37*sin(PI*(u*.92+.06)))*(1.0-u*.27)
+			for side in [-1.0,1.0]:
+				var out := lateral*float(side)
+				var base := a+out*.012
+				var shoulder := base+out*span*.53+forward*.10-Vector3.UP*.065
+				var tip := base+out*span+forward*(.18-.07*u)-Vector3.UP*(.14+.10*u)
+				var edge := shoulder+forward*.077
+				var back := shoulder-forward*.067
+				_plant_triangle(st,base,edge,tip,color.lightened(.035))
+				_plant_triangle(st,base,tip,back,color.darkened(.12))
+	return st.commit()
+
+func _build_outdoor_groundcover() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Small grass clumps and long ornamental leaves share one mesh.
+	for i in range(36):
+		var angle := float(i)*2.399963
+		var origin := Vector3(cos(angle)*(.08+float(i%5)*.04),0,sin(angle)*(.08+float(i%5)*.04))
+		var direction := Vector3(cos(angle),0,sin(angle))
+		var cross := Vector3(-direction.z,0,direction.x)
+		var middle := origin+direction*.10+Vector3.UP*(.12+float(i%4)*.032)
+		var tip := origin+direction*(.23+float(i%4)*.035)+Vector3.UP*(.11+float(i%3)*.035)
+		var color := Color("#517543").lightened(float(i%4)*.065)
+		_plant_triangle(st,origin,middle-cross*.028,tip,color)
+		_plant_triangle(st,origin,tip,middle+cross*.028,color.darkened(.08))
+	return st.commit()
+
+func _place_outdoor_palm(parent: Node3D,at: Vector3,height_scale: float,angle: float) -> void:
+	if outdoor_palm_mesh==null: outdoor_palm_mesh = _build_outdoor_palm()
+	var palm := MeshInstance3D.new()
+	palm.mesh = outdoor_palm_mesh
+	palm.material_override = _plant_material()
+	palm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(palm)
+	palm.position = at
+	palm.scale = Vector3(height_scale,height_scale,height_scale)
+	palm.rotation.y = angle
+
+func _place_outdoor_grass(parent: Node3D,at: Vector3,size: float,angle: float) -> void:
+	if outdoor_groundcover_mesh==null: outdoor_groundcover_mesh = _build_outdoor_groundcover()
+	var grass := MeshInstance3D.new()
+	grass.mesh = outdoor_groundcover_mesh
+	grass.material_override = _plant_material()
+	grass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(grass)
+	grass.position = at
+	grass.scale = Vector3.ONE*size
+	grass.rotation.y = angle
+
+func _make_outdoor_gardens(concrete: Color) -> void:
+	var garden := Node3D.new()
+	garden.name = "AirportTropicalForecourt"
+	add_child(garden)
+	var stone := Color("#b7b5a7")
+	var coping := Color("#d2cdbb")
+	var soil := Color("#67543a")
+	# Preserve the old perimeter collider and road width.
+	_architectural_finish(_box(garden,Vector3(0,1,26),Vector3(84,2,.3),concrete,true),"plaster",Color("#d0cbbb"))
+	_box(garden,Vector3(0,2.025,26),Vector3(84,.10,.38),coping)
+	_box(garden,Vector3(0,.13,25.79),Vector3(84,.20,.08),Color("#a4a296"))
+	for x in range(-40,41,8):
+		_architectural_finish(_box(garden,Vector3(float(x),1.03,25.81),Vector3(.25,2.06,.12),stone),"concrete",stone)
+	# Distant greenery breaks up the blank skyline behind the wall.
+	_box(garden,Vector3(0,-.15,31.8),Vector3(84,.25,11.3),Color("#75844d"))
+	for i in range(9):
+		var x := -39.0+float(i)*9.3
+		_place_outdoor_palm(garden,Vector3(x,0,29.1+float(i%3)*1.5),1.05+float(i%4)*.13,float(i)*.83)
+	for i in range(4):
+		var x: float = [-28.0,-15.0,25.0,35.0][i]
+		var at := Vector3(x,.025,23.4)
+		# Solid planter base, recessed soil, and a narrow stone rim.
+		_architectural_finish(_box(garden,at+Vector3(0,.19,0),Vector3(2.5,.38,1.5),stone,true),"concrete",stone)
+		_box(garden,at+Vector3(0,.389,0),Vector3(2.24,.025,1.24),soil)
+		for side in [-1.0,1.0]:
+			var k := float(side)
+			_box(garden,at+Vector3(0,.414,k*.68),Vector3(2.5,.09,.14),coping)
+			_box(garden,at+Vector3(k*1.18,.414,0),Vector3(.14,.09,1.24),coping)
+			for j in range(3):
+				_place_outdoor_grass(garden,at+Vector3(k*(.43+float(j%2)*.44),.41,-.40+float(j)*.40),.78+float(j%2)*.18,float(i+j)*1.3)
+		_place_outdoor_palm(garden,at+Vector3(0,.405,0),.93+float(i%3)*.09,float(i)*1.76)
+		_make_contact_shadow(garden,at+Vector3(0,.008,0),Vector2(3.4,2.3))
+		_make_contact_shadow(garden,at+Vector3(0,.413,0),Vector2(1.3,1.1))
+	# Low curb and sidewalk joints along the far side only: no obstructions
+	# in the taxi's exit lane or the player's luggage route.
+	_box(garden,Vector3(0,.085,24.88),Vector3(82,.14,.16),coping)
+	_architectural_finish(_box(garden,Vector3(0,.068,25.28),Vector3(82,.09,.65),stone),"concrete",stone)
+	for x in range(-39,40,3):
+		_box(garden,Vector3(float(x),.117,25.28),Vector3(.012,.006,.62),Color("#8e8c80"))
+	# A few street lamps on the perimeter, without real-time light/shadow cost.
+	for x in [-35.0,-8.0,17.0,39.0]:
+		var at := Vector3(x,.13,25.0)
+		_box(garden,at+Vector3(0,.09,0),Vector3(.32,.18,.32),stone)
+		var pole := MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = .035
+		mesh.bottom_radius = .057
+		mesh.height = 4.0
+		mesh.radial_segments = 10
+		pole.mesh = mesh
+		pole.material_override = _mat(Color("#687474"))
+		pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		garden.add_child(pole)
+		pole.position = at+Vector3(0,2.0,0)
+		_box(garden,at+Vector3(0,3.97,-.35),Vector3(.07,.07,.76),Color("#687474"))
+		_box(garden,at+Vector3(0,3.96,-.76),Vector3(.29,.10,.40),Color("#687474"))
+		_box(garden,at+Vector3(0,3.902,-.76),Vector3(.23,.025,.31),Color("#e2e1c9"))
+
 func _make_departure_landscape() -> void:
 	var land := Node3D.new()
 	land.name = "AirportDepartureRoad"
@@ -1016,11 +1422,7 @@ func _make_departure_landscape() -> void:
 			patch.rotation.y = float(i)*.4
 			if i%3==0:
 				var pos := Vector3(x+3,0,z*.82+18.4*.18)
-				_box(land,pos+Vector3(0,1.65,0),Vector3(.19,3.3,.19),Color("#76654b"))
-				for k in range(5):
-					var angle := float(k)*TAU/5.0
-					var frond := _fp_rounded(land,pos+Vector3(cos(angle)*.72,3.38,sin(angle)*.72),Vector3(1.7,.18,.55),Color("#466b3f"))
-					frond.rotation.y = -angle
+				_place_outdoor_palm(land,pos,.92+float(i%4)*.10,float(i)*.64+float(side))
 
 func _make_taxi() -> void:
 	taxi = Node3D.new()
@@ -1029,9 +1431,9 @@ func _make_taxi() -> void:
 	taxi.rotation.y = PI*.5
 	_car_shell(taxi,Color("#d6ad47"),true)
 	_make_contact_shadow(taxi,Vector3(0,.012,0),Vector2(2.5,5.3))
-	_box(taxi,Vector3(0,1.65,-.1),Vector3(.54,.18,.30),Color("#ead16e"))
-	var sign_label := _label3(taxi,"TAXI",Vector3(0,1.65,.061),.003,Color("#222222"))
-	sign_label = _label3(taxi,"TAXI",Vector3(0,1.65,-.261),.003,Color("#222222"))
+	_box(taxi,Vector3(0,1.84,-.1),Vector3(.54,.15,.30),Color("#ead16e"))
+	var sign_label := _label3(taxi,"TAXI",Vector3(0,1.84,.061),.003,Color("#222222"))
+	sign_label = _label3(taxi,"TAXI",Vector3(0,1.84,-.261),.003,Color("#222222"))
 	sign_label.rotation.y = PI
 	Lights.attach(taxi,Vector3(.70,.76,2.25),Vector3(.70,.75,-2.35),Vector3(.23,.16,.025),Vector3(.18,.13,.025))
 	for i in range(3):
@@ -1044,23 +1446,99 @@ func _make_taxi() -> void:
 		# Parked props are outside the mission's walkable interaction area.
 		_box(other,Vector3(0,.75,0),Vector3(1.75,1.5,4.5),Color("#777777"),true).hide()
 
+func _airport_human(person: Person,asset: String,priority: bool=false) -> void:
+	var path := AIRPORT_HUMANS+asset+".glb"
+	if not HumanVisual.available(path):
+		if not OS.get_cmdline_user_args().has("--classic-people"): push_warning("MyCity aeropuerto: falta "+path)
+		return
+	var adapter := HumanVisual.new()
+	adapter.name = "AirportHumanoid"
+	# Capture the original body before adding luggage, shadows and props.
+	if adapter.attach_airport(person,path,priority,-1):
+		airport_human_count += 1
+		airport_human_queue.append(adapter)
+	else: adapter.free()
+
+func _tick_airport_human_queue() -> void:
+	if not airport_preparing: return
+	if airport_load_started_ms>0:
+		if is_instance_valid(airport_human_loading) and not airport_human_loading.initialized:
+			if Time.get_ticks_msec()-airport_load_started_ms<25000: return
+			push_warning("MyCity aeropuerto: tiempo de carga agotado para "+str(airport_human_loading.source_path))
+			airport_human_loading.queue_free()
+			airport_load_failures += 1
+		elif not is_instance_valid(airport_human_loading):
+			airport_load_failures += 1
+		airport_human_loading = null
+		airport_load_started_ms = 0
+		airport_load_finished += 1
+		airport_loading_bar.value = airport_load_finished
+		airport_loading_label.text = "Preparando personajes · %d/%d" % [airport_load_finished,airport_human_count]
+		airport_next_load_ms = Time.get_ticks_msec()+80
+		return
+	if Time.get_ticks_msec()<airport_next_load_ms: return
+	if airport_human_queue.is_empty():
+		_finish_airport_loading()
+		return
+	# Sequential preload, nearest/essential characters first. The cover
+	# remains opaque and gameplay is paused even on slow hardware.
+	var best := 0
+	var score := INF
+	for i in range(airport_human_queue.size()):
+		var adapter: Node3D = airport_human_queue[i]
+		if not is_instance_valid(adapter): continue
+		var actor: Node3D = adapter.get_parent()
+		if not is_instance_valid(actor): continue
+		var weight := camera.global_position.distance_to(actor.global_position)
+		if adapter.airport_priority: weight -= 60.0
+		if actor==previous: weight -= 40.0
+		if weight<score:
+			score = weight
+			best = i
+	airport_human_loading = airport_human_queue[best]
+	airport_human_queue.remove_at(best)
+	airport_load_started_ms = Time.get_ticks_msec()
+	if is_instance_valid(airport_human_loading):
+		airport_human_loading.set_render_mode(airport_human_mode)
+		airport_human_loading.begin_airport_load()
+
 func _make_people() -> void:
 	for i in range(8):
 		var person := Person.new()
 		add_child(person)
 		person.setup(330+i*17,i==0 or i==5,true)
+		var asset: String = ["worker","female_01","male_02","female_17","male_16","worker","female_01","male_02"][i]
+		_airport_human(person,asset)
 		person.position = Vector3(-28+float(i)*7.7,.03,6.4 if i%2==0 else 8.4)
 		_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
 		person.rotation.y = PI*.5
-		if i%3==1: person.set_bag(true)
+		# No floating proxy bags on exterior passengers. Activities are
+		# assigned after all eight people have been created.
+		person.set_bag(false)
+		person.phone_idle = false
+		outside_people.append(person)
 		if i in [2,6]:
 			walkers.append({"node":person,"origin":person.position,"side":1.0,"pause":float(i)*.45})
 		else:
 			waiting_people.append(person)
+	# Adult male passenger smoking outdoors; separate phone user and a
+	# conversation pair near the taxi rank, clear of the walking lanes.
+	_assign_outside_activity(outside_people[4],"smoke",3.4)
+	_assign_outside_activity(outside_people[3],"phone",1.2)
+	var speaker_a := outside_people[5]
+	var speaker_b := outside_people[7]
+	speaker_a.position = Vector3(12.7,.03,7.0)
+	speaker_b.position = Vector3(13.9,.03,7.15)
+	var facing := speaker_b.position-speaker_a.position
+	speaker_a.rotation.y = atan2(facing.x,facing.z)
+	speaker_b.rotation.y = atan2(-facing.x,-facing.z)
+	_assign_outside_activity(speaker_a,"talk",.8,speaker_b)
+	_assign_outside_activity(speaker_b,"talk",4.5,speaker_a)
 	# The driver stays outside the car footprint and walks along the curb side.
 	driver = Person.new()
 	add_child(driver)
 	driver.setup(414)
+	_airport_human(driver,"driver",true)
 	driver.position = taxi.to_global(Vector3(1.65,0,2.15))
 	driver.rotation.y = PI
 	if progress.stage>=11 and progress.stage<16:
@@ -1069,10 +1547,11 @@ func _make_people() -> void:
 		driver.position = taxi.to_global(Vector3(1.65,0,.30))
 		driver_ready = true
 
-func _terminal_person(style: int,at: Vector3,worker: bool=false) -> Person:
+func _terminal_person(style: int,at: Vector3,worker: bool=false,asset: String="male_02") -> Person:
 	var person := Person.new()
 	add_child(person)
 	person.setup(style,worker,true)
+	_airport_human(person,asset)
 	person.position = at
 	_make_contact_shadow(person,Vector3(0,.014,0),Vector2(.82,.68))
 	return person
@@ -1082,44 +1561,45 @@ func _make_terminal_people() -> void:
 	for i in range(2):
 		var x := -10.5 if i==0 else 7.3
 		var z := -26.8 if i==0 else -5.1
-		var a := _terminal_person(561+i*39,Vector3(x,.03,z))
-		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12))
+		var a := _terminal_person(561+i*39,Vector3(x,.03,z),false,"female_01" if i==0 else "male_16")
+		var b := _terminal_person(582+i*41,Vector3(x+1.05,.03,z+.12),false,"male_02" if i==0 else "female_17")
 		a.rotation.y = PI*.5
 		b.rotation.y = -PI*.5
 		terminal_people.append({"node":a,"role":"talk","partner":b,"offset":float(i)*3.0})
 		terminal_people.append({"node":b,"role":"talk","partner":a,"offset":float(i)*3.0+2.8})
 	# Workers patrol along the side wall rather than crossing the player's gate.
-	var worker := _terminal_person(617,Vector3(-11.2,.03,-18.0),true)
+	var worker := _terminal_person(617,Vector3(-11.2,.03,-18.0),true,"worker")
 	terminal_people.append({"node":worker,"role":"patrol","route":[Vector3(-11.2,.03,-18),Vector3(-11.2,.03,-10),Vector3(-11.2,.03,-4.6)],"index":1,"pause":1.7})
 	# A passenger takes a non-player suitcase from the moving belt and carries it away.
-	var collector := _terminal_person(643,Vector3(5,.03,-15.9))
+	var collector := _terminal_person(643,Vector3(5,.03,-15.9),false,"male_16")
 	collector.rotation.y = 0.0
 	terminal_people.append({"node":collector,"role":"collect","state":0,"pause":2.0,"bag_slot":0,"index":0,"route":[Vector3(5,.03,-13.40),Vector3(5,.03,-16.0),Vector3(9.5,.03,-16.0)],"bag":null})
 	# A separate ambient trolley, never used by the player's mission.
-	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6))
+	var pusher := _terminal_person(672,Vector3(-8.5,.03,-14.6),false,"female_17")
 	pusher.rotation.y = 0.0
 	ambient_trolley = Node3D.new()
 	add_child(ambient_trolley)
 	var steel := Color("#a9afb1")
 	_box(ambient_trolley,Vector3(0,.24,0),Vector3(.80,.06,1.04),steel)
 	for x in [-.37,.37]:
-		_box(ambient_trolley,Vector3(float(x),.57,.45),Vector3(.04,.70,.04),steel)
+		_box(ambient_trolley,Vector3(float(x),.63,.45),Vector3(.04,.78,.04),steel)
 		for z in [-.43,.43]:
 			_box(ambient_trolley,Vector3(float(x),.085,float(z)),Vector3(.09,.15,.14),Color("#303638"))
-	_box(ambient_trolley,Vector3(0,.90,.45),Vector3(.80,.05,.05),Color("#253c57"))
+	_box(ambient_trolley,Vector3(0,1.02,.45),Vector3(.80,.045,.045),Color("#253c57"))
 	var load := _suitcase(Color("#465e55"))
 	load.reparent(ambient_trolley,false)
 	load.position = Vector3(0,.28,-.08)
 	terminal_people.append({"node":pusher,"role":"push","route":[Vector3(-8.5,.03,-14.6),Vector3(-8.5,.03,-6.5)],"index":1,"pause":2.3})
 	_update_ambient_trolley(pusher)
+	_assign_outside_activity(pusher,"trolley",0.0,ambient_trolley)
 
 func _update_ambient_trolley(person: Person) -> void:
 	var forward := person.global_transform.basis.z
-	ambient_trolley.global_position = person.global_position+forward*.86
+	ambient_trolley.global_position = person.global_position+forward*.80
 	ambient_trolley.global_position.y = .03
 	ambient_trolley.rotation.y = person.rotation.y+PI
 	for arm in person.arms:
-		arm.rotation.x = -1.08
+		arm.rotation.x = -.73
 
 func _ambient_player_near(person: Person) -> bool:
 	if player==null: return false
@@ -1217,6 +1697,10 @@ func _tick_bag_collector(item: Dictionary,delta: float) -> void:
 			item.state = 0
 			item.pause = 4.0
 
+func _assign_outside_activity(person: Person,role: String,offset: float,partner: Node3D=null) -> void:
+	var adapter := person.get_node_or_null("AirportHumanoid")
+	if is_instance_valid(adapter): adapter.set_ambient_activity(role,offset,partner)
+
 func _idle_person(person: Person,delta: float,offset: float) -> void:
 	person.animate(delta,false)
 	var t := ambient_clock+offset
@@ -1229,6 +1713,12 @@ func _idle_person(person: Person,delta: float,offset: float) -> void:
 		person.knees[i].rotation.x = maxf(0.0,sin(t*.83+float(i)*PI)*.045)
 
 func _tick_ambient_people(delta: float) -> void:
+	airport_flight_clock += delta
+	if airport_flight_clock>=18.0 and is_instance_valid(airport_flight_board):
+		airport_flight_clock = 0.0
+		airport_flight_page = (airport_flight_page+1)%3
+		var pages: Array[String] = ["LLEGADAS / ARRIVALS\nMIAMI       ATERRIZADO\nMADRID      ATERRIZADO\nPANAMÁ      EN HORARIO","LLEGADAS / ARRIVALS\nMIAMI       EQUIPAJE 2\nMADRID      EQUIPAJE 1\nPANAMÁ      EN APROX.","LLEGADAS / ARRIVALS\nPANAMÁ      ATERRIZADO\nCANCÚN      EN HORARIO\nBOGOTÁ      EN HORARIO"]
+		airport_flight_board.text = pages[airport_flight_page]
 	ambient_clock = fposmod(ambient_clock+delta,600.0)
 	_tick_terminal_people(delta)
 	for person in waiting_people:
@@ -1247,11 +1737,11 @@ func _tick_ambient_people(delta: float) -> void:
 			item.side = -float(item.side)
 			item.pause = 2.2+float(posmod(person.style_id,4))*.7
 
-func _driver_walk_route(points: Array[Vector3],index: int,delta: float) -> int:
+func _driver_walk_route(points: Array[Vector3],index: int,delta: float,speed: float=1.55) -> int:
 	if index>=points.size(): return index
 	var at := taxi.to_global(points[index])
 	driver.rotation.z = lerpf(driver.rotation.z,0.0,minf(delta*5.0,1.0))
-	if driver.walk_to(at,delta,1.55): return index+1
+	if driver.walk_to(at,delta,speed): return index+1
 	return index
 
 func _make_player() -> void:
@@ -1264,6 +1754,9 @@ func _make_player() -> void:
 	collision.shape = capsule
 	player.add_child(collision)
 	player.position = progress.checkpoint
+	# Recover old checkpoints saved inside the previously non-solid lip.
+	if progress.stage in [1,2] and absf(player.position.x+2.7)<1.40 and player.position.z>-24.05 and player.position.z<-21.20:
+		player.position.z = -24.07
 	camera = Camera3D.new()
 	player.add_child(camera)
 	camera.position = Vector3(0,.67,0)
@@ -1345,7 +1838,8 @@ func _make_arrivals_props() -> void:
 	officer = Person.new()
 	add_child(officer)
 	officer.setup(331)
-	officer.position = Vector3(-2.7,-.33,-22.30)
+	_airport_human(officer,"officer",true)
+	officer.position = Vector3(-2.7,-.33,-22.87)
 	officer.rotation.y = PI
 	officer.scale = Vector3(.94,.94,.94)
 	for leg in officer.limbs: leg.rotation.x = -PI*.5
@@ -1360,6 +1854,7 @@ func _make_arrivals_props() -> void:
 	previous = Person.new()
 	add_child(previous)
 	previous.setup(343)
+	_airport_human(previous,"male_02")
 	previous.position = DESK+Vector3(0,.03,.0)
 	# Passport is a real prop that changes parent between hand and officer.
 	passport = Node3D.new()
@@ -1667,7 +2162,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 	if was_speaking:
 		if migration_voice.playing: migration_voice.stop()
 		active_speaker = ""
-	if progress.stage==1 and not migration_greeted and _near(DESK,1.75):
+	if progress.stage==1 and not migration_greeted and (_near_passport_window() or _near(PASSPORT_INTERACTION,1.35)):
 		migration_greeted = true
 		_migration_line("greeting")
 	elif progress.stage==2 and not spoken_welcome:
@@ -1693,6 +2188,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 				spoken_welcome = true
 				dialogue.text = ""
 	elif progress.stage==3 and not migration_thanked:
+		if passport_putting_away: return
 		migration_thanked = true
 		dialogue.text = ""
 		_sync()
@@ -1700,7 +2196,7 @@ func _tick_migration_dialogue(delta: float) -> void:
 		var opening := create_tween()
 		opening.tween_property(gate_visual,"position:y",1.6,.55)
 		opening.tween_callback(gate_visual.hide)
-		_notice("Pasaporte recuperado. Continúa por el paso verde.")
+		_notice("Pasaporte guardado. Continúa por el paso verde.")
 	elif progress.stage==1 and migration_greeted:
 		dialogue.text = ""
 
@@ -1734,7 +2230,7 @@ func _nearest_belt_bag() -> int:
 func _target() -> Vector3:
 	match progress.stage:
 		0: return Progress.SPAWN
-		1,2: return DESK
+		1,2: return PASSPORT_INTERACTION
 		3: return GATE+Vector3.FORWARD*-2.0
 		4: return bags[_nearest_belt_bag()].global_position
 		5: return cart.global_position if progress.cart_attached else bags[_nearest_belt_bag()].global_position
@@ -1758,8 +2254,24 @@ func _position_marker() -> void:
 		marker_arrow.position = Vector3(0,1.7,0)
 		marker_arrow.pixel_size = .010
 
+func _near_passport_window() -> bool:
+	# Front face of the solid booth panel is z=-23.52; the capsule
+	# (radius .29) can stop at about -23.81, not necessarily -23.85.
+	# Measure from the actual service window, including its whole width.
+	var at := player.global_position
+	return absf(at.x+2.7)<=1.10 and at.z<=-23.55 and at.z>=-25.35
+
 func _near(at: Vector3,radius: float=1.45) -> bool:
 	return Vector2(player.global_position.x,player.global_position.z).distance_to(Vector2(at.x,at.z))<=radius
+
+func _place_officer_passport() -> void:
+	# The document is physically supported by the counter throughout
+	# inspection. The agent reaches toward it; it is never a floating prop.
+	var adapter := officer.get_node_or_null("AirportHumanoid")
+	if is_instance_valid(adapter):
+		adapter.set_officer_document(true,spoken_welcome)
+	if passport.get_parent()!=self: passport.reparent(self,false)
+	passport.global_transform = Transform3D(Basis.IDENTITY,PASSPORT_REST)
 
 func _sync() -> void:
 	var step := progress.stage
@@ -1773,14 +2285,11 @@ func _sync() -> void:
 	exit_visual.visible = not exit_open
 	if step==2:
 		passport.show()
-		if passport.get_parent()!=officer_grip: passport.reparent(officer_grip,false)
-		passport.position = Vector3(0,.009,-.018)
-		passport.rotation = Vector3(0,0,-.08)
-	elif step<=3:
+		_place_officer_passport()
+	elif step<=1 or (step==3 and passport_putting_away):
 		passport.show()
 		if passport.get_parent()!=camera: passport.reparent(camera,false)
-		passport.position = Vector3(.31,-.38,-.55)
-		passport.rotation = Vector3(.55,0,-.18)
+		if not (fp_prop_tween!=null and fp_prop_tween.is_running()): _update_held_passport()
 	else: passport.hide()
 	for i in range(bags.size()):
 		var bag := bags[i]
@@ -1876,6 +2385,7 @@ func _toggle_cart(value: bool) -> void:
 		progress.cart_angle = old_angle
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return
+	_limit_airport_pitch()
 	_refresh_objective()
 	_airport_effect("latch",-19.0)
 	if value: _notice("Carrito recogido.")
@@ -1915,6 +2425,7 @@ func _advance(action: String,bag_id: int=-1) -> bool:
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return false
 	stage_time = 0.0
+	if action=="return_passport": passport_putting_away = true
 	_sync()
 	if is_instance_valid(moving_prop): _animate_prop_transfer(moving_prop,before_prop)
 	if action in ["passport","return_passport","cart_first","cart_second","load_first","load_second","pickup_first","pickup_second","take_first","take_second"]:
@@ -1924,6 +2435,7 @@ func _advance(action: String,bag_id: int=-1) -> bool:
 	return true
 
 func _interact() -> void:
+	if airport_preparing: return
 	var step := progress.stage
 	if menu_open or step in [0,3,15,Progress.COMPLETE]: return
 	# Avoid interrupting a transfer while the visible prop is moving into place.
@@ -1959,7 +2471,10 @@ func _interact() -> void:
 			if _near(cart.global_position,1.60): _toggle_cart(true)
 			else: _notice("Acércate al carrito.")
 		return
-	if (step==16 and not _can_board()) or (step!=16 and not _near(_target(),1.60)):
+	if step in [1,2] and not _near_passport_window():
+		_notice("Acércate de frente a la ventanilla de migración.")
+		return
+	if (step==16 and not _can_board()) or (step not in [1,2,16] and not _near(_target(),1.60)):
 		_notice("Acércate a una de las puertas traseras." if step==16 else "Acércate al objetivo marcado.")
 		return
 	if step==16 and not driver_ready:
@@ -2001,7 +2516,7 @@ static func _warm_city_map() -> Dictionary:
 	return prepared
 
 func _start_city_warmup() -> void:
-	if city_warm_started or OS.has_feature("web"): return
+	if airport_taxi_test or city_warm_started or OS.has_feature("web"): return
 	city_warm_started = true
 	warm_start_ms = Time.get_ticks_msec()
 	city_warm_thread = Thread.new()
@@ -2038,6 +2553,11 @@ func _tick_departure(delta: float) -> void:
 		if not progress.ride_finished and cinema_fade.color.a<.99: _move_departure_taxi(delta)
 		cinema_fade.color.a = move_toward(cinema_fade.color.a,1.0,delta*1.6)
 		if cinema_fade.color.a>=.99: chapter_title.show()
+		if airport_taxi_test:
+			if departure_title_clock>=2.0:
+				chapter_loading.text = "Prueba finalizada · Esc para reiniciar"
+				chapter_loading.show()
+			return
 		if departure_title_clock>=2.0: chapter_loading.show()
 		if departure_title_clock>=2.2 and _poll_city_warmup():
 			entering_adaptation = true
@@ -2089,6 +2609,10 @@ func _move_departure_taxi(delta: float) -> void:
 	var slope := (5.0/13.0)*6.0*t*(1.0-t)
 	taxi.position = Vector3(x,.025,z)
 	taxi.rotation.y = atan2(1.0,slope)
+	ClassicTaxi.spin(taxi,departure_speed*delta)
+	# Small cabin vibration, independent of the view direction.
+	taxi_cabin_clock += delta*7.0
+	camera.rotation.z = lerpf(camera.rotation.z,sin(taxi_cabin_clock)*.006+slope*.015,minf(delta*5.0,1.0))
 	for arm in driver.arms: arm.rotation.x = -1.15
 
 func _seat_player(animate_entry: bool=false) -> void:
@@ -2213,7 +2737,7 @@ func _make_hud() -> void:
 	chapter_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	chapter_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	chapter_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	chapter_title.text = "CAPÍTULO 1\nLA ADAPTACIÓN"
+	chapter_title.text = "MYCITY\nCAPÍTULO 1 · LA ADAPTACIÓN"
 	chapter_title.add_theme_font_size_override("font_size",44)
 	chapter_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chapter_title.hide()
@@ -2282,13 +2806,16 @@ func _toggle_menu() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if menu_open or mobile else Input.MOUSE_MODE_CAPTURED
 
 func _restart() -> void:
+	if airport_taxi_test:
+		get_tree().reload_current_scene()
+		return
 	# Only the new airport checkpoint is reset. Legacy saves remain untouched.
 	var fresh := Progress.new()
 	if fresh.save_game(): get_tree().reload_current_scene()
 	else: _notice("No se pudo reiniciar la misión.")
 
 func _legacy() -> void:
-	if OS.get_cmdline_user_args().has("--new-story"): return
+	if airport_taxi_test or OS.get_cmdline_user_args().has("--new-story"): return
 	get_tree().set_meta("mycity_classic_explicit",true)
 	if get_tree().has_meta("mycity_adaptation"): get_tree().remove_meta("mycity_adaptation")
 	get_tree().change_scene_to_file("res://main.tscn")
@@ -2301,6 +2828,16 @@ func _exit_tree() -> void:
 	if not voice_id.is_empty(): DisplayServer.tts_stop()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if airport_preparing: return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7:
+		airport_human_mode = (airport_human_mode+1)%3
+		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",airport_human_mode)
+		if progress.stage==2:
+			if fp_prop_tween!=null and fp_prop_tween.is_running(): fp_prop_tween.kill()
+			fp_action_prop = null
+			_place_officer_passport()
+		_notice(["Humanos animados","Humanos estáticos","Personajes clásicos"][airport_human_mode])
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_ESCAPE:
 			_toggle_menu()
@@ -2313,6 +2850,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: look = event.relative
 	elif event is InputEventScreenDrag and mobile: look = event.relative
 	if look!=Vector2.ZERO:
+		if fp_bag_cut: return
 		if progress.stage==Progress.COMPLETE:
 			if boarding_transition or departure_title_clock>=0.0: return
 			cabin_look.x = clampf(cabin_look.x-look.x*.003,-1.15,1.15)
@@ -2320,7 +2858,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera.rotation = Vector3(cabin_look.y-.06,PI+cabin_look.x,0)
 			return
 		yaw -= look.x*.003
-		pitch = clampf(pitch-look.y*.003,-1.25,1.25)
+		pitch = clampf(pitch-look.y*.003,_look_down_limit(),1.25)
 		player.rotation.y = yaw
 		camera.rotation.x = pitch
 		_tick_first_person(0.0,false)
@@ -2330,13 +2868,24 @@ func _pressed(key: Key,touch: String) -> bool:
 
 func _physics_process(delta: float) -> void:
 	if player==null or objective==null: return
+	if airport_preparing:
+		_tick_airport_human_queue()
+		return
+	if is_instance_valid(airport_fps):
+		airport_fps_clock += delta
+		if airport_fps_clock>=.4:
+			airport_fps_clock = 0.0
+			var loaded := 0
+			for adapter in get_tree().get_nodes_in_group("mycity_humanoid_visuals"):
+				if adapter.initialized: loaded += 1
+			airport_fps.text = "%d FPS | %d/18 humanos | F7: %s" % [Engine.get_frames_per_second(),loaded,["animados","pose fija","clásicos"][airport_human_mode]]
 	if note_time>0:
 		note_time -= delta
 		if note_time<=0: message.text = ""
 	if menu_open: return
 	_tick_ambient_people(delta)
 	_tick_actor_faces(delta)
-	if progress.stage>=4: _start_city_warmup()
+	if progress.stage>=16: _start_city_warmup()
 	if progress.stage==Progress.COMPLETE:
 		_tick_airport_audio(delta)
 		if not boarding_transition and not entering_adaptation: _tick_departure(delta)
@@ -2344,6 +2893,7 @@ func _physics_process(delta: float) -> void:
 	_update_belt(delta)
 	stage_time += delta
 	var axis := Vector2(float(_pressed(KEY_D,"right"))-float(_pressed(KEY_A,"left")),float(_pressed(KEY_S,"back"))-float(_pressed(KEY_W,"forward"))).limit_length(1.0)
+	if fp_prop_tween!=null and fp_prop_tween.is_running(): axis = Vector2.ZERO
 	var direction := player.transform.basis*Vector3(axis.x,0,axis.y)
 	var running := _pressed(KEY_SHIFT,"run")
 	var carrying := progress.stage in [6,8,12,14]
@@ -2365,6 +2915,9 @@ func _physics_process(delta: float) -> void:
 	var actual_distance := Vector2(player.global_position.x-before_move.x,player.global_position.z-before_move.z).length()
 	_tick_airport_audio(delta,actual_distance>.002 and player.is_on_floor())
 	_tick_migration_dialogue(delta)
+	if progress.stage==2 and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
+		# Refresh from the moving wrist every frame, keeping the book out of the counter.
+		_place_officer_passport()
 	_tick_first_person(delta,actual_distance>.002)
 	mission_panel.modulate.a = lerpf(mission_panel.modulate.a,.22 if not active_speaker.is_empty() else 1.0,minf(delta*5.0,1.0))
 	# Keep the seated pose. Raise the document above the counter to inspect it,
@@ -2388,26 +2941,28 @@ func _physics_process(delta: float) -> void:
 			if not progress.cart_attached and _cart_at_taxi() and not driver_opening:
 				driver_opening = true
 				driver_exchange = 1
-				# Greet the player before walking to the trunk.
+				driver_route_index = 0
+				# Conversation and walking run concurrently. Keep the original
+				# recordings, and allow the head to glance at the player.
 				_migration_line("taxi_greeting")
-			if driver_opening and driver_exchange in [1,2]:
-				var talking := active_speaker=="Chofer" and migration_remaining>.2
-				driver.arms[1].rotation.x = lerpf(driver.arms[1].rotation.x,-.42-.17*sin(speech_clock*5.0) if talking else 0.0,minf(delta*5.0,1.0))
-				driver.arms[1].rotation.z = lerpf(driver.arms[1].rotation.z,.20 if talking else 0.0,minf(delta*5.0,1.0))
-				var facing := player.global_position-driver.global_position
-				if Vector2(facing.x,facing.z).length()>.15:
-					driver.rotation.y = lerp_angle(driver.rotation.y,atan2(facing.x,facing.z),minf(delta*5.0,1.0))
-				if migration_remaining<=0.0:
+			if driver_opening:
+				var route: Array[Vector3] = [Vector3(1.65,0,-2.90),Vector3(.85,0,-2.90)]
+				if driver_route_index<route.size():
+					driver_route_index = _driver_walk_route(route,driver_route_index,delta,1.25)
+				else:
+					driver.animate(delta,false)
+					var trunk_direction := taxi.to_global(Vector3(0,.0,-1.95))-driver.global_position
+					if Vector2(trunk_direction.x,trunk_direction.z).length()>.1:
+						driver.rotation.y = lerp_angle(driver.rotation.y,atan2(trunk_direction.x,trunk_direction.z),minf(delta*6.0,1.0))
+				if driver_exchange in [1,2] and migration_remaining<=0.0:
 					if driver_exchange==1:
 						driver_exchange = 2
 						_migration_line("taxi_reply")
 					else:
 						driver_exchange = 3
 						dialogue.text = ""
-			if driver_opening and driver_exchange==3:
-				var route: Array[Vector3] = [Vector3(1.65,0,-2.90),Vector3(.85,0,-2.90)]
-				driver_route_index = _driver_walk_route(route,driver_route_index,delta)
-				if driver_route_index>=route.size() and not progress.cart_attached and _cart_at_taxi():
+				# Never open the lid before reaching it or interrupt the reply.
+				if driver_exchange==3 and driver_route_index>=route.size() and not progress.cart_attached and _cart_at_taxi():
 					var old := lid.rotation.x
 					if _advance("driver_open"):
 						lid.rotation.x = old
@@ -2435,8 +2990,9 @@ func _physics_process(delta: float) -> void:
 	if progress.stage==Progress.COMPLETE: return
 	if marker.visible:
 		_position_marker()
-		marker_arrow.visible = not _near(_target(),1.60)
+		marker_arrow.visible = not (_near_passport_window() if progress.stage in [1,2] else _near(_target(),1.60))
 	var near := _can_board() if progress.stage==16 else _near(_target(),1.60)
+	if progress.stage in [1,2]: near = _near_passport_window()
 	var actions := ["","Entregar pasaporte","Recoger pasaporte","","Recoger maleta","Recoger primera maleta","Cargar maleta en carrito","Recoger segunda maleta","Cargar maleta en carrito","","","Tomar primera maleta","Guardar en maletero","Tomar segunda maleta","Guardar en maletero","","Subir al taxi"]
 	var action: String = actions[progress.stage]
 	if progress.stage==4:
@@ -2461,7 +3017,7 @@ func _physics_process(delta: float) -> void:
 		if progress.cart_attached:
 			prompt.text = "[E] Soltar carrito junto al taxi" if _cart_can_park() else "Lleva el carrito a un espacio libre junto al maletero."
 		else:
-			prompt.text = "Conversando con el chofer…" if driver_exchange in [1,2] else "Espera a que el chofer abra el maletero."
+			prompt.text = "El chofer va hacia el maletero…" if driver_exchange in [1,2] else "Espera a que el chofer abra el maletero."
 		return
 	if progress.stage==16 and not driver_ready:
 		prompt.text = "Espera al chofer."
