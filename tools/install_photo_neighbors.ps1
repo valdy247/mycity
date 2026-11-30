@@ -1,8 +1,8 @@
 param([string]$Repo = 'C:\mycity')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $Repo
-$base = '04439b09b155e510c00ea207db6969e1819d1970'
-$revision = '591ff68a01177eb3153a2e7cd5c6c6988843f01c'
+$base = '591ff68a01177eb3153a2e7cd5c6c6988843f01c'
+$revision = '67c8a9490817e028c20239f1fa3b57f3ab71c980'
 $relative = 'game/cuba_world.gd'
 $local = Join-Path $Repo $relative
 $work = Join-Path $env:TEMP ('mycity-photo-home-'+[guid]::NewGuid().ToString('N'))
@@ -18,7 +18,7 @@ function Normalize-Code([string]$p) {
 }
 try {
     $localText = [IO.File]::ReadAllText($local)
-    if ($localText.Contains('func _photo_neighbor_front(')) {
+    if ($localText.Contains('photo_neighbors_v2')) {
         Write-Host 'Neighbor facades already installed.'
         exit 0
     }
