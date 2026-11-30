@@ -2774,7 +2774,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["photo_neighbors_v1",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
+	var inputs: Array = ["photo_neighbors_v2",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3169,7 +3169,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			elif history_seed%8==1: levels = 4
 			h = 4.20+float(levels-1)*(3.05+float(history_seed%4)*.13)
 		if photo_home: h = maxf(h,5.48)
-		if not photo_neighbor.is_empty(): h = maxf(h,7.6)
+		if not photo_neighbor.is_empty(): h = 8.8 if int(photo_neighbor.kind)==0 else (8.1 if int(photo_neighbor.kind)==1 else maxf(h,8.1))
 		var base_color: Color = Color("#8b8c84") if photo_home else (_historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))))
 		if not photo_neighbor.is_empty(): base_color = Color("#b4a080") if int(photo_neighbor.kind)==0 else Color("#aaa498")
 		var paint := String(edit.get("paint",""))
@@ -5364,21 +5364,43 @@ func _photo_neighbor_targets(home: Dictionary,house_id: String) -> Dictionary:
 	var origin: Vector3 = face.mid
 	var end := maxf((Vector3(face.a)-origin).dot(right),(Vector3(face.b)-origin).dot(right))
 	var candidates: Array = []
-	for fp in geography.footprints_near(origin,85.0):
+	for fp in geography.footprints_near(origin,100.0):
 		if String(fp.id)==house_id or _overlaps_game_lot(fp) or _stadium_reserved(fp.poly): continue
-		var f := _front_edge(fp.poly,true)
-		if f.is_empty(): continue
-		if Vector3(f.normal).dot(n)<.90 or absf((Vector3(f.mid)-origin).dot(n))>5.0: continue
-		var left := minf((Vector3(f.a)-origin).dot(right),(Vector3(f.b)-origin).dot(right))
-		var far := maxf((Vector3(f.a)-origin).dot(right),(Vector3(f.b)-origin).dot(right))
-		if left<end-1.5 or far<=end: continue
-		candidates.append({"id":String(fp.id),"front":f,"left":left,"far":far})
+		if parks!=null and parks.suppress_building(fp): continue
+		var poly: PackedVector2Array = fp.poly
+		var best := INF
+		var chosen: Dictionary = {}
+		for i in range(poly.size()):
+			var a := Vector3(poly[i].x,0,poly[i].y)
+			var j := (i+1)%poly.size()
+			var b := Vector3(poly[j].x,0,poly[j].y)
+			if a.distance_to(b)<2.8: continue
+			var m := (a+b)*.5
+			var axis := (b-a).normalized()
+			if absf(axis.dot(right))<.85: continue
+			var normal := Vector3(-axis.z,0,axis.x)
+			var center: Vector3 = fp.center
+			if normal.dot(m-center)<0: normal = -normal
+			if normal.dot(n)<.80: continue
+			var across := absf((m-origin).dot(n))
+			if across>12.0: continue
+			var left := minf((a-origin).dot(right),(b-origin).dot(right))
+			var far := maxf((a-origin).dot(right),(b-origin).dot(right))
+			if far<=end+1.0 or left<end-8.0: continue
+			var score := across+maxf(0.0,end-left)*.5
+			if score<best:
+				best = score
+				chosen = {"id":String(fp.id),"front":{"a":a,"b":b,"mid":m,"normal":normal,"road":face.road},"left":left,"far":far}
+		if not chosen.is_empty(): candidates.append(chosen)
 	candidates.sort_custom(func(a,b): return float(a.left)<float(b.left))
 	for c in candidates:
-		if result.size()>=4 or float(c.left)-end>6.0: break
-		if float(c.far)<=end: continue
+		if result.size()>=4: break
+		if float(c.far)<=end+1.0: continue
+		if float(c.left)-end>18.0: break
 		result[c.id] = {"front":c.front,"kind":result.size()}
+		print("MyCity FOTO VECINO | id=",c.id," | tipo=",result[c.id].kind," | ancho=",Vector3(c.front.a).distance_to(Vector3(c.front.b)))
 		end = float(c.far)
+	print("MyCity FOTO VECINOS | total=",result.size())
 	return result
 
 func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,portal: bool,kind: int) -> void:
@@ -5387,7 +5409,7 @@ func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: floa
 	var mid: Vector3 = front.mid
 	var length := Vector3(front.a).distance_to(Vector3(front.b))
 	var angle := atan2(n.x,n.z)
-	var count := clampi(roundi(length/(4.1 if kind==0 else 2.8)),1,20)
+	var count := clampi(roundi(length/(5.5 if kind==0 else 2.8)),1,20)
 	var step := length/float(count)
 	var blue := _mat("mapped_wall_photo_neighbor_blue",Color("#75a4aa"))
 	var ochre := _mat("mapped_wall_photo_neighbor_ochre",Color("#bba57b"))
@@ -5402,7 +5424,7 @@ func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: floa
 		for i in range(count+1):
 			var x := lerpf(-length*.5+.34,length*.5-.34,float(i)/float(count))
 			var p := mid+t*x-n*.33
-			if not Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),lower) and depth<.5: continue
+			if depth<.5: continue
 			_cube(p+Vector3.UP*(ground*.5),Vector3(.52,ground,.52),blue if kind<=1 else stone,angle,true)
 			if kind>0: _cube(p+Vector3.UP*(ground-.14),Vector3(.67,.26,.65),stone,angle)
 	for i in range(count):
@@ -5419,9 +5441,9 @@ func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: floa
 			if ground>3.7:
 				_cube(q+n*.10+Vector3.UP*(ground-.55),Vector3(w,.64,.075),dark,angle)
 		var upper := h-ground
-		var y := ground+upper*.48
+		var y := ground+upper*.48 if kind!=0 else h-1.15
 		var ww := step*.76 if kind==0 else minf(step*.55,1.45)
-		var wh := minf(upper*.70,2.5)
+		var wh := minf(upper*.70,2.5) if kind!=0 else .95
 		_cube(p+n*.07+Vector3.UP*y,Vector3(ww,wh,.09),dark,angle)
 		if kind==0:
 			for k in range(4):
