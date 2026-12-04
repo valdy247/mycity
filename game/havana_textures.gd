@@ -70,8 +70,16 @@ func _surface_images(kind: String) -> Array:
 	return [height,rough]
 
 func _apply_surface_detail(m: StandardMaterial3D,kind: String) -> void:
+	# Painted plaster is matte, not mottled stone or glossy plastic.
+	if kind=="plaster":
+		m.normal_enabled = false
+		m.normal_texture = null
+		m.roughness_texture = null
+		m.roughness = .96
+		m.metallic = 0.0
+		return
 	m.normal_enabled = quality>0
-	m.normal_scale = .58 if quality==2 else .34
+	m.normal_scale = .30 if quality==2 else .16
 	if quality>0:
 		_surface_maps(kind)
 		m.normal_texture = normal_textures[kind] as Texture2D
@@ -116,13 +124,10 @@ func _albedo_image(kind: String) -> Image:
 			var tone: float = .82+.14*f+.08*c
 			var pixel := Color(tone,tone,tone)
 			if kind=="plaster":
-				# Irregular peeling paint and damp patches; neutral tint preserves wall colour.
-				var peeled: float = smoothstep(.60,.72,c+s*.20)
-				var grime: float = smoothstep(.54,.79,s)*.22
-				var exposed: float = smoothstep(.76,.86,c+s*.20)
-				pixel = Color(.96,.95,.92).lerp(Color(.61,.57,.50),peeled)
-				pixel = pixel.lerp(Color(.57,.43,.34),exposed*.7)
-				pixel *= .93+.13*f-grime
+				# Neutral almost-uniform paint. Architectural wear is placed
+				# around openings and at the base, not repeated as camouflage.
+				tone = .97+.025*f-.025*s
+				pixel = Color(tone,tone,tone)
 			elif kind=="asphalt":
 				var seam: float = 1.0-smoothstep(.006,.022,absf(c-.53))
 				var crack: float = seam*smoothstep(.50,.68,s)
@@ -132,7 +137,7 @@ func _albedo_image(kind: String) -> Image:
 			elif kind=="stone":
 				var crack: float = (1.0-smoothstep(.008,.028,absf(c-.51)))*smoothstep(.45,.68,s)
 				var stain: float = smoothstep(.60,.78,s)
-				tone = .88+.12*f-crack*.24-stain*.16
+				tone = .95+.035*f-crack*.05-stain*.035
 				pixel = Color(tone,tone*.99,tone*.96)
 			elif kind=="tile":
 				var xx: int = posmod(x,64)
@@ -149,8 +154,8 @@ func _albedo_image(kind: String) -> Image:
 			elif kind=="wood":
 				var plank: int = posmod(x,64)
 				var grain: float = .5+.5*sin(float(x)*.73+s*4.0)
-				tone = .72+.17*grain+.11*f
-				if plank<2: tone *= .58
+				tone = .88+.07*grain+.035*f
+				if plank<2: tone *= .88
 				pixel = Color(tone,tone,tone)
 			else:
 				tone = .79+.18*f+.10*c
