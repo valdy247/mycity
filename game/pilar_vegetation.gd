@@ -130,7 +130,8 @@ func _volume_clear(pose: Transform3D,nearby: Array) -> bool:
 	var extent := (bx+by+bz)*.5+Vector3.ONE*.12
 	var lo := pose.origin-extent
 	var hi := pose.origin+extent
-	var shape := PackedVector2Array([Vector2(lo.x,lo.z),Vector2(hi.x,lo.z),Vector2(hi.x,hi.z),Vector2(lo.x,hi.z)])
+	var facade_margin := .70 if pose.origin.y>.65 else .10
+	var shape := PackedVector2Array([Vector2(lo.x-facade_margin,lo.z-facade_margin),Vector2(hi.x+facade_margin,lo.z-facade_margin),Vector2(hi.x+facade_margin,hi.z+facade_margin),Vector2(lo.x-facade_margin,hi.z+facade_margin)])
 	for fp in nearby:
 		var id := String(fp.id)
 		if not city.editable_buildings.has(id): continue
@@ -188,7 +189,7 @@ func _plant(p: Vector3,h: float,r: float,seed_value: int) -> bool:
 	if not _volume_clear(root_check,nearby):
 		rejected += 1
 		return false
-	var base := Vector3(p.x,maxf(ground,.085)+.018,p.z)
+	var base := Vector3(p.x,ground+.035,p.z)
 	var fit := false
 	var fitted_radius := r
 	for attempt in range(3):
@@ -211,8 +212,8 @@ func _plant(p: Vector3,h: float,r: float,seed_value: int) -> bool:
 	occupied[key].append({"p":p,"r":fitted_radius})
 	# A flush visual soil insert on existing ground: no raised planter or
 	# change to walking collision. Covers the concrete under each trunk.
-	var soil_y := base.y-.009
-	_part(p,"soil",Transform3D(Basis.IDENTITY.scaled(Vector3(bed*2.0,.018,bed*2.0)),Vector3(p.x,soil_y,p.z)),Color("#655746"))
+	var soil_y := ground+.019
+	_part(p,"soil",Transform3D(Basis.IDENTITY.scaled(Vector3(bed*2.0,.036,bed*2.0)),Vector3(p.x,soil_y,p.z)),Color("#655746"))
 	_part(p,"soil",Transform3D(Basis.IDENTITY.scaled(Vector3(bed*1.74,.018,bed*1.74)),Vector3(p.x,soil_y+.008,p.z)),Color("#74624b"))
 	for part in planned:
 		_part(p,String(part.kind),part.pose,part.color)
