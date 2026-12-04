@@ -3062,7 +3062,10 @@ func _district_profile(id: String) -> String:
 	var bucket := posmod(("district-portal-v2:"+id).hash(),100)
 	if bucket<10: return "special"
 	if bucket<85: return "columns"
-	if bucket<95: return "ruin"
+	# Keep about one third of the previously assigned ruins, restoring
+	# the remaining two thirds as ordinary covered arcades.
+	if bucket<95:
+		return "ruin" if posmod(("ruin-retain-v3:"+id).hash(),3)==0 else "columns"
 	return "open"
 
 func _district_calzada(road: Dictionary) -> bool:
@@ -3263,6 +3266,10 @@ func _district_round_band(p: Vector3,mat: StandardMaterial3D) -> void:
 		monte_columns[key] = {"origin":origin,"material":mat,"transforms":[]}
 	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.356,.94,.356)),p+Vector3.UP*.80-origin))
 
+func _district_estimated_side_height(id: String) -> float:
+	var bucket := posmod(("side-levels-v3:"+id).hash(),100)
+	return 3.35 if bucket<35 else (6.55 if bucket<75 else 9.75)
+
 func _district_estimated_calzada_height(id: String) -> float:
 	var bucket := posmod(("calzada-levels:"+id).hash(),100)
 	return 4.05 if bucket<7 else (7.35 if bucket<58 else (10.55 if bucket<96 else 13.75))
@@ -3362,6 +3369,8 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 		# Long apartment blocks on Monte should not become low blank walls.
 		if frontage_length>=24.0: h = maxf(h,10.55)
 		elif frontage_length>=12.0: h = maxf(h,7.35)
+	if main.is_empty() and height_source=="estimated":
+		h = _district_estimated_side_height(id)
 	if manual_levels>0:
 		h = 3.8+float(manual_levels-1)*3.25
 		height_source = "manual"
