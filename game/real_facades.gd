@@ -317,6 +317,10 @@ func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> boo
 	var dark := _mat("cafe_tejas_dark","#35443f")
 	var green := _mat("cafe_tejas_green","#61766a")
 	var stone := _mat("cafe_tejas_stone","#b7b3a0")
+	# The clipped lower polygon may have the opposite winding to the
+	# source polygon. Keep its exterior visible from the arcade.
+	blue.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cream.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var ground := h*.46
 	var depth := 2.0
 	var faces: Array = [face]
@@ -336,12 +340,12 @@ func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> boo
 	var lower := poly
 	var recessed: Array = []
 	for wall in faces:
-		var cut: PackedVector2Array = city._arcade_cut(lower,wall,depth)
+		var cut: PackedVector2Array = city._district_cut(lower,wall,depth)
 		if cut.size()>=3 and not Geometry2D.triangulate_polygon(cut).is_empty():
 			lower = cut
 			recessed.append(wall)
 	if not recessed.is_empty():
-		city._extrude(lower,0.0,ground,blue,tile)
+		if not city._extrude(lower,0.0,ground,blue,tile): return false
 	if not city._extrude(poly,ground if not recessed.is_empty() else 0.0,h,cream,tile): return false
 	var columns: Array[Vector3] = []
 	for wall in faces:
@@ -361,21 +365,30 @@ func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> boo
 		_box(mid+n*.09+Vector3.UP*(h-.44),n,width,.12,.20,cream)
 		for i in range(bay_count):
 			var p := a+tangent*(float(i)+.5)*bay
-			var back := p-n*(depth-.07) if open_portal else p+n*.06
-			if city._wall_has_opening(lower,back,n):
-				_box(back+Vector3.UP*(ground*.48),n,bay*.77,ground*.77,.09,dark)
-				_box(back+n*.08+Vector3.UP*(ground*.48),n,.11,ground*.77,.14,green)
+			var hit: Dictionary = city._district_wall_point(lower,p,tangent,n,bay*.36,-depth if open_portal else 0.0)
+			if not hit.is_empty():
+				var back: Vector3 = hit.p
+				var w := bay*.72
+				var door_h := ground*.77
+				# Backed storefront, with the glass surface seated into its
+				# masonry wall rather than a slab floating in the walkway.
+				_box(back-n*.025+Vector3.UP*(door_h*.5+.10),n,w,door_h,.09,stone)
+				_box(back+n*.025+Vector3.UP*(door_h*.5+.10),n,w*.92,door_h-.12,.045,green)
+				_box(back+n*.053+Vector3.UP*(door_h*.64+.10),n,w*.82,door_h*.60,.018,dark)
+				for j in range(3):
+					_box(back+tangent*(float(j)-1.0)*w*.29+n*.069+Vector3.UP*(door_h*.64+.10),n,.045,door_h*.60,.045,green)
+				_box(back+n*.07+Vector3.UP*(door_h*.34+.10),n,w*.88,.075,.05,stone)
 			var sill := ground+.85
 			var arch_height := h-sill-.60
 			_arch(p+Vector3.UP*sill,n,tangent,minf(1.58,bay*.68),arch_height,green,dark)
 			_box(p+n*.105+Vector3.UP*(sill+arch_height*.40),n,.065,arch_height*.74,.08,green)
 			_box(p+n*.11+Vector3.UP*(sill-.07),n,minf(1.85,bay*.80),.12,.20,stone)
 		for i in range(bay_count+1):
-			var p := a+tangent*clampf(float(i)*bay,.26,width-.26)-n*.22
+			var p := a+tangent*clampf(float(i)*bay,.26,width-.26)-n*.32
 			var duplicate := false
 			for old in columns:
 				if old.distance_to(p)<.72: duplicate = true
-			if duplicate or not _safe_front(p): continue
+			if duplicate or not open_portal or not _safe_front(p) or not city._district_inside(poly,p,tangent,n,.21,.21): continue
 			columns.append(p)
 			_box(p+Vector3.UP*(ground*.5),n,.40,ground,.40,blue,open_portal)
 			_box(p+Vector3.UP*.23,n,.57,.46,.57,stone)
