@@ -97,6 +97,15 @@ static func _spoked_wheel(root: Node3D,p: Vector3,r: float,width: float,ghost: b
 		var d := Vector3(0,sin(a),cos(a))*r*.74
 		_bar(root,p-d,p+d,.012,silver,ghost)
 
+# A single wheel specification for the assembly preview, completed
+# vehicle and first-person carried replacement part.
+static func build_wheel(root: Node3D,kind: String,part: String,p: Vector3,ghost: bool = false) -> void:
+	var r := .32 if kind in ["carro","moto"] else .33
+	if kind in ["carro","moto"]:
+		_wheel(root,p,r,.22 if kind=="carro" else .11,ghost)
+	else:
+		_spoked_wheel(root,p,r,.12 if kind=="triciclo" and part=="wheel_c" else .11,ghost)
+
 # Shared triciclo contact points, in vehicle-local metres.
 const TRI_ROOF_Y := 2.06
 const TRI_SEAT_Z := -.08
@@ -151,18 +160,15 @@ static func build(root: Node3D,kind: String,installed: Dictionary,all_parts: boo
 						_box(root,Vector3(0,.77,-.84),Vector3(.18,.07,.045),Color("#a42f2d"),ghost)
 			"wheel_a":
 				var p := Vector3(-width*.42 if car else 0,r,z)
-				if car or moto: _wheel(root,p,r,.22 if car else .11,ghost)
-				else: _spoked_wheel(root,p,r,.11,ghost)
+				build_wheel(root,kind,"wheel_a",p,ghost)
 			"wheel_b":
 				var p := Vector3(-width*.42 if car or tri else 0,r,-z)
-				if car or moto: _wheel(root,p,r,.22 if car else .11,ghost)
-				else: _spoked_wheel(root,p,r,.11,ghost)
+				build_wheel(root,kind,"wheel_b",p,ghost)
 			"wheel_c":
 				var p := Vector3(width*.42,r,-z)
-				if tri: _spoked_wheel(root,p,r,.12,ghost)
-				else: _wheel(root,p,r,.22,ghost)
+				build_wheel(root,kind,"wheel_c",p,ghost)
 			"wheel_d":
-				_wheel(root,Vector3(width*.42,r,z),r,.22,ghost)
+				build_wheel(root,kind,"wheel_d",Vector3(width*.42,r,z),ghost)
 			"steer":
 				if car: _box(root,Vector3(-.45,1.06,.40),Vector3(.30,.08,.28),Color("#303438"),ghost)
 				else:
