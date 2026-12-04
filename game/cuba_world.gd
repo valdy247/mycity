@@ -3266,6 +3266,106 @@ func _district_round_band(p: Vector3,mat: StandardMaterial3D) -> void:
 		monte_columns[key] = {"origin":origin,"material":mat,"transforms":[]}
 	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.356,.94,.356)),p+Vector3.UP*.80-origin))
 
+# High-rise classification is city-wide and never based on street name.
+# Explicit levels take precedence; an unknown height cannot invent a tower.
+func _district_tower_levels(tags: Dictionary,h: float,source: String) -> int:
+	var raw := String(tags.get("building:levels","")).strip_edges()
+	if raw.is_valid_float():
+		var count := float(raw)
+		if is_finite(count) and count>=1.0 and count<=90.0: return roundi(count)
+	if source=="height": return clampi(roundi(h/3.25),1,90)
+	return 0
+
+# A separate family of apartment towers inspired by Torres de Tejas.
+# Preserve the footprint and measured height; detail every exterior edge,
+# including rear and side walls that do not qualify as street frontages.
+func _district_tower(fp: Dictionary,tile: Vector2i,h: float,source: String,levels: int,front: Dictionary) -> bool:
+	var poly: PackedVector2Array = fp.poly
+	if levels<=10 or h<=0.0 or Geometry2D.triangulate_polygon(poly).is_empty(): return false
+	var id := String(fp.id)
+	var variant := posmod(("tower-style:"+id).hash(),3)
+	var palette := [Color("#c6c5b9"),Color("#b1b9b4"),Color("#c8bca8")]
+	var concrete := _mat("mapped_wall_tower_"+str(variant),palette[variant])
+	var band := _mat("tower_band_"+str(variant),palette[variant].darkened(.13))
+	var glass := _mat("tower_glass",Color("#435054"))
+	var glass_alt := _mat("tower_glass_alt",Color("#58676a"))
+	var base_mat := _mat("tower_base_"+str(variant),palette[variant].darkened(.24))
+	concrete.cull_mode = BaseMaterial3D.CULL_DISABLED
+	base_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var step := h/float(levels)
+	# Keep a real walkable arcade when the site already fronts a calzada.
+	var lower := poly
+	var portal_depth := 0.0
+	if not front.is_empty() and _district_calzada(front.road) and step>=2.75:
+		for d in [2.55,2.15,1.65]:
+			var cut := _district_cut(poly,front,float(d))
+			if cut.is_empty(): continue
+			lower = cut
+			portal_depth = float(d)
+			break
+	if not _extrude(lower,0.0,step,base_mat,tile): return false
+	if not _extrude(poly,step,h,concrete,tile): return false
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,0,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,0,poly[(e+1)%poly.size()].y)
+		var width := a.distance_to(b)
+		if width<.80: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var angle := atan2(n.x,n.z)
+		var bay_count := maxi(1,ceili(width/4.2))
+		var bay := width/float(bay_count)
+		for floor in range(1,levels):
+			var y := (float(floor)+.55)*step
+			# Horizontal window ribbons are the dominant Tejas motif.
+			for j in range(bay_count):
+				var p := a+t*(float(j)+.5)*bay
+				var w := bay*(.85 if variant!=2 else .69)
+				var hit := _district_wall_point(poly,p,t,n,w*.5,0.0)
+				if hit.is_empty(): continue
+				var at: Vector3 = hit.p
+				_cube(at+n*.055+Vector3.UP*y,Vector3(w,step*.39,.13),glass_alt if posmod(floor+j,7)==0 else glass,angle)
+				if w>1.35:
+					_cube(at+n*.13+Vector3.UP*y,Vector3(.075,step*.39,.08),band,angle)
+			if width>=2.0:
+				_cube(mid+n*.10+Vector3.UP*(float(floor)*step+.13),Vector3(width-.10,.22,.20),band,angle)
+		# Separate ground-floor entrances from apartment window ribbons.
+		for j in range(bay_count):
+			var p := a+t*(float(j)+.5)*bay
+			var w := minf(bay*.68,2.4)
+			var hit := _district_wall_point(lower,p,t,n,w*.5,0.0)
+			if hit.is_empty(): continue
+			var at: Vector3 = hit.p
+			_cube(at+n*.04+Vector3.UP*(step*.48),Vector3(w,step*.70,.10),glass,angle)
+			_cube(at+n*.10+Vector3.UP*(step*.48),Vector3(.09,step*.70,.08),band,angle)
+	if portal_depth>0.0:
+		var a: Vector3 = front.a
+		var b: Vector3 = front.b
+		var n: Vector3 = front.normal
+		var t := (b-a).normalized()
+		var length := a.distance_to(b)
+		var columns := maxi(2,roundi(length/3.7)+1)
+		for j in range(columns):
+			var p := a+t*(.45+(length-.90)*float(j)/float(columns-1))-n*.40
+			if _district_inside(poly,p,t,n,.28,.28):
+				_cube(p+Vector3.UP*step*.5,Vector3(.48,step,.48),concrete,atan2(n.x,n.z),true)
+		var strip := street_geometry.rect(a-n*portal_depth*.5,b-n*portal_depth*.5,portal_depth-.04)
+		for piece in Geometry2D.intersect_polygons(strip,poly):
+			_draw_street_polygon(piece,.072,band,"tower_portal")
+	var known: Array = geographic_by_building.get(id,[])
+	if not front.is_empty():
+		var used: Array = []
+		for place in known:
+			_geo_facade(place,front,portal_depth>0.0,portal_depth,lower,used)
+	mapped_buildings += 1
+	height_sources[source] = int(height_sources.get(source,0))+1
+	kept_footprints.append(fp)
+	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":source,"name":String(fp.tags.get("name","Edificio")),"protected":not known.is_empty(),"front":front,"district_profile":"tower","tower_levels":levels}
+	return true
+
 func _district_estimated_side_height(id: String) -> float:
 	var bucket := posmod(("side-levels-v3:"+id).hash(),100)
 	return 3.35 if bucket<35 else (6.55 if bucket<75 else 9.75)
@@ -3582,6 +3682,9 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			base_color = Color(paint)
 		# Phase 2: dress only ordinary, unedited residential footprints near the playable district.
 		var residential_kind := String(tags.get("building","yes"))
+		var tower_levels := _district_tower_levels(tags,h,height_source)
+		if tower_levels>10 and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not _district_home_reserved(poly,district_home_points):
+			if _district_tower(fp,tile,h,height_source,tower_levels,front): continue
 		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
 		var manual_levels := clampi(int(edit.get("architecture_levels",0)),0,12)
 		var other_edits := edit.duplicate()
