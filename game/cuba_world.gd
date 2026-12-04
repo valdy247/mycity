@@ -1890,6 +1890,8 @@ func _plan_integrated_shops() -> void:
 			site.merge({"counter":c+basis*Vector3(0,.11,.55),"clerk":c+basis*Vector3(0,.11,-1.25)},true)
 			commerce_sites.append(site)
 		print("MyCity local integrado: ",site.name," | OSM ",site.building_id," | ",geography.coordinate_text(site.mid))
+	service_count = integrated_shops.size()
+	print("MyCity comercio integrado: ",service_count,"/",specs.size()," locales asignados a huellas OSM.")
 
 func _render_integrated_shop(fp: Dictionary,site: Dictionary,h: float,height_source: String,tile: Vector2i) -> bool:
 	var poly: PackedVector2Array = fp.poly
@@ -1906,10 +1908,10 @@ func _render_integrated_shop(fp: Dictionary,site: Dictionary,h: float,height_sou
 	var paint := _mat("integrated_shop_"+String(site.id),site.color)
 	var desk := _mat("integrated_shop_counter",Color("#776b57"))
 	var floor_mat := _mat("integrated_shop_floor",Color("#aaa498"))
-	var ceiling := minf(h,3.1)
+	var ceiling := minf(h-.18,3.1)
 	if not _extrude(lower,0.0,ceiling,wall,tile): return false
-	if h>ceiling+.01:
-		if not _extrude(poly,ceiling,h,wall,tile): return false
+	# Even single-storey shops retain a continuous roof across the room.
+	if not _extrude(poly,ceiling,h,wall,tile): return false
 	# Floor and lintel are inside the original footprint; the clipped
 	# polygon supplies the room side and back walls and collision.
 	_local_cube(c,basis,Vector3(0,.05,0),Vector3(8.65,.10,8.9),floor_mat,true)
@@ -1929,7 +1931,6 @@ func _render_integrated_shop(fp: Dictionary,site: Dictionary,h: float,height_sou
 				_local_cube(c,basis,Vector3(float(x),.72,2.0),Vector3(.88,.10,.88),desk,true)
 				_local_cube(c,basis,Vector3(float(x),.34,2.0),Vector3(.14,.68,.14),trim,true)
 	# Keep the rest of the street elevation and upper floors inhabited.
-	var holes: Array = []
 	for face in _street_facing_walls(poly):
 		if _same_wall(face,front): continue
 		_detail_front(face,h,idx,false,false,false,0.0,lower,true)
