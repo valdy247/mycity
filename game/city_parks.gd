@@ -610,6 +610,8 @@ func build() -> void:
 		var planted: Array[Vector2] = []
 		var rect: Rect2 = world.street_geometry.bounds(poly)
 		var target := clampi(roundi(area(poly)/(240.0 if neglected else (85.0 if normal else 110.0))),2,MAX_TREES)
+		# Satellite crown data supersedes random park trees when available.
+		if is_instance_valid(world.pilar_vegetation) and world.pilar_vegetation.has_satellite(): target = 0
 		for i in range(target*8):
 			if planted.size()>=target: break
 			var point := Vector2(rng.randf_range(rect.position.x,rect.end.x),rng.randf_range(rect.position.y,rect.end.y))
