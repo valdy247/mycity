@@ -43,7 +43,7 @@ func _cell(p: Vector3) -> Vector2i:
 func _clear(p: Vector3,radius: float) -> bool:
 	if absf(p.x)>1240.0 or absf(p.z)>1240.0: return false
 	var margin := clampf(radius*.34,.65,1.65)
-	var shape := city.street_geometry.rect(p-Vector3.FORWARD*margin,p+Vector3.FORWARD*margin,margin*2.0)
+	var shape: PackedVector2Array = city.street_geometry.rect(p-Vector3.FORWARD*margin,p+Vector3.FORWARD*margin,margin*2.0)
 	if not city.street_geometry.clear(shape) or city._stadium_reserved(shape) or city.real_facades.reserved(shape): return false
 	if not city.market_reservation.is_empty() and not Geometry2D.intersect_polygons(shape,city.market_reservation).is_empty(): return false
 	for fp in city.geography.footprints_near(p,margin+3.0):
@@ -128,7 +128,7 @@ func _osm_trees() -> void:
 				if k=="height" and v.is_valid_float(): height = clampf(float(v),2.5,22.0)
 		elif parser.get_node_type()==XMLParser.NODE_ELEMENT_END and parser.get_node_name()=="node":
 			if active and tree:
-				var q := city.street_geometry.rect(point-Vector3.FORWARD*.4,point+Vector3.FORWARD*.4,.8)
+				var q: PackedVector2Array = city.street_geometry.rect(point-Vector3.FORWARD*.4,point+Vector3.FORWARD*.4,.8)
 				if not city.parks.reserved(q): _plant(point,height,clampf(height*.38,1.5,5.5),hash(id))
 			active = false
 
@@ -154,7 +154,7 @@ func _fallback_pockets() -> void:
 			var gap: Dictionary = city._havana_gap(mid,n,String(id),near)
 			if float(gap.width)<6.0: continue
 			var p := mid+n*clampf(float(gap.width)*.50,3.0,6.0)
-			var shape := city.street_geometry.rect(p-Vector3.FORWARD,p+Vector3.FORWARD,2.0)
+			var shape: PackedVector2Array = city.street_geometry.rect(p-Vector3.FORWARD,p+Vector3.FORWARD,2.0)
 			if city.parks.reserved(shape): continue
 			var rng := RandomNumberGenerator.new()
 			rng.seed = seed_value
