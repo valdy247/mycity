@@ -3115,8 +3115,8 @@ func _district_step(q: Vector3,n: Vector3,width: float,angle: float,steps: int,i
 	var shape := street_geometry.rect(first,last,width+.12)
 	# Keep a clear metre to the carriageway, even at an oblique junction.
 	var safety := street_geometry.rect(first,last+n*1.0,width+.18)
-	for road in street_geometry.near(street_geometry.road_index,safety):
-		if not Geometry2D.intersect_polygons(safety,road.poly).is_empty(): return 0.0
+	for road_poly in street_geometry.near(street_geometry.road_index,safety):
+		if not Geometry2D.intersect_polygons(safety,road_poly).is_empty(): return 0.0
 	for other in geography.footprints_near(q,3.0):
 		if String(other.id)!=id and not Geometry2D.intersect_polygons(shape,other.poly).is_empty(): return 0.0
 	if _market_reserved(shape) or real_facades.reserved(shape): return 0.0
@@ -3206,8 +3206,9 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 					_cube(top_q+t*float(side)*w*.29+n*.10+Vector3.UP*y,Vector3(w*.34,wh*.94,.05),join,angle)
 	# Keep cornices short of shared corners; no detached roofs or billboard walls.
 	var top_mid: Vector3 = face.mid
-	if _wall_has_opening(upper,top_mid+n*(upper_offset+.045),n):
-		_cube(top_mid+n*(upper_offset+.055)+Vector3.UP*(h-.12),Vector3(length-.18,.19,.13),stone,angle)
+	var cornice := top_mid+n*(upper_offset+.045)
+	if _wall_has_opening(upper,cornice,n) and _wall_has_opening(upper,cornice-t*(length*.5-.12),n) and _wall_has_opening(upper,cornice+t*(length*.5-.12),n):
+		_cube(top_mid+n*(upper_offset+.055)+Vector3.UP*(h-.12),Vector3(length-.24,.19,.13),stone,angle)
 
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array) -> bool:
 	var id := String(fp.id)
@@ -3321,6 +3322,12 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 				var q := p-n*.78
 				if _district_inside(poly,q,t,n,.34,.30):
 					_cube(q+Vector3.UP*.11,Vector3(.62,.22,.48),rubble,angle+.22)
+				# Irregular surviving wall crest, supported by the rear mass.
+				var remnant := a+t*(float(j)+.5)*length/float(count)-n*(depth+.22)
+				var rw := minf(.72,length/float(count)*.27)
+				if posmod(seed_value+j,4)!=0 and _district_inside(lower,remnant,t,n,rw*.5,.17):
+					var rise := .22+float(posmod(seed_value+j*7,5))*.16
+					_cube(remnant+Vector3.UP*(h+rise*.5-.025),Vector3(rw,rise+.05,.30),wall,angle,true)
 	if style!="ruin":
 		for face in faces:
 			var primary := _same_wall(face,main)
