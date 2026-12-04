@@ -5525,6 +5525,7 @@ func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool
 		var q := p+n*offset
 		var door_width := minf(step*.58,1.5)
 		var ground_visible := lower.is_empty() or _wall_has_opening(lower,q,n)
+		if not ground_visible and skip_ground.is_empty(): continue
 		if not skip_ground.is_empty() and absf((p-Vector3(skip_ground.mid)).dot(t))<float(skip_ground.half)+step*.38:
 			ground_visible = false
 		if ground_visible:
