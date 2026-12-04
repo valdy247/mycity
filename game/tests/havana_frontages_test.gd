@@ -25,7 +25,10 @@ func _run() -> void:
 	var narrow := PackedVector2Array([Vector2(0,0),Vector2(10,0),Vector2(10,2),Vector2(0,2)])
 	_check(world._district_cut(narrow,face,2.35).is_empty(),"narrow footprint keeps its original solid building")
 	var concave := PackedVector2Array([Vector2(0,0),Vector2(10,0),Vector2(10,3),Vector2(4,3),Vector2(4,8),Vector2(0,8)])
-	_check(world._district_cut(concave,face,2.35).is_empty(),"concave parcel must not produce fictitious joined mass")
+	var concave_cut := world._district_cut(concave,face,2.35)
+	_check(not concave_cut.is_empty() and world._district_area(concave_cut)<world._district_area(concave),"connected concave parcel can support a safe setback")
+	var split := PackedVector2Array([Vector2(0,0),Vector2(10,0),Vector2(10,8),Vector2(7,8),Vector2(7,2),Vector2(3,2),Vector2(3,8),Vector2(0,8)])
+	_check(world._district_cut(split,face,2.35).is_empty(),"disconnected rear mass is rejected rather than joined by a fake wall")
 	_check(world._district_home_reserved(poly,[Vector3(5,0,4)]),"saved home inside parcel stays protected")
 	_check(not world._district_home_reserved(poly,[Vector3(40,0,40)]),"unrelated parcel can be transformed")
 	var counts := {"special":0,"columns":0,"ruin":0,"open":0}
@@ -36,7 +39,7 @@ func _run() -> void:
 		counts[profile] += 1
 		if not examples.has(profile): examples[profile] = id
 		_check(profile==world._district_profile(id),"stable profile by OSM identifier")
-	var expected := {"special":.10,"columns":.60,"ruin":.10,"open":.20}
+	var expected := {"special":.10,"columns":.75,"ruin":.10,"open":.05}
 	for profile in counts:
 		_check(absf(float(counts[profile])/10000.0-float(expected[profile]))<.03,"target distribution "+String(profile))
 	# Run the actual mapped-building generation for each feasible style.
@@ -47,6 +50,10 @@ func _run() -> void:
 		var record: Dictionary = world.editable_buildings.get(id,{})
 		_check(record.get("district_profile","")==profile,"correct realized profile "+String(profile))
 		_check(record.get("poly",PackedVector2Array())==poly,"preserve canonical footprint "+String(profile))
+		if profile!="ruin":
+			_check(float(record.height)>=4.0,"estimated calzada height no longer defaults to 3.25m")
+	_check(world._district_calzada({"name":"Calzada del Cerro","aliases":[],"driveable":true}),"Cerro remains a calzada")
+	_check(world._district_calzada({"name":"Máximo Gómez","aliases":[],"driveable":true}),"Maximo Gomez remains a calzada")
 	var side_face: Dictionary = face.duplicate(true)
 	side_face.road = {"name":"Calle local","aliases":[],"driveable":true,"kind":"residential"}
 	var side_fp := {"id":"local_side","poly":poly,"center":Vector3(5,0,4),"tags":{}}
