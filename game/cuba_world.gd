@@ -218,7 +218,6 @@ func setup(builder: Builder) -> void:
 	parks.build()
 	park_sites = parks.sites
 	park_walkways = parks.walkways
-	pilar_vegetation.build()
 	_make_signal_visuals()
 	# Finish street infrastructure during the initial city load, before any
 	# arrival gameplay. The rental exit must never be a second loading phase.
@@ -227,6 +226,8 @@ func setup(builder: Builder) -> void:
 	_flush_city_boxes()
 	_flush_monte_columns()
 	_flush_footprints()
+	# Vegetation queries must see the complete structural collision world.
+	pilar_vegetation.build()
 	print("MyCity carga (ms): calles=",street_ms-start_ms,", edificios=",frontage_ms-street_ms,", mallas=",Time.get_ticks_msec()-frontage_ms)
 	print("Pilar-Atarés: ",slots.size()," generated facade lots, ",service_count," game services, ",residents.size()," citizens; ",mapped_buildings," OSM building footprints; ",plaque_count," corner plaques.")
 	# Real-world source attribution is visible in HUD via main.gd.
