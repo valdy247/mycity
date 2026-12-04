@@ -3281,7 +3281,7 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 						var p := Vector3(main.a)+t*(.55+(front_length-1.1)*float(j)/float(count))-n*.43
 						if _district_inside(poly,p,t,n,.32,.32): supports += 1
 					feasible = supports>=2 or (supports==1 and front_length<4.0)
-				feasible = feasible and float(supports)/float(count+1)>=.67
+					feasible = feasible and float(supports)/float(count+1)>=.67
 				if not feasible: continue
 				lower = candidate
 				depth = float(candidate_depth)
