@@ -379,6 +379,10 @@ func open_game_menu() -> void:
 	if is_instance_valid(game_menu) and not touch_blocked(): game_menu.open_menu(false)
 
 func recover_checkpoint() -> void:
+	if free_flight:
+		flight_return_requested = true
+		flight_exit_requested = true
+		return
 	if taxi_riding: taxi_reset_requested = true
 	elif bus_riding: bus_reset_requested = true
 	else: reset_requested = true
@@ -1001,6 +1005,7 @@ func _can_start_free_flight() -> bool:
 	if not gameplay_input() or touch_blocked() or home_exit_loading or driving or taxi_riding or bus_riding: return false
 	if not is_instance_valid(player_shape) or player_shape.disabled: return false
 	if arrival_story!=null and arrival_story.active(): return false
+	if business!=null and business.first_story!=null and business.first_story.handshake_active(): return false
 	if garage!=null and (garage.inside or garage.riding or garage.dining_seated or not garage.bath_mode.is_empty()): return false
 	if carlos_mission!=null and carlos_mission.inside: return false
 	if daniel_mission!=null and (daniel_mission.inside or daniel_mission.night.locked()): return false
@@ -1122,7 +1127,8 @@ func _input(event: InputEvent) -> void:
 			_start_free_flight()
 			get_viewport().set_input_as_handled()
 			return
-	if free_flight and not touch_blocked():
+	if free_flight and touch_blocked(): return
+	if free_flight:
 		if event is InputEventMouseMotion and gameplay_input():
 			yaw -= event.relative.x*.003
 			pitch = clampf(pitch-event.relative.y*.003,-1.55,1.55)
