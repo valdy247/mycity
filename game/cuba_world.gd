@@ -3144,6 +3144,32 @@ func _district_step(q: Vector3,n: Vector3,width: float,angle: float,steps: int,i
 		_cube(first+n*.135+Vector3.UP*.225,Vector3(width+.12,.15,.27),concrete,angle)
 	return .15*float(steps)
 
+# Find the actual wall at each bay after a polygon setback. A stepped
+# frontage must not lose all its ground-floor doors just because its
+# rear wall is not at the same depth as the first street-facing edge.
+func _district_wall_point(poly: PackedVector2Array,p: Vector3,t: Vector3,n: Vector3,half_width: float,expected: float) -> Dictionary:
+	var q := p+n*(expected+.045)
+	if _wall_has_opening(poly,q,n) and _wall_has_opening(poly,q-t*half_width,n) and _wall_has_opening(poly,q+t*half_width,n):
+		return {"p":q}
+	var origin := Vector2(p.x,p.z)
+	var normal2 := Vector2(n.x,n.z)
+	var best := INF
+	var result: Dictionary = {}
+	for i in range(poly.size()):
+		var a := poly[i]
+		var b := poly[(i+1)%poly.size()]
+		var axis := (b-a).normalized()
+		if absf(axis.dot(Vector2(t.x,t.z)))<.96: continue
+		var hit: Variant = Geometry2D.segment_intersects_segment(origin+normal2*.16,origin-normal2*3.2,a,b)
+		if hit==null: continue
+		var at := Vector3(hit.x,0,hit.y)+n*.045
+		if not _wall_has_opening(poly,at,n) or not _wall_has_opening(poly,at-t*half_width,n) or not _wall_has_opening(poly,at+t*half_width,n): continue
+		var distance := p.distance_squared_to(at)
+		if distance<best:
+			best = distance
+			result = {"p":at}
+	return result
+
 func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVector2Array,h: float,ground_offset: float,upper_offset: float,ceiling: float,seed_value: int,id: String,covered: bool) -> void:
 	var a: Vector3 = face.a
 	var b: Vector3 = face.b
@@ -3167,7 +3193,9 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 		var kind := posmod(s,joinery.size())
 		var join := _mat("district_joinery_"+str(kind),Color(joinery[kind]))
 		var window_only := i>0 and posmod(s,4)==0
-		if door_h>1.85 and _wall_has_opening(ground,q,n) and _wall_has_opening(ground,q-t*w*.5,n) and _wall_has_opening(ground,q+t*w*.5,n):
+		var ground_bay := _district_wall_point(ground,p,t,n,w*.5,ground_offset)
+		if not ground_bay.is_empty(): q = ground_bay.p
+		if door_h>1.85 and not ground_bay.is_empty():
 			if window_only:
 				_cube(q+Vector3.UP*1.65,Vector3(w,1.15,.08),dark,angle)
 				_cube(q+n*.07+Vector3.UP*1.65,Vector3(.07,1.15,.07),join,angle)
@@ -3203,8 +3231,9 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 		var floors := clampi(roundi(remaining/3.1),0,24)
 		if remaining<2.25 or floors==0: continue
 		var fh := remaining/float(floors)
-		var top_q := p+n*(upper_offset+.045)
-		if not _wall_has_opening(upper,top_q,n) or not _wall_has_opening(upper,top_q-t*w*.5,n) or not _wall_has_opening(upper,top_q+t*w*.5,n): continue
+		var upper_bay := _district_wall_point(upper,p,t,n,w*.5,upper_offset)
+		if upper_bay.is_empty(): continue
+		var top_q: Vector3 = upper_bay.p
 		for level in range(floors):
 			var y := ceiling+(float(level)+.5)*fh
 			var wh := minf(1.85,fh*.63)
@@ -3310,7 +3339,7 @@ func _district_ruin_shell(poly: PackedVector2Array,h: float,seed_value: int) -> 
 				_cube(q+Vector3.UP*(rh*.5),Vector3(.38+float(k)*.08,rh,.33),stone if k!=1 else exposed,angle+float(posmod(s+k,7))*.18)
 	# No continuous roof is placed on a collapsed shell.
 
-func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array) -> bool:
+func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array,manual_levels: int = 0) -> bool:
 	var id := String(fp.id)
 	var poly: PackedVector2Array = fp.poly
 	if poly.size()<3 or Geometry2D.triangulate_polygon(poly).is_empty(): return false
@@ -3328,6 +3357,14 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 	# historic 2–3 floor rhythm, including tall ground-floor arcades.
 	if not main.is_empty() and height_source=="estimated":
 		h = _district_estimated_calzada_height(id)
+		var frontage_length := Vector3(main.a).distance_to(Vector3(main.b))
+		# Long apartment blocks on Monte should not become low blank walls.
+		if frontage_length>=24.0: h = maxf(h,10.55)
+		elif frontage_length>=12.0: h = maxf(h,7.35)
+	if manual_levels>0:
+		h = 3.8+float(manual_levels-1)*3.25
+		height_source = "manual"
+		if not main.is_empty(): style = "columns"
 	var lower := poly
 	var upper := poly
 	var depth := 0.0
@@ -3536,7 +3573,10 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		# Phase 2: dress only ordinary, unedited residential footprints near the playable district.
 		var residential_kind := String(tags.get("building","yes"))
 		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
-		var ordinary := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","detached","semidetached_house","commercial","retail"]
+		var manual_levels := clampi(int(edit.get("architecture_levels",0)),0,12)
+		var other_edits := edit.duplicate()
+		other_edits.erase("architecture_levels")
+		var ordinary := not market and not preserve_home and other_edits.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","detached","semidetached_house","commercial","retail"]
 		if ordinary and not _district_home_reserved(poly,district_home_points):
 			var district_faces: Array = faces if not faces.is_empty() else _street_facing_walls(poly)
 			if not monte_front.is_empty():
@@ -3556,12 +3596,20 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 					var fallback := front.duplicate()
 					fallback["score"] = 15.0
 					district_faces.append(fallback)
-			if _district_build(fp,tile,h,height_source,district_faces):
+			if _district_build(fp,tile,h,height_source,district_faces,manual_levels):
 				continue
 		# Ordinary mapped shops retain their signs and service logic, but
 		# unknown heights on the main avenue follow the same rhythm.
 		if not market and not preserve_home and edit.is_empty() and not _district_home_reserved(poly,district_home_points) and not real_facades.selected.has(String(fp.id)) and height_source=="estimated" and not front.is_empty() and _district_calzada(front.road) and residential_kind in ["yes","house","residential","apartments","terrace","commercial","retail"]:
 			h = _district_estimated_calzada_height(String(fp.id))
+			var frontage_length := Vector3(front.a).distance_to(Vector3(front.b))
+			if frontage_length>=24.0: h = maxf(h,10.55)
+			elif frontage_length>=12.0: h = maxf(h,7.35)
+		# Explicit editor correction applies only to non-landmark footprints;
+		# preserve all their other recorded paint and placement edits.
+		if manual_levels>0 and not market and not preserve_home and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not _district_home_reserved(poly,district_home_points):
+			h = 3.8+float(manual_levels-1)*3.25
+			height_source = "manual"
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
 		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
