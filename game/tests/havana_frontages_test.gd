@@ -1,0 +1,59 @@
+extends SceneTree
+# Synthetic frontage regression checks. No local OSM download required.
+const World = preload("res://cuba_world.gd")
+var failures := 0
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool,label: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL: ",label)
+
+func _run() -> void:
+	var world := World.new()
+	root.add_child(world)
+	world.set_process(false)
+	var poly := PackedVector2Array([Vector2(0,0),Vector2(10,0),Vector2(10,8),Vector2(0,8)])
+	var face := {"a":Vector3.ZERO,"b":Vector3(10,0,0),"mid":Vector3(5,0,0),"normal":Vector3(0,0,-1),"road":{"arcade_corridor":true},"score":0.0}
+	var cut := world._district_cut(poly,face,2.35)
+	_check(not cut.is_empty(),"valid rectangular lot supports a continuous setback")
+	_check(absf(world._district_area(cut)-56.5)<.05,"setback retains actual lot outline and rear mass")
+	_check(world._district_inside(poly,Vector3(5,0,.43),Vector3.RIGHT,Vector3(0,0,-1),.32,.32),"column base fits inside mapped parcel")
+	_check(not world._district_inside(poly,Vector3(5,0,.05),Vector3.RIGHT,Vector3(0,0,-1),.32,.32),"column crossing the frontage is rejected")
+	var narrow := PackedVector2Array([Vector2(0,0),Vector2(10,0),Vector2(10,2),Vector2(0,2)])
+	_check(world._district_cut(narrow,face,2.35).is_empty(),"narrow footprint keeps its original solid building")
+	var concave := PackedVector2Array([Vector2(0,0),Vector2(10,0),Vector2(10,3),Vector2(4,3),Vector2(4,8),Vector2(0,8)])
+	_check(world._district_cut(concave,face,2.35).is_empty(),"concave parcel must not produce fictitious joined mass")
+	_check(world._district_home_reserved(poly,[Vector3(5,0,4)]),"saved home inside parcel stays protected")
+	_check(not world._district_home_reserved(poly,[Vector3(40,0,40)]),"unrelated parcel can be transformed")
+	var counts := {"special":0,"columns":0,"ruin":0,"open":0}
+	var examples: Dictionary = {}
+	for i in range(10000):
+		var id := str(i*1327+127)
+		var profile := world._district_profile(id)
+		counts[profile] += 1
+		if not examples.has(profile): examples[profile] = id
+		_check(profile==world._district_profile(id),"stable profile by OSM identifier")
+	var expected := {"special":.10,"columns":.60,"ruin":.10,"open":.20}
+	for profile in counts:
+		_check(absf(float(counts[profile])/10000.0-float(expected[profile]))<.03,"target distribution "+String(profile))
+	# Run the actual mapped-building generation for each feasible style.
+	for profile in examples:
+		var id := String(examples[profile])
+		var fp := {"id":id,"poly":poly,"center":Vector3(5,0,4),"tags":{}}
+		_check(world._district_build(fp,Vector2i.ZERO,7.0,"estimated",[face]),"generate "+String(profile))
+		var record: Dictionary = world.editable_buildings.get(id,{})
+		_check(record.get("district_profile","")==profile,"correct realized profile "+String(profile))
+		_check(record.get("poly",PackedVector2Array())==poly,"preserve canonical footprint "+String(profile))
+	var side_face: Dictionary = face.duplicate(true)
+	side_face.road = {"name":"Calle local","aliases":[],"driveable":true,"kind":"residential"}
+	var side_fp := {"id":"local_side","poly":poly,"center":Vector3(5,0,4),"tags":{}}
+	var walkway_count := world.monte_walkways.size()
+	_check(world._district_build(side_fp,Vector2i.ZERO,6.0,"estimated",[side_face]),"generate residential side street")
+	_check(world.editable_buildings.get("local_side",{}).get("district_profile","")=="residential","side street has no portal")
+	_check(world.monte_walkways.size()==walkway_count,"residential street adds no arcade walkway")
+	world.free()
+	print("MyCity frontage V2: ", "PASS" if failures==0 else "FAIL", " | failures=",failures," | target sample=",counts)
+	quit(0 if failures==0 else 1)
