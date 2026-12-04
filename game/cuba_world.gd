@@ -1811,30 +1811,37 @@ func _shop_room_candidate(fp: Dictionary,face: Dictionary) -> Dictionary:
 	var a: Vector3 = face.a
 	var b: Vector3 = face.b
 	var n: Vector3 = face.normal
-	var t := (b-a).normalized()
 	var length := a.distance_to(b)
 	if length<9.5: return {}
 	var poly: PackedVector2Array = fp.poly
-	for fraction in [.5,.35,.65,.25,.75]:
-		var mid := a.lerp(b,float(fraction))
-		if mid.distance_to(a)<4.65 or mid.distance_to(b)<4.65: continue
-		var center := mid-n*4.5
-		var room := street_geometry.rect(mid-n*.08,mid-n*8.92,8.65)
-		var area := 0.0
-		for piece in Geometry2D.intersect_polygons(room,poly): area += Parks.area(piece)
-		if area<Parks.area(room)-.035: continue
-		var cut := street_geometry.rect(mid+n*.35,mid-n*9.0,8.8)
-		var parts := Geometry2D.clip_polygons(poly,cut)
-		if parts.size()!=1 or parts[0].size()<3 or Geometry2D.triangulate_polygon(parts[0]).is_empty(): continue
-		var approach := street_geometry.rect(mid+n*.04,mid+n*.85,2.5)
-		var blocked := false
-		for other in geography.footprints_near(mid,12.0):
-			if String(other.id)==String(fp.id): continue
-			if not Geometry2D.intersect_polygons(cut,other.poly).is_empty() or not Geometry2D.intersect_polygons(approach,other.poly).is_empty():
-				blocked = true
-				break
-		if blocked: continue
-		return {"center":center,"face":face,"lower":parts[0],"room":room,"mid":mid,"basis":Basis(Vector3.UP,atan2(n.x,n.z))}
+	# Preserve the historic covered walkway where the parcel supports it.
+	# The room and its storefront must sit behind that walkway, not in front.
+	var depths: Array[float] = [2.35,1.95,0.0] if _arcade_edge(face.road) else [0.0]
+	for depth in depths:
+		var ground := poly if depth==0.0 else _district_cut(poly,face,depth)
+		if ground.is_empty(): continue
+		for fraction in [.5,.35,.65,.25,.75]:
+			var facade_mid := a.lerp(b,float(fraction))
+			if facade_mid.distance_to(a)<4.65 or facade_mid.distance_to(b)<4.65: continue
+			var mid := facade_mid-n*depth
+			var center := mid-n*4.5
+			# Leave actual surrounding masonry on every side, including the rear.
+			var room := street_geometry.rect(mid-n*.08,mid-n*9.18,9.08)
+			var area := 0.0
+			for piece in Geometry2D.intersect_polygons(room,ground): area += Parks.area(piece)
+			if area<Parks.area(room)-.035: continue
+			var cut := street_geometry.rect(mid+n*.35,mid-n*9.0,8.8)
+			var parts := Geometry2D.clip_polygons(ground,cut)
+			if parts.size()!=1 or parts[0].size()<3 or Geometry2D.triangulate_polygon(parts[0]).is_empty(): continue
+			var approach := street_geometry.rect(mid+n*.04,facade_mid+n*.85,2.8)
+			var blocked := false
+			for other in geography.footprints_near(facade_mid,15.0):
+				if String(other.id)==String(fp.id): continue
+				if not Geometry2D.intersect_polygons(cut,other.poly).is_empty() or not Geometry2D.intersect_polygons(approach,other.poly).is_empty():
+					blocked = true
+					break
+			if blocked: continue
+			return {"center":center,"face":face,"lower":parts[0],"room":room,"mid":mid,"facade_mid":facade_mid,"portal_depth":depth,"basis":Basis(Vector3.UP,atan2(n.x,n.z))}
 	return {}
 
 func _plan_integrated_shops() -> void:
@@ -1909,7 +1916,7 @@ func _plan_integrated_shops() -> void:
 		var c: Vector3 = site.center
 		var basis: Basis = site.basis
 		var edge: Dictionary = site.face.road
-		var road := Geometry3D.get_closest_point_to_segment(Vector3(site.mid),edge.a,edge.b)
+		var road := Geometry3D.get_closest_point_to_segment(Vector3(site.facade_mid),edge.a,edge.b)
 		site.merge({"road":road,"edge":edge,"door":c+basis*Vector3(0,0,4.45),"entrance":c+basis*Vector3(0,.11,4.12)},true)
 		integrated_shops[String(site.building_id)] = site
 		if String(spec.kind)=="factory":
@@ -1933,56 +1940,95 @@ func _render_integrated_shop(fp: Dictionary,site: Dictionary,h: float,height_sou
 	var n: Vector3 = front.normal
 	var angle := atan2(n.x,n.z)
 	var kind := String(site.kind)
-	var idx := posmod(String(fp.id).hash(),7)
-	var wall := _mat("mapped_wall_integrated_"+str(idx),_monte_color(idx))
-	var trim := _mat("integrated_shop_trim",Color("#bfb7a6"))
-	var paint := _mat("integrated_shop_"+String(site.id),site.color)
+	var id := String(fp.id)
+	var idx := posmod(id.hash(),7)
+	var seed_value := posmod(("district-architecture:"+id).hash(),997)
+	var condition := _district_condition(id)
+	var paint_color := _district_condition_paint(_district_palette(seed_value),condition)
+	var wall := _mat("mapped_wall_district_"+str(posmod(seed_value,20))+"_"+str(condition),paint_color)
+	wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var trim := _mat("facade_trim",Color("#bcb3a0"))
+	var paint := _mat("integrated_shop_joinery_"+String(site.id),site.color)
 	var desk := _mat("integrated_shop_counter",Color("#776b57"))
 	var floor_mat := _mat("integrated_shop_floor",Color("#aaa498"))
-	var ceiling := minf(h-.18,3.1)
+	var glass := _mat("integrated_shop_glass",Color("#344b51"))
+	var iron := _mat("integrated_shop_iron",Color("#464b45"))
+	var portal_depth := float(site.portal_depth)
+	var portal := portal_depth>0.0
+	var monte := _arcade_edge(front.road)
+	# Match the same ordinary district height policy rather than generating
+	# a separate low shop block and placing an unrelated tower on top.
+	if height_source=="estimated":
+		h = _district_estimated_calzada_height(id) if _district_calzada(front.road) else _district_estimated_side_height(id)
+		if _district_calzada(front.road):
+			var frontage_length := Vector3(front.a).distance_to(Vector3(front.b))
+			if frontage_length>=24.0: h = maxf(h,10.55)
+			elif frontage_length>=12.0: h = maxf(h,7.35)
+	var ceiling := minf(h-.18,3.65 if portal else 3.10)
 	if not _extrude(lower,0.0,ceiling,wall,tile): return false
-	# Even single-storey shops retain a continuous roof across the room.
 	if not _extrude(poly,ceiling,h,wall,tile): return false
-	# Floor and lintel are inside the original footprint; the clipped
-	# polygon supplies the room side and back walls and collision.
+	# Real room in the ground-floor polygon; the original roof and upper
+	# footprint remain continuous. Rebuild only the missing frontage strip
+	# with masonry matching the rest of the building.
 	_local_cube(c,basis,Vector3(0,.05,0),Vector3(8.65,.10,8.9),floor_mat,true)
+	var opening := 3.10 if kind=="parts" or kind=="factory" else 1.65
+	var door_height := minf(2.50,ceiling-.38)
+	var side_width := (8.8-opening)*.5
+	var side_center := (8.8+opening)*.25
+	var window_width := minf(1.62,side_width-.50)
+	var window_bottom := .88
+	var window_top := minf(2.18,door_height-.10)
 	for side in [-1.0,1.0]:
-		_local_cube(c,basis,Vector3(float(side)*3.65,1.25,4.35),Vector3(1.35,2.5,.18),paint,true)
-	_local_cube(c,basis,Vector3(0,ceiling-.24,4.35),Vector3(8.60,.48,.20),trim,true)
-	_label(String(site.name),c+basis*Vector3(0,ceiling-.24,4.47),minf(.009,6.0/maxf(1.0,float(String(site.name).length())*22.0)),angle,Color("#35423e"))
+		var x := float(side)*side_center
+		# Two masonry jambs and a sill/lintel surround a normal display
+		# window. No freestanding shop facade, no 9 m open hangar.
+		var pier := (side_width-window_width)*.5
+		for edge_side in [-1.0,1.0]:
+			_local_cube(c,basis,Vector3(x+float(edge_side)*(window_width+pier)*.5,ceiling*.5,4.37),Vector3(pier+.008,ceiling,.26),wall,true)
+		_local_cube(c,basis,Vector3(x,window_bottom*.5,4.37),Vector3(window_width,window_bottom,.26),wall,true)
+		_local_cube(c,basis,Vector3(x,(ceiling+window_top)*.5,4.37),Vector3(window_width,ceiling-window_top,.26),wall,true)
+		_local_cube(c,basis,Vector3(x,(window_top+window_bottom)*.5,4.37),Vector3(window_width,window_top-window_bottom,.075),glass,true)
+		for dx in [-window_width*.5,0.0,window_width*.5]:
+			_local_cube(c,basis,Vector3(x+float(dx),(window_top+window_bottom)*.5,4.43),Vector3(.055,window_top-window_bottom,.10),paint)
+		_local_cube(c,basis,Vector3(x,window_bottom,4.43),Vector3(window_width+.10,.09,.12),trim)
+		_local_cube(c,basis,Vector3(x,window_top,4.43),Vector3(window_width+.10,.09,.12),trim)
+	# Structural lintel above the open, walkable door.
+	_local_cube(c,basis,Vector3(0,(ceiling+door_height)*.5,4.37),Vector3(opening,ceiling-door_height,.26),wall,true)
+	for side in [-1.0,1.0]:
+		_local_cube(c,basis,Vector3(float(side)*(opening*.5-.045),door_height*.5,4.43),Vector3(.09,door_height,.12),paint)
+	_local_cube(c,basis,Vector3(0,door_height-.045,4.43),Vector3(opening,.09,.12),paint)
+	if kind=="parts" or kind=="factory":
+		# Rolled-up metal shutter remains above the clear opening.
+		_local_cube(c,basis,Vector3(0,door_height+.09,4.37),Vector3(opening,.16,.14),iron)
+	var sign_width := minf(3.8,opening+.50)
+	var sign_y := minf(ceiling-.16,door_height+.22)
+	_local_cube(c,basis,Vector3(0,sign_y,4.49),Vector3(sign_width,.27,.045),paint)
+	var sign := _label(String(site.name),c+basis*Vector3(0,sign_y,4.525),minf(.007,sign_width/maxf(1.0,float(String(site.name).length())*22.0)),angle,Color("#fff2d8"))
+	sign.outline_size = 0
 	if kind=="factory":
 		_local_cube(c,basis,Vector3(-1.6,.56,1.58),Vector3(2.5,1.02,.78),desk,true)
 		_local_cube(c,basis,Vector3(1.55,.43,1.60),Vector3(2.0,.78,.80),paint,true)
 	elif kind=="parts":
 		_local_cube(c,basis,Vector3(0,.51,.2),Vector3(3.2,1.02,.75),desk,true)
+		for x in [-2.8,2.8]:
+			for y in [.45,1.0,1.55]:
+				_local_cube(c,basis,Vector3(float(x),float(y),-3.95),Vector3(2.0,.065,.40),iron)
 	else:
 		_local_cube(c,basis,Vector3(0,.52,-.15),Vector3(3.25,1.04,.68),desk,true)
 		if kind=="cafe":
 			for x in [-2.8,2.8]:
 				_local_cube(c,basis,Vector3(float(x),.72,2.0),Vector3(.88,.10,.88),desk,true)
 				_local_cube(c,basis,Vector3(float(x),.34,2.0),Vector3(.14,.68,.14),trim,true)
-	# Keep the rest of the street elevation and upper floors inhabited.
+	# Use the ordinary facade renderer for all residential bays and upper
+	# floors, skipping ground-floor decoration only in the commercial room.
+	var skip := {"mid":site.facade_mid,"half":4.55}
+	_detail_front(front,h,idx,portal,false,monte,portal_depth,lower,true,skip)
+	if portal: _monte_portal(front,poly,portal_depth,ceiling,idx,paint_color)
 	for face in _street_facing_walls(poly):
 		if _same_wall(face,front): continue
 		_detail_front(face,h,idx,false,false,false,0.0,lower,true)
-	var a: Vector3 = front.a
-	var b: Vector3 = front.b
-	var t := (b-a).normalized()
-	var count := maxi(1,roundi(a.distance_to(b)/2.9))
-	var step := a.distance_to(b)/float(count)
-	var mid: Vector3 = site.mid
-	for i in range(count):
-		var q := a+t*(float(i)+.5)*step
-		if absf((q-mid).dot(t))>5.1:
-			_cube(q+n*.05+Vector3.UP*1.35,Vector3(minf(1.2,step*.55),2.5,.08),paint,angle)
-			_register_npc_door(q+n*.10,n,"home",minf(1.2,step*.55))
-		for level in range(1,ceili(h/3.1)):
-			var y := float(level)*3.1+1.45
-			if y+.85>h: continue
-			_cube(q+n*.07+Vector3.UP*y,Vector3(minf(1.25,step*.65),1.7,.10),_mat("integrated_upper_window",Color("#405252")),angle)
-			_cube(q+n*.14+Vector3.UP*(y-.90),Vector3(1.48,.14,.30),trim,angle)
-	_register_npc_door(Vector3(site.mid)+n*.08,n,"shop",3.5)
-	editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(site.name),"protected":true,"front":front,"gameplay_tenant":true}
+	_register_npc_door(Vector3(site.mid)+n*.08,n,"shop",opening-.18)
+	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(site.name),"protected":true,"front":front,"gameplay_tenant":true}
 	mapped_buildings += 1
 	kept_footprints.append(fp)
 	height_sources[height_source] = int(height_sources.get(height_source,0))+1
@@ -5459,7 +5505,7 @@ func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceili
 	_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling-.03),Vector3(length,.22,.27),trim,angle)
 	_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling+.18),Vector3(length,.14,.21),trim,angle)
 
-func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool,monte: bool = false,portal_depth: float = 2.25,lower: PackedVector2Array = PackedVector2Array(),local_dressing: bool = false) -> void:
+func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool,monte: bool = false,portal_depth: float = 2.25,lower: PackedVector2Array = PackedVector2Array(),local_dressing: bool = false, skip_ground: Dictionary = {}) -> void:
 	var a: Vector3 = front.a
 	var b: Vector3 = front.b
 	var n: Vector3 = front.normal
@@ -5478,24 +5524,27 @@ func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool
 		var p := a+t*(float(i)+.5)*step
 		var q := p+n*offset
 		var door_width := minf(step*.58,1.5)
-		if not lower.is_empty() and not _wall_has_opening(lower,q,n): continue
-		_cube(q+Vector3.UP*1.38,Vector3(door_width,2.50,.065),door_mat,angle)
-		if not market:
-			_register_npc_door(q+n*.04,n,"home",door_width)
-		_cube(q+Vector3.UP*2.71,Vector3(minf(step*.74,1.85),.17,.12),stone,angle)
-		if local_dressing and h>=2.90 and door_width>=.85:
-			# Keep the original door and NPC entry. Add only thin decorative panels.
-			_havana_door_detail(q,t,n,door_width,angle,idx,i,door_mat,iron)
-		if monte:
-			var opening := minf(step*.58,1.5)
-			for side in [-1.0,1.0]:
-				_cube(q+t*float(side)*(opening*.5+.065)+n*.07+Vector3.UP*1.37,Vector3(.13,2.55,.14),stone,angle)
-			_cube(q+n*.07+Vector3.UP*.15,Vector3(opening+.20,.16,.16),stone,angle)
-		if portal and not monte:
-			var col := a+t*(float(i)+.12)*step+n*.04
-			_cube(col+Vector3.UP*1.65,Vector3(.34,3.30,.34),stone,angle,true)
-			_cube(col+Vector3.UP*.17,Vector3(.52,.32,.52),stone,angle)
-			_cube(col+Vector3.UP*3.20,Vector3(.52,.22,.52),stone,angle)
+		var ground_visible := lower.is_empty() or _wall_has_opening(lower,q,n)
+		if not skip_ground.is_empty() and absf((p-Vector3(skip_ground.mid)).dot(t))<float(skip_ground.half)+step*.38:
+			ground_visible = false
+		if ground_visible:
+			_cube(q+Vector3.UP*1.38,Vector3(door_width,2.50,.065),door_mat,angle)
+			if not market:
+				_register_npc_door(q+n*.04,n,"home",door_width)
+			_cube(q+Vector3.UP*2.71,Vector3(minf(step*.74,1.85),.17,.12),stone,angle)
+			if local_dressing and h>=2.90 and door_width>=.85:
+				# Keep the original door and NPC entry. Add only thin decorative panels.
+				_havana_door_detail(q,t,n,door_width,angle,idx,i,door_mat,iron)
+			if monte:
+				var opening := minf(step*.58,1.5)
+				for side in [-1.0,1.0]:
+					_cube(q+t*float(side)*(opening*.5+.065)+n*.07+Vector3.UP*1.37,Vector3(.13,2.55,.14),stone,angle)
+				_cube(q+n*.07+Vector3.UP*.15,Vector3(opening+.20,.16,.16),stone,angle)
+			if portal and not monte:
+				var col := a+t*(float(i)+.12)*step+n*.04
+				_cube(col+Vector3.UP*1.65,Vector3(.34,3.30,.34),stone,angle,true)
+				_cube(col+Vector3.UP*.17,Vector3(.52,.32,.52),stone,angle)
+				_cube(col+Vector3.UP*3.20,Vector3(.52,.22,.52),stone,angle)
 		var floors := clampi(roundi(h/3.25),1,32)
 		var floor_height := h/float(floors)
 		for level in range(1,floors):
@@ -5533,7 +5582,7 @@ func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool
 				for bar in [-.28,0.0,.28]:
 					_cube(p+t*w*float(bar)+n*.16+Vector3.UP*y,Vector3(.035,1.70,.045),iron,angle)
 				_cube(p+n*.17+Vector3.UP*y,Vector3(w*.82,.045,.05),iron,angle)
-		if not market:
+		if not market and ground_visible:
 			var wear_seed := posmod(idx*13+i*7,11)
 			var wear_x := minf(step*.22,.62)*(1.0 if wear_seed%2==0 else -1.0)
 			var worn := q+t*wear_x+Vector3.UP*(.32+float(wear_seed%4)*.32)
