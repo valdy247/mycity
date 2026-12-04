@@ -169,7 +169,7 @@ func setup(builder: Builder) -> void:
 	road_ground.collision_layer = 2
 	road_ground.collision_mask = 0
 	add_child(road_ground)
-	_visual_box(road_ground,Vector3(0,-.25,0),Vector3(2520,.50,2520),_mat("urban_ground",Color("#aaa394")))
+	_visual_box(road_ground,Vector3(0,-.25,0),Vector3(2520,.50,2520),havana_textures.material(_mat("urban_ground",Color("#8d8c83")),"courtyard_concrete"))
 	_shape(road_ground,Vector3(0,-.25,0),Vector3(2520,.50,2520))
 	_load_inventory()
 	texture_anchor = geography.project(23.12230,-82.36677)
@@ -300,6 +300,8 @@ func _textured(base: StandardMaterial3D,at: Vector3) -> StandardMaterial3D:
 			kind = "tile"
 		elif k in ["home_wood_cuba","old_door","facade_door","alborada_blue","public_wood"] or k.begins_with("district_joinery_") and not k.ends_with("_3") and not k.ends_with("_6"):
 			kind = "wood"
+		elif k.begins_with("courtyard_") or k.ends_with("_cement") or k=="urban_ground":
+			kind = "courtyard_concrete"
 		elif k in ["old_sidewalk","old_stone","facade_trim","home_trim","market_trim"]:
 			kind = "stone"
 		break
@@ -495,7 +497,7 @@ func _district_sidewalk_details() -> void:
 
 func _make_osm_streets() -> void:
 	var asphalt := _mat("asphalt_cuba",Color("#555653"))
-	var concrete := _mat("old_sidewalk",Color("#a39c89"))
+	var concrete := _mat("old_sidewalk",Color("#93918a"))
 	var stripe := _mat("faded_line",Color("#b3a67d"))
 	if prebuilt_street_surfaces.has("road") and prebuilt_street_surfaces.has("sidewalk"):
 		for poly in prebuilt_street_surfaces.road:
@@ -2804,7 +2806,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-inhabited-v6b",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-courtyards-v7",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -4061,16 +4063,16 @@ func _havana_gap_clear(shape: PackedVector2Array,p: Vector3,radius: float) -> bo
 # Keep the centre of the passage open; wider courts get more domestic objects.
 func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictionary,s: int,id: String) -> void:
 	var width := float(gap.width)
-	if String(gap.id).is_empty() or width<1.65 or step<1.75: return
+	if width<1.65 or step<1.75: return
 	var depth := minf(width*.38,1.15)
 	var floor_shape := street_geometry.rect(p+n*.12,p+n*depth,step*.88)
 	if not _havana_gap_clear(floor_shape,p,step+depth+2.0): return
 	# Use the whole space where its opposing edge is clear; otherwise keep
 	# the safe wall strip. One uniform floor height preserves pedestrian access.
 	var full_floor := street_geometry.rect(p+n*.12,p+n*(width-.12),step*.90)
-	if id.naturalnocasecmp_to(String(gap.id))<0 and _havana_gap_clear(full_floor,p,step+width+2.0): floor_shape = full_floor
+	if not String(gap.id).is_empty() and id.naturalnocasecmp_to(String(gap.id))<0 and _havana_gap_clear(full_floor,p,step+width+2.0): floor_shape = full_floor
 	var kind := "pasillo" if width<2.6 else ("pasaje" if width<5.0 else "solar")
-	var cement := _mat("havana_"+kind+"_cement",Color("#9e998a") if kind=="pasillo" else Color("#aaa293"))
+	var cement := _mat("havana_"+kind+"_cement",Color("#93918a") if kind=="pasillo" else Color("#8c8b82"))
 	_draw_street_polygon(floor_shape,.024 if id.naturalnocasecmp_to(String(gap.id))<0 else .026,cement,"havana_gap_"+kind)
 	var angle := atan2(n.x,n.z)
 	var damp := _mat("havana_gap_damp",Color("#77776b"))
@@ -4105,6 +4107,103 @@ func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictiona
 
 # Join only selected, already very close ordinary buildings. The small
 # ground-floor infill touches both walls; it never consumes a walkable solar.
+# Larger spaces cannot rely on the 12 m opposing-wall ray. Sample
+# actual residential boundaries for wider paved yards and keep a generous
+# unobstructed strip in front of existing doors and routes to the street.
+func _havana_courtyard_details() -> int:
+	var occupied: Dictionary = {}
+	var count := 0
+	var concrete := _mat("courtyard_repair",Color("#85847b"))
+	var darker := _mat("courtyard_damp_repair",Color("#686c63"))
+	var iron := _mat("yard_drain_iron",Color("#4c514b"))
+	var plaster := _mat("mapped_wall_yard_partition",Color("#979184"))
+	var roof := _mat("yard_corrugated",Color("#747a75"))
+	var door := _mat("yard_wood_door",Color("#6c5346"))
+	var water := _mat("yard_water_tank",Color("#435e64"))
+	var rim := _mat("yard_tank_rim",Color("#35454a"))
+	var pot := _mat("yard_planter",Color("#8c6e55"))
+	var leaf := _mat("yard_leaves",Color("#526b43"))
+	var trash := _mat("yard_small_debris",Color("#a8a293"))
+	for key in editable_buildings:
+		var id := String(key)
+		var record: Dictionary = editable_buildings[key]
+		if bool(record.get("protected",false)) or map_edits.has(id): continue
+		if String(record.get("district_profile","")) in ["ruin","tower"]: continue
+		var poly: PackedVector2Array = record.poly
+		var faces := _havana_inner_faces(poly,_street_facing_walls(poly))
+		for face in faces:
+			var a: Vector3 = face.a
+			var b: Vector3 = face.b
+			var n: Vector3 = face.normal
+			var length := a.distance_to(b)
+			if length<4.0: continue
+			var t := (b-a).normalized()
+			var bays := clampi(floori(length/5.0),1,12)
+			for j in range(bays):
+				var p := a+t*(float(j)+.5)*length/float(bays)
+				var near: Array = geography.footprints_near(p,16.0)
+				var gap := _havana_gap(p,n,id,near)
+				if float(gap.width)<5.5: continue
+				var at := p+n*minf(float(gap.width)*.48,5.2)
+				var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
+				if occupied.has(cell): continue
+				var shape := street_geometry.rect(at-n*1.55,at+n*1.55,3.1)
+				if not _havana_gap_clear(shape,at,12.0): continue
+				# Also reject yards directly against a street or sidewalk.
+				var entrance_clearance := street_geometry.rect(at-n*2.2,at+n*2.2,4.4)
+				if not _havana_gap_clear(entrance_clearance,at,12.0): continue
+				var seed_value := posmod(hash(id+":"+str(cell)),997)
+				var angle := atan2(n.x,n.z)
+				occupied[cell] = true
+				count += 1
+				# Thin, visual-only slabs and irregular repairs: no new steps
+				# in walking routes and no collision above the existing ground.
+				_cube(at+Vector3.UP*.008,Vector3(2.70,.016,2.15),concrete,angle)
+				_cube(at+t*.46-n*.31+Vector3.UP*.019,Vector3(.85,.008,.48),darker,angle+.11,false,true)
+				var drain := at-t*.62+n*.54
+				if seed_value%3==0:
+					_cube(drain+Vector3.UP*.024,Vector3(.34,.018,.40),iron,angle,false,true)
+					for k in range(5):
+						_cube(drain+t*(float(k)-2.0)*.057+Vector3.UP*.036,Vector3(.022,.009,.36),darker,angle,false,true)
+				# Keep the central route open. Domestic clusters occupy only
+				# one edge of the accepted patch, away from existing doorways.
+				var edge := at+t*(.88 if seed_value%2==0 else -.88)
+				if seed_value%4==0:
+					_cube(edge+Vector3.UP*.41,Vector3(.54,.82,.54),water,angle,true)
+					_cube(edge+Vector3.UP*.83,Vector3(.58,.06,.58),rim,angle)
+				elif seed_value%4==1:
+					_cube(edge+Vector3.UP*.17,Vector3(.36,.34,.36),pot,angle)
+					_cube(edge+Vector3.UP*.39,Vector3(.52,.32,.44),leaf,angle,false,true)
+				elif seed_value%4==2:
+					_cube(edge+Vector3.UP*.22,Vector3(.70,.13,.31),door,angle)
+					for side in [-1.0,1.0]:
+						_cube(edge+t*.25*float(side)+Vector3.UP*.09,Vector3(.10,.18,.27),iron,angle)
+				for k in range(3):
+					var litter := edge+t*(float(k)-1.0)*.20+n*.48
+					_cube(litter+Vector3.UP*.028,Vector3(.09+float(k)*.025,.028,.12),trash,angle+float(k)*.37,false,true)
+				# A few very wide courts have an improvised utility room.
+				# Require a separate oversized clearance envelope and leave
+				# at least 2 m to the parent facade. Never fill a narrow passage.
+				if float(gap.width)<10.0 or length<8.0 or seed_value%7!=0: continue
+				var hut := p+n*6.0+t*1.9
+				var hut_cell := Vector2i(floori(hut.x/4.0),floori(hut.z/4.0))
+				if occupied.has(hut_cell): continue
+				var safe := street_geometry.rect(hut-n*2.7,hut+n*2.7,5.4)
+				if not _havana_gap_clear(safe,hut,12.0): continue
+				# Keep any earlier cluster or secondary room outside its envelope.
+				var conflict := false
+				for dx in range(-1,2):
+					for dz in range(-1,2):
+						var check_cell := hut_cell+Vector2i(dx,dz)
+						if occupied.has(check_cell) and check_cell!=cell: conflict = true
+				if conflict or hut.distance_to(edge)<2.0: continue
+				occupied[hut_cell] = true
+				_cube(hut+Vector3.UP*1.12,Vector3(2.0,2.24,1.65),plaster,angle,true)
+				_cube(hut+Vector3.UP*2.29,Vector3(2.18,.10,1.83),roof,angle)
+				_cube(hut-n*.84+Vector3.UP*.97,Vector3(.70,1.94,.045),door,angle)
+				_cube(hut-n*.87+t*.24+Vector3.UP*.94,Vector3(.045,.07,.045),iron,angle)
+	return count
+
 func _havana_join_close_buildings() -> int:
 	var joined := 0
 	var pairs: Dictionary = {}
@@ -4579,14 +4678,15 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				var z: float = -portal_depth+.07 if portal else .08
 				_label(name_value.to_upper(),m+n*z+Vector3.UP*2.85,.010,atan2(n.x,n.z),Color("#f5ead0"))
 	var joined := _havana_join_close_buildings()
-	print("MyCity V6: edificios unidos por medianeras nuevas: ",joined)
+	var courtyards := _havana_courtyard_details()
+	print("MyCity V7: medianeras nuevas: ",joined," | zonas de patio ambientadas: ",courtyards)
 	var district_counts: Dictionary = {}
 	for record in editable_buildings.values():
 		if record.has("district_profile"):
 			var key := String(record.district_profile)
 			district_counts[key] = int(district_counts.get(key,0))+1
 	_district_audit_rhythm()
-	print("MyCity fachadas V6 (interiores habitados): ",district_counts)
+	print("MyCity fachadas V7 (solares y patios): ",district_counts)
 	print("MyCity QA arquitectura: ",district_quality)
 	for warning_text in district_quality_examples: print("MyCity QA: ",warning_text)
 	if not market_drawn:
