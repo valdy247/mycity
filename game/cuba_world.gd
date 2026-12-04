@@ -446,6 +446,53 @@ func _line(a: Vector3,b: Vector3,width: float,height: float,y: float,mat: Standa
 	var p := (a+b)*.5+Vector3.UP*y
 	_cube(p,Vector3(width,height,v.length()+.15),mat,atan2(v.x,v.z))
 
+# Surface-only sidewalk repairs: preserve walkable height and road layout.
+func _district_sidewalk_details() -> void:
+	var cement := _mat("district_walk_repair",Color("#b1ab9e"))
+	var old := _mat("district_walk_old",Color("#908b80"))
+	var iron := _mat("district_drain_cover",Color("#64645e"))
+	var seam := _mat("district_walk_seam",Color("#817b70"))
+	for edge in geography.roads:
+		if not bool(edge.driveable): continue
+		var a: Vector3 = edge.a
+		var b: Vector3 = edge.b
+		var length := a.distance_to(b)
+		if length<12.0: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var count := floori(length/12.0)
+		for side in [-1.0,1.0]:
+			var out := n*float(side)
+			for j in range(count):
+				var p := a+t*(float(j)+.5)*length/float(count)+out*(float(edge.width)*.5+.70)
+				var shape := street_geometry.rect(p-t*.37,p+t*.37,.66)
+				var valid := false
+				# The candidate must be entirely inside one mapped sidewalk.
+				for walk in street_geometry.near(street_geometry.protected_index,shape):
+					var fits := true
+					for corner in shape:
+						if not Geometry2D.is_point_in_polygon(corner,walk): fits = false
+					if fits: valid = true
+				if not valid: continue
+				var blocked := false
+				for road in street_geometry.near(street_geometry.road_index,shape):
+					if not Geometry2D.intersect_polygons(shape,road).is_empty(): blocked = true
+				for fp in geography.footprints_near(p,2.0):
+					if not Geometry2D.intersect_polygons(shape,fp.poly).is_empty(): blocked = true
+				if blocked: continue
+				var s := posmod((str(edge.a_id)+":"+str(edge.b_id)+":"+str(j)+":"+str(side)).hash(),12)
+				var angle := atan2(n.x,n.z)
+				if s==0:
+					_cube(p+Vector3.UP*.064,Vector3(.35,.006,.30),iron,angle,false,true)
+					for k in range(4):
+						_cube(p+t*(float(k)-1.5)*.07+Vector3.UP*.069,Vector3(.025,.004,.24),seam,angle,false,true)
+				elif s<6:
+					_cube(p+Vector3.UP*.064,Vector3(.72,.006,.58),cement if s%2==0 else old,angle,false,true)
+					_cube(p+t*.32+Vector3.UP*.069,Vector3(.014,.004,.56),seam,angle,false,true)
+				else:
+					_cube(p+Vector3.UP*.064,Vector3(.014,.006,.58),seam,angle,false,true)
+				district_quality.sidewalk_repairs += 1
+
 func _make_osm_streets() -> void:
 	var asphalt := _mat("asphalt_cuba",Color("#555653"))
 	var concrete := _mat("old_sidewalk",Color("#a39c89"))
@@ -462,6 +509,7 @@ func _make_osm_streets() -> void:
 		for poly in street_geometry.sidewalks:
 			_draw_unique_street_polygon(poly,.061,concrete,"sidewalk")
 	street_surface_index.clear()
+	_district_sidewalk_details()
 	for edge in geography.roads:
 		var a: Vector3 = edge.a
 		var b: Vector3 = edge.b
@@ -2756,7 +2804,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-depth-v5b",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-depth-v5c",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -2983,6 +3031,11 @@ func _compiled_restore(snapshot: Dictionary) -> bool:
 	geographic_rendered = data.rendered
 	incident_services = data.services
 	height_sources = data.heights
+	var cached_qa: Dictionary = data.get("district_quality",{})
+	var sidewalk_count: int = district_quality.sidewalk_repairs
+	district_quality.merge(cached_qa,true)
+	district_quality.sidewalk_repairs = sidewalk_count
+	print("MyCity QA arquitectura (caché): ",district_quality)
 	npc_doorways = data.npc_doors
 	monte_walkways = data.walkways
 	kept_footprints = kept
@@ -3055,7 +3108,7 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 		return
 	var kept: Array = []
 	for fp in kept_footprints: kept.append(String(fp.id))
-	var data := {"materials":compiled_materials,"details":details,"editable":editable_buildings,"rendered":geographic_rendered,"services":incident_services,"heights":height_sources,"npc_doors":npc_doorways,"walkways":monte_walkways,"kept":kept,"landmark_sites":real_facade_sites,"mapped":mapped_buildings,"market_drawn":market_drawn}
+	var data := {"materials":compiled_materials,"details":details,"editable":editable_buildings,"rendered":geographic_rendered,"services":incident_services,"heights":height_sources,"npc_doors":npc_doorways,"walkways":monte_walkways,"kept":kept,"landmark_sites":real_facade_sites,"mapped":mapped_buildings,"market_drawn":market_drawn,"district_quality":district_quality}
 	var save_started := Time.get_ticks_msec()
 	var written := CompiledCache.write(key,packed,data)
 	print("MyCity caché escena compilada: ", "guardada" if written else "no disponible"," · ",Time.get_ticks_msec()-save_started," ms")
@@ -3543,7 +3596,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 		var door_h := minf(2.85 if family in ["colonial","republican","deco"] else 2.45,ceiling-.25)
 		var kind := posmod(s,joinery.size())
 		var join := _mat("district_joinery_"+str(kind),Color(joinery[kind]))
-		var window_only := i>0 and posmod(s,4)==0
+		var window_only := i>0 and posmod(s,4)==0 and not bool(face.get("corner",false))
 		var ground_bay := _district_wall_point(ground,p,t,n,w*.5,ground_offset)
 		if ground_bay.is_empty() and w>.75:
 			w *= .70
@@ -3618,7 +3671,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 			_cube(inset+Vector3.UP*y,Vector3(w,wh,.08),_district_lit_glass() if posmod(s+level,13)==0 else dark,angle)
 			_cube(inset+n*.065+Vector3.UP*y,Vector3(.055,wh,.075),join,angle)
 			_district_joinery(inset,t,n,y,w,wh,s+level,family,join,stone,iron,true)
-			var balcony := (posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
+			var balcony := (bool(face.get("corner",false)) or posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
 			if balcony and w+.35<step and _district_projection_clear(top_q,n,w+.30,.52):
 				_district_balcony(top_q,t,n,y-wh*.5,w,s+level,family,stone,iron)
 			elif posmod(s+level,9)==0 and level<4:
@@ -3873,13 +3926,57 @@ func _district_complete_faces(poly: PackedVector2Array,faces: Array) -> Array:
 			candidate["score"] = float(old.get("score",12.0))+1.0
 			result.append(candidate)
 			break
+		if not exists and not result.has(candidate):
+			# Chamfered or curved corners are represented by actual short
+			# polygon edges connecting two different street fronts.
+			var neighbours: Array = []
+			for old in faces:
+				var oa: Vector3 = old.a
+				var ob: Vector3 = old.b
+				var distance := minf(minf(a.distance_to(oa),a.distance_to(ob)),minf(b.distance_to(oa),b.distance_to(ob)))
+				if distance<.24: neighbours.append(old)
+			if neighbours.size()>=2:
+				var f0: Dictionary = neighbours[0]
+				var f1: Dictionary = neighbours[1]
+				var n0: Vector3 = f0.normal
+				var n1: Vector3 = f1.normal
+				if absf(n0.dot(n1))<.85 and n.dot(n0)>.15 and n.dot(n1)>.15 and _wall_has_opening(poly,mid+n*.045,n):
+					candidate["road"] = f0.road
+					candidate["score"] = maxf(float(f0.get("score",12.0)),float(f1.get("score",12.0)))+2.0
+					candidate["corner"] = true
+					result.append(candidate)
+					district_quality.corner_faces += 1
 	return result
+
+func _district_audit_footprint(fp: Dictionary) -> void:
+	var poly: PackedVector2Array = fp.poly
+	var id := String(fp.id)
+	var center: Vector3 = fp.center
+	var bounds := street_geometry.bounds(poly)
+	for road in street_geometry.near(street_geometry.road_index,poly):
+		var overlap := 0.0
+		for piece in Geometry2D.intersect_polygons(poly,road):
+			overlap += _district_area(piece)
+		if overlap>.60:
+			district_quality.road_overlap += 1
+			if district_quality_examples.size()<40: district_quality_examples.append(id+" | huella OSM sobre calzada")
+			break
+	for other in geography.footprints_near(center,bounds.size.length()*.65+4.0):
+		if String(other.id)<=id: continue
+		var overlap := 0.0
+		for piece in Geometry2D.intersect_polygons(poly,other.poly):
+			overlap += _district_area(piece)
+		if overlap>.60:
+			district_quality.parcel_overlap += 1
+			if district_quality_examples.size()<40: district_quality_examples.append(id+" / "+String(other.id)+" | huellas OSM superpuestas")
+			break
 
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array,manual_levels: int = 0) -> bool:
 	var id := String(fp.id)
 	var poly: PackedVector2Array = fp.poly
 	if poly.size()<3 or Geometry2D.triangulate_polygon(poly).is_empty(): return false
 	var seed_value := posmod(("district-architecture:"+id).hash(),997)
+	_district_audit_footprint(fp)
 	var condition := _district_condition(id)
 	var paint := _district_condition_paint(_district_palette(seed_value),condition)
 	var wall := _mat("mapped_wall_district_"+str(posmod(seed_value,20))+"_"+str(condition),paint)
