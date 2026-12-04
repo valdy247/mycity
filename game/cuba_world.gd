@@ -68,6 +68,7 @@ var van_angle := 0.0
 var home_edge: Dictionary = {}
 var food_factory: Dictionary = {}
 var commerce_sites: Array = []
+var integrated_shops: Dictionary = {}
 var garage_home_site: Dictionary = {}
 var parts_sites: Array = []
 # Walkable portal centre lines and frontage destinations for Monte life.
@@ -1569,24 +1570,9 @@ func _make_frontages() -> void:
 	home_gps_status = "Vivienda personalizada retirada · Monte en reconstrucción"
 	_prepare_geographic_places()
 	real_facades.bind_geographic_places()
-	_place_geographic_shops(proposals)
-	_reserve_food_factory(proposals)
-	# Keep special interiors from the prototype in small unrecorded lots.
-	proposals.sort_custom(func(a,b): return a.center.distance_squared_to(public_anchor)<b.center.distance_squared_to(public_anchor))
-	for lot in proposals:
-		while service_count<service_names.size() and _geographic_service_exists(service_names[service_count]):
-			service_count += 1
-		if service_count>=service_names.size():
-			break
-		if lot.center.distance_to(public_anchor)<35.0 or lot.center.length()>1000.0:
-			continue
-		if not _lot_clear(lot.center,lot.front,lot.edge) or _overlaps_footprint(lot):
-			continue
-		_add_lot(lot)
-		_facade(lot,slots.size(),service_names[service_count])
-		service_count += 1
-	_reserve_commerce(proposals)
-	_reserve_garage_sites(proposals)
+	# Unmatched geographic POIs remain unrendered rather than inventing a building.
+	# All fictional gameplay premises now rent a room in a mapped footprint.
+	_plan_integrated_shops()
 	# OSM footprints are authoritative. Unmapped land stays open: do not
 	# invent houses between buildings or fill the avenue with fake blocks.
 	_load_or_compile_buildings(legacy_anchor)
@@ -1786,6 +1772,189 @@ func _reachable_food_nodes(start: String,reverse: bool = false) -> Dictionary:
 				visited[dest] = true
 				pending.append(dest)
 	return visited
+
+# Gameplay businesses are fictional tenants, not surveyed real addresses.
+# Select existing unnamed building footprints and carve a genuine room out
+# of their ground-floor polygon. Upper floors retain the complete OSM outline.
+func _shop_room_candidate(fp: Dictionary,face: Dictionary) -> Dictionary:
+	var a: Vector3 = face.a
+	var b: Vector3 = face.b
+	var n: Vector3 = face.normal
+	var t := (b-a).normalized()
+	var length := a.distance_to(b)
+	if length<9.5: return {}
+	var poly: PackedVector2Array = fp.poly
+	for fraction in [.5,.35,.65,.25,.75]:
+		var mid := a.lerp(b,float(fraction))
+		if mid.distance_to(a)<4.65 or mid.distance_to(b)<4.65: continue
+		var center := mid-n*4.5
+		var room := street_geometry.rect(mid-n*.08,mid-n*8.92,8.65)
+		var area := 0.0
+		for piece in Geometry2D.intersect_polygons(room,poly): area += Parks.area(piece)
+		if area<Parks.area(room)-.035: continue
+		var cut := street_geometry.rect(mid+n*.35,mid-n*9.0,8.8)
+		var parts := Geometry2D.clip_polygons(poly,cut)
+		if parts.size()!=1 or parts[0].size()<3 or Geometry2D.triangulate_polygon(parts[0]).is_empty(): continue
+		var approach := street_geometry.rect(mid+n*.04,mid+n*.85,2.5)
+		var blocked := false
+		for other in geography.footprints_near(mid,12.0):
+			if String(other.id)==String(fp.id): continue
+			if not Geometry2D.intersect_polygons(cut,other.poly).is_empty() or not Geometry2D.intersect_polygons(approach,other.poly).is_empty():
+				blocked = true
+				break
+		if blocked: continue
+		return {"center":center,"face":face,"lower":parts[0],"room":room,"mid":mid,"basis":Basis(Vector3.UP,atan2(n.x,n.z))}
+	return {}
+
+func _plan_integrated_shops() -> void:
+	integrated_shops.clear()
+	commerce_sites.clear()
+	parts_sites.clear()
+	food_factory = {}
+	var specs := [
+		{"id":"food_factory","name":"MIPYME DE ALIMENTOS","kind":"factory","distance":280.0,"color":Color("#638795")},
+		{"id":"parts_taller","name":"TALLER DE ERNESTO","kind":"parts","distance":115.0,"color":Color("#718984")},
+		{"id":"parts_yoyi","name":"REPUESTOS YOYI","kind":"parts","distance":205.0,"color":Color("#a59167")},
+		{"id":"cafe_mimi","name":"CAFETERÍA MIMI","kind":"cafe","contact":"Maritza","owner":"Rafael","distance":65.0,"color":Color("#ae8a70")},
+		{"id":"mayorista_sol","name":"MIPYME EL SOL","kind":"wholesale","contact":"Ernesto","owner":"Ernesto","distance":125.0,"color":Color("#698f85")},
+		{"id":"cafe_esquina","name":"CAFETERÍA LA ESQUINA","kind":"cafe","contact":"Yanelis","owner":"Omar","distance":175.0,"color":Color("#7c819c")},
+		{"id":"mayorista_union","name":"MIPYME LA UNIÓN","kind":"wholesale","contact":"Lidia","owner":"Lidia","distance":225.0,"color":Color("#9b8063")}
+	]
+	var home_pin := geography.project(23.1223007,-82.3668138)
+	var reachable: Dictionary = {}
+	var return_reachable: Dictionary = {}
+	if not home_edge.is_empty():
+		reachable = _reachable_food_nodes(String(home_edge.a_id))
+		return_reachable = _reachable_food_nodes(String(home_edge.a_id),true)
+	var photo := _photo_home_target(home_pin)
+	var neighbors := _photo_neighbor_targets(photo,String(photo.get("id","")))
+	var candidates: Array = []
+	for fp in geography.footprints_near(home_spawn,900.0):
+		var id := String(fp.id)
+		var tags: Dictionary = fp.tags
+		var poly: PackedVector2Array = fp.poly
+		var c: Vector3 = fp.center
+		if c.distance_to(home_pin)<38.0 or c.distance_to(home_spawn)<25.0 or c.distance_to(home_spawn)>850.0: continue
+		if _market_reserved(poly) or real_facades.selected.has(id) or real_facades.reserved(poly) or map_edits.has(id) or geographic_by_building.has(id) or neighbors.has(id) or id==String(photo.get("id","")): continue
+		if tags.has("name") or tags.has("amenity") or tags.has("shop") or tags.has("office") or tags.has("historic"): continue
+		if not String(tags.get("building","yes")) in ["yes","house","residential","apartments","terrace","commercial","retail","industrial","warehouse"]: continue
+		var measurement := _building_height(fp)
+		var height := float(measurement.metres)
+		if height<3.0 or height>19.0: continue
+		if Parks.area(poly)<95.0: continue
+		var faces := _street_facing_walls(poly)
+		for face in faces:
+			var edge: Dictionary = face.road
+			if not bool(edge.driveable) or float(edge.width)<4.2: continue
+			if not reachable.is_empty() and (not reachable.has(String(edge.a_id)) or not reachable.has(String(edge.b_id)) or not return_reachable.has(String(edge.a_id)) or not return_reachable.has(String(edge.b_id))): continue
+			var room := _shop_room_candidate(fp,face)
+			if room.is_empty(): continue
+			room["building_id"] = id
+			room["height"] = height
+			room["distance"] = home_spawn.distance_to(Vector3(room.center))
+			candidates.append(room)
+			break
+	for spec in specs:
+		var best := INF
+		var chosen: Dictionary = {}
+		for item in candidates:
+			if integrated_shops.has(String(item.building_id)): continue
+			var distance := float(item.distance)
+			var score := absf(distance-float(spec.distance))
+			var edge: Dictionary = item.face.road
+			if _is_monte_edge(edge): score -= 24.0
+			if String(spec.kind)=="factory" and float(edge.width)<5.6: score += 80.0
+			var center: Vector3 = item.center
+			for other in integrated_shops.values():
+				if center.distance_to(Vector3(other.center))<25.0: score += 100.0
+			if score<best:
+				best = score
+				chosen = item
+		if chosen.is_empty():
+			push_warning("MyCity comercio sin huella compatible: "+String(spec.name))
+			continue
+		var site: Dictionary = spec.duplicate()
+		site.merge(chosen,true)
+		var c: Vector3 = site.center
+		var basis: Basis = site.basis
+		var edge: Dictionary = site.face.road
+		var road := Geometry3D.get_closest_point_to_segment(Vector3(site.mid),edge.a,edge.b)
+		site.merge({"road":road,"edge":edge,"door":c+basis*Vector3(0,0,4.45),"entrance":c+basis*Vector3(0,.11,4.12)},true)
+		integrated_shops[String(site.building_id)] = site
+		if String(spec.kind)=="factory":
+			site.merge({"counter":c+basis*Vector3(-1.6,.96,2.95),"pickup":c+basis*Vector3(1.55,.96,2.95)},true)
+			food_factory = site
+		elif String(spec.kind)=="parts":
+			parts_sites.append(site)
+		else:
+			site.merge({"counter":c+basis*Vector3(0,.11,.55),"clerk":c+basis*Vector3(0,.11,-1.25)},true)
+			commerce_sites.append(site)
+		print("MyCity local integrado: ",site.name," | OSM ",site.building_id," | ",geography.coordinate_text(site.mid))
+
+func _render_integrated_shop(fp: Dictionary,site: Dictionary,h: float,height_source: String,tile: Vector2i) -> bool:
+	var poly: PackedVector2Array = fp.poly
+	var lower: PackedVector2Array = site.lower
+	var front: Dictionary = site.face
+	var c: Vector3 = site.center
+	var basis: Basis = site.basis
+	var n: Vector3 = front.normal
+	var angle := atan2(n.x,n.z)
+	var kind := String(site.kind)
+	var idx := posmod(String(fp.id).hash(),7)
+	var wall := _mat("mapped_wall_integrated_"+str(idx),_monte_color(idx))
+	var trim := _mat("integrated_shop_trim",Color("#bfb7a6"))
+	var paint := _mat("integrated_shop_"+String(site.id),site.color)
+	var desk := _mat("integrated_shop_counter",Color("#776b57"))
+	var floor_mat := _mat("integrated_shop_floor",Color("#aaa498"))
+	var ceiling := minf(h,3.1)
+	if not _extrude(lower,0.0,ceiling,wall,tile): return false
+	if h>ceiling+.01:
+		if not _extrude(poly,ceiling,h,wall,tile): return false
+	# Floor and lintel are inside the original footprint; the clipped
+	# polygon supplies the room side and back walls and collision.
+	_local_cube(c,basis,Vector3(0,.05,0),Vector3(8.65,.10,8.9),floor_mat,true)
+	for side in [-1.0,1.0]:
+		_local_cube(c,basis,Vector3(float(side)*3.65,1.25,4.35),Vector3(1.35,2.5,.18),paint,true)
+	_local_cube(c,basis,Vector3(0,ceiling-.24,4.35),Vector3(8.60,.48,.20),trim,true)
+	_label(String(site.name),c+basis*Vector3(0,ceiling-.24,4.47),minf(.009,6.0/maxf(1.0,float(String(site.name).length())*22.0)),angle,Color("#35423e"))
+	if kind=="factory":
+		_local_cube(c,basis,Vector3(-1.6,.56,1.58),Vector3(2.5,1.02,.78),desk,true)
+		_local_cube(c,basis,Vector3(1.55,.43,1.60),Vector3(2.0,.78,.80),paint,true)
+	elif kind=="parts":
+		_local_cube(c,basis,Vector3(0,.51,.2),Vector3(3.2,1.02,.75),desk,true)
+	else:
+		_local_cube(c,basis,Vector3(0,.52,-.15),Vector3(3.25,1.04,.68),desk,true)
+		if kind=="cafe":
+			for x in [-2.8,2.8]:
+				_local_cube(c,basis,Vector3(float(x),.72,2.0),Vector3(.88,.10,.88),desk,true)
+				_local_cube(c,basis,Vector3(float(x),.34,2.0),Vector3(.14,.68,.14),trim,true)
+	# Keep the rest of the street elevation and upper floors inhabited.
+	var holes: Array = []
+	for face in _street_facing_walls(poly):
+		if _same_wall(face,front): continue
+		_detail_front(face,h,idx,false,false,false,0.0,lower,true)
+	var a: Vector3 = front.a
+	var b: Vector3 = front.b
+	var t := (b-a).normalized()
+	var count := maxi(1,roundi(a.distance_to(b)/2.9))
+	var step := a.distance_to(b)/float(count)
+	var mid: Vector3 = site.mid
+	for i in range(count):
+		var q := a+t*(float(i)+.5)*step
+		if absf((q-mid).dot(t))>5.1:
+			_cube(q+n*.05+Vector3.UP*1.35,Vector3(minf(1.2,step*.55),2.5,.08),paint,angle)
+			_register_npc_door(q+n*.10,n,"home",minf(1.2,step*.55))
+		for level in range(1,ceili(h/3.1)):
+			var y := float(level)*3.1+1.45
+			if y+.85>h: continue
+			_cube(q+n*.07+Vector3.UP*y,Vector3(minf(1.25,step*.65),1.7,.10),_mat("integrated_upper_window",Color("#405252")),angle)
+			_cube(q+n*.14+Vector3.UP*(y-.90),Vector3(1.48,.14,.30),trim,angle)
+	_register_npc_door(Vector3(site.mid)+n*.08,n,"shop",3.5)
+	editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(site.name),"protected":true,"front":front,"gameplay_tenant":true}
+	mapped_buildings += 1
+	kept_footprints.append(fp)
+	height_sources[height_source] = int(height_sources.get(height_source,0))+1
+	return true
 
 func _reserve_food_factory(proposals: Array) -> void:
 	var home := home_spawn
@@ -2813,8 +2982,9 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-unified-v8",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-integrated-commerce-v9",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
+	inputs.append(integrated_shops)
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
 		if digest.is_empty(): return ""
@@ -4512,6 +4682,8 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if market and height_source=="estimated":
 			h = 10.0
 		var edit: Dictionary = map_edits.get(String(fp.id),{})
+		if integrated_shops.has(String(fp.id)):
+			if _render_integrated_shop(fp,integrated_shops[String(fp.id)],h,height_source,tile): continue
 		var photo_home := not photo_target.is_empty() and String(fp.id)==house_id and not market
 		var photo_neighbor: Dictionary = photo_neighbors.get(String(fp.id),{}) if not photo_home and not market and edit.is_empty() else {}
 		var photo_special := photo_home or not photo_neighbor.is_empty()
