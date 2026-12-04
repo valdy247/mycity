@@ -68,6 +68,11 @@ var context_requested := false
 var cuba_world: CubaWorld
 var first_person := false
 var free_flight := false
+var building_reports_enabled := true
+var building_report_requested := false
+var building_report_notice := ""
+var building_report_timer := 0.0
+const BUILDING_REPORT_DIR := "user://building_reports"
 var flight_exit_requested := false
 var flight_return_requested := false
 var flight_origin := Vector3.ZERO
@@ -1102,6 +1107,92 @@ func _tick_free_flight(delta: float) -> void:
 		hud_time = 0.0
 		_update_hud()
 
+# Left click inspection reports: the camera ray identifies the selected
+# rendered footprint, not the player's GPS. Reports never edit city geometry.
+func _can_report_building() -> bool:
+	if not building_reports_enabled or cuba_world==null or not is_instance_valid(play_camera): return false
+	if not gameplay_input() or touch_blocked() or driving or taxi_riding or bus_riding: return false
+	if arrival_story!=null and arrival_story.active(): return false
+	if garage!=null and (garage.inside or garage.riding): return false
+	if carlos_mission!=null and carlos_mission.inside: return false
+	if daniel_mission!=null and (daniel_mission.inside or daniel_mission.night.locked()): return false
+	if yordi_mission!=null and yordi_mission.robbery_active(): return false
+	if pilar_editor!=null and pilar_editor.active: return false
+	if builder!=null and builder.active: return false
+	if city_world!=null and city_world.inside_home: return false
+	if cuba_world.current_room>=0: return false
+	return true
+
+func _toggle_building_reports() -> void:
+	building_reports_enabled = not building_reports_enabled
+	building_report_notice = "Reportes: clic izquierdo activado" if building_reports_enabled else "Reportes: desactivados"
+	building_report_timer = 3.0
+	_update_hud()
+
+func _report_footprint_distance(poly: PackedVector2Array,p: Vector2) -> float:
+	if poly.size()<3: return INF
+	if Geometry2D.is_point_in_polygon(p,poly): return 0.0
+	var best := INF
+	for i in range(poly.size()):
+		best = minf(best,p.distance_to(Geometry2D.get_closest_point_to_segment(p,poly[i],poly[(i+1)%poly.size()])))
+	return best
+
+func _save_building_report() -> void:
+	if not _can_report_building(): return
+	var camera_at := play_camera.global_position
+	var direction := -play_camera.global_transform.basis.z.normalized()
+	var ray := PhysicsRayQueryParameters3D.create(camera_at,camera_at+direction*1800.0,1|GROUND_LAYER)
+	ray.exclude = [player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty():
+		building_report_notice = "Reporte: apunta a un edificio o al suelo."
+		building_report_timer = 4.0
+		return
+	var at: Vector3 = hit.position
+	var normal: Vector3 = hit.normal
+	var q := Vector2(at.x,at.z)
+	var inside := Vector2(at.x-normal.x*.18,at.z-normal.z*.18)
+	var best := INF
+	var picked_id := ""
+	var picked: Dictionary = {}
+	var candidates: Array = []
+	for fp in cuba_world.geography.footprints_near(at,5.0):
+		candidates.append(String(fp.id))
+	if cuba_world.editable_buildings.has("landmark_cuatro_caminos"):
+		candidates.append("landmark_cuatro_caminos")
+	for id in candidates:
+		if not cuba_world.editable_buildings.has(id): continue
+		var record: Dictionary = cuba_world.editable_buildings[id]
+		var poly: PackedVector2Array = record.poly
+		var distance := _report_footprint_distance(poly,q)
+		if distance>1.25 or at.y>float(record.get("height",0.0))+1.2: continue
+		# Flat pavement is not a building merely because a wall is nearby.
+		if normal.y>.65 and at.y<.25: continue
+		var score := distance+_report_footprint_distance(poly,inside)*.5
+		if Geometry2D.is_point_in_polygon(inside,poly): score -= .2
+		if score<best:
+			best = score
+			picked_id = id
+			picked = record
+	var gps: Dictionary = cuba_world.geography.unproject(at)
+	var report := {"type":"building" if not picked_id.is_empty() else "unidentified_surface","id":picked_id,"name":String(picked.get("name","Sin identificar")),"lat":gps.lat,"lon":gps.lon,"x_m":at.x,"y_m":at.y,"z_m":at.z,"camera":str(camera_at),"face_normal":str(normal),"height_m":picked.get("height",null),"architecture":picked.get("district_profile",""),"time":Time.get_datetime_string_from_system(),"flight":free_flight}
+	var folder := ProjectSettings.globalize_path(BUILDING_REPORT_DIR)
+	var stem := Time.get_datetime_string_from_system().replace(":","-")+"_"+str(Time.get_ticks_msec())
+	var saved := false
+	if DirAccess.make_dir_recursive_absolute(folder)==OK:
+		var image := get_viewport().get_texture().get_image()
+		if image!=null and not image.is_empty() and image.save_png(folder.path_join(stem+".png"))==OK:
+			report["screenshot"] = stem+".png"
+		var file := FileAccess.open(folder.path_join(stem+".json"),FileAccess.WRITE)
+		if file!=null:
+			file.store_string(JSON.stringify(report,"\t"))
+			file.close()
+			saved = true
+	DisplayServer.clipboard_set(JSON.stringify(report))
+	print("MyCity reporte: ",JSON.stringify(report))
+	building_report_notice = ("Reporte "+picked_id if not picked_id.is_empty() else "Superficie sin ID confirmado")+" · GPS copiado"+(" · guardado" if saved else "")
+	building_report_timer = 5.0
+
 func _input(event: InputEvent) -> void:
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
 		if event is InputEventMouseMotion: daniel_mission.night.handle_look(event.relative)
@@ -1134,9 +1225,11 @@ func _input(event: InputEvent) -> void:
 			pitch = clampf(pitch-event.relative.y*.003,-1.55,1.55)
 			pivot.rotation = Vector3(pitch,yaw,0)
 		elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+			if _can_report_building(): building_report_requested = true
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode==KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			elif event.keycode==KEY_F7: _toggle_building_reports()
 			elif event.keycode==KEY_R:
 				flight_return_requested = true
 				flight_exit_requested = true
@@ -1323,9 +1416,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			reset_requested = true
 		elif event.keycode == KEY_E and gameplay_input():
 			interact_requested = true
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7 and cuba_world!=null:
+		_toggle_building_reports()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and yordi_mission!=null and yordi_mission.throw_stone():
 			return
+		if _can_report_building(): building_report_requested = true
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion and gameplay_input() and pivot != null:
 		if is_instance_valid(garage) and garage.dining_seated:
@@ -1816,7 +1913,8 @@ func _update_hud() -> void:
 	if status == null:
 		return
 	if free_flight:
-		status.text = "VUELO LIBRE | Altura %.1f m\nWASD: mover · Mouse: mirar · Espacio: subir · Ctrl: bajar\nShift: turbo · F: aterrizar · R: volver al origen" % player.global_position.y
+		status.text = "VUELO LIBRE | Altura %.1f m\nWASD: mover · Mouse: mirar · Espacio: subir · Ctrl: bajar\nShift: turbo · F: aterrizar · R: volver al origen\nClic izq: reporte · F7: activar/desactivar" % player.global_position.y
+		if building_report_timer>0.0: status.text += "\n"+building_report_notice
 		return
 	performance_label.visible = controls_expanded and cuba_world!=null and not building_mode
 	gps_label.visible = controls_expanded and cuba_world!=null and not building_mode
@@ -1825,6 +1923,7 @@ func _update_hud() -> void:
 		business._update_hud()
 	if not controls_expanded:
 		_update_compact_hud()
+		if building_report_timer>0.0: status.text += "\n"+building_report_notice
 		return
 	if garage!=null and garage.riding:
 		var ride_name := "Moto de Yordi · tú conduces" if garage.riding_borrowed() else "Vehículo"
@@ -1882,7 +1981,7 @@ func _update_hud() -> void:
 			status.text += "\nVan no encontrada en la exportacion."
 	status.text += "\nH: ocultar controles"
 	if not driving:
-		status.text += "\n[V] Primera / tercera persona | [F] Vuelo libre"
+		status.text += "\n[V] Primera / tercera persona | [F] Vuelo libre | F7: reportes"
 		status.text += " | [B] Construir ciudad"
 		if pilar_editor != null:
 			status.text += "\nClic derecho: editar objeto o terreno | B y F8: GPS"
@@ -1902,7 +2001,7 @@ func _update_hud() -> void:
 # Gameplay prompts remain visible with the large help overlay collapsed.
 func _update_compact_hud() -> void:
 	var lines: Array[String] = ["[H] Controles · [M] Mapa · [F10] Menú · [F11] Pantalla completa" if city_navigation!=null else "[H] Controles · [F11] Pantalla completa"]
-	if _can_start_free_flight(): lines.append("[F] Vuelo libre")
+	if _can_start_free_flight(): lines.append("[F] Vuelo libre · Clic izq: reporte · F7: activar/desactivar")
 	if garage!=null and garage.riding:
 		var ride_name := "Moto de Yordi · " if garage.riding_borrowed() else ""
 		lines.append(ride_name+("%d km/h · [Shift] Turbo · [E] Bajar" % roundi(absf(garage.ride_speed)*3.6)))
@@ -2145,6 +2244,10 @@ func _hold_story_input() -> bool:
 func _physics_process(delta: float) -> void:
 	if player == null:
 		return
+	building_report_timer = maxf(0.0,building_report_timer-delta)
+	if building_report_requested:
+		building_report_requested = false
+		_save_building_report()
 	if free_flight:
 		_tick_free_flight(delta)
 		return
