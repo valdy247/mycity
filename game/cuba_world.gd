@@ -27,6 +27,8 @@ var real_facades := RealFacades.new()
 var real_facade_sites: Array = []
 const Latino = preload("res://latino_stadium.gd")
 const Parks = preload("res://city_parks.gd")
+const PilarVegetation = preload("res://pilar_vegetation.gd")
+var pilar_vegetation: PilarVegetation
 var parks: Parks
 var park_sites: Array = []
 var park_walkways: Array = []
@@ -210,9 +212,13 @@ func setup(builder: Builder) -> void:
 	if not stadium_reservation.is_empty():
 		stadium.build(self)
 		stadium_gates = stadium.gates
+	pilar_vegetation = PilarVegetation.new()
+	add_child(pilar_vegetation)
+	pilar_vegetation.prepare(self)
 	parks.build()
 	park_sites = parks.sites
 	park_walkways = parks.walkways
+	pilar_vegetation.build()
 	_make_signal_visuals()
 	# Finish street infrastructure during the initial city load, before any
 	# arrival gameplay. The rental exit must never be a second loading phase.
