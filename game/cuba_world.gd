@@ -113,7 +113,7 @@ var market_block: PackedVector2Array = PackedVector2Array()
 var market_reservation: PackedVector2Array = PackedVector2Array()
 var market_topology: Dictionary = {}
 var mapped_buildings := 0
-var district_quality: Dictionary = {"fronts":0,"blank_fronts":0,"recesses":0,"recess_fallbacks":0,"portal_fallbacks":0,"shops":0,"road_overlap":0,"parcel_overlap":0,"blocked_projections":0,"corner_faces":0,"sidewalk_repairs":0}
+var district_quality: Dictionary = {"fronts":0,"blank_fronts":0,"recesses":0,"recess_fallbacks":0,"portal_fallbacks":0,"shops":0,"road_overlap":0,"parcel_overlap":0,"blocked_projections":0,"corner_faces":0,"sidewalk_repairs":0,"portal_blocked_samples":0,"repetitive_runs":0}
 var district_quality_examples: Array[String] = []
 var district_windows_night := false
 var district_window_light: StandardMaterial3D
@@ -2804,7 +2804,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-depth-v5c",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-depth-v5d",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3948,6 +3948,34 @@ func _district_complete_faces(poly: PackedVector2Array,faces: Array) -> Array:
 					district_quality.corner_faces += 1
 	return result
 
+func _district_audit_rhythm() -> void:
+	var groups: Dictionary = {}
+	for id in editable_buildings:
+		var record: Dictionary = editable_buildings[id]
+		if record.get("district_profile","")!="residential": continue
+		var front: Dictionary = record.get("front",{})
+		if front.is_empty() or not front.has("road"): continue
+		var road: Dictionary = front.road
+		if not road.has("a_id") or not road.has("b_id"): continue
+		var ra: Vector3 = road.a
+		var rb: Vector3 = road.b
+		var axis := (rb-ra).normalized()
+		var mid: Vector3 = front.mid
+		var side := signf((mid-ra).dot(Vector3(-axis.z,0,axis.x)))
+		var key := String(road.a_id)+":"+String(road.b_id)+":"+str(side)
+		if not groups.has(key): groups[key] = []
+		groups[key].append({"id":String(id),"pos":(mid-ra).dot(axis),"levels":roundi(float(record.height)/3.25)})
+	for group in groups.values():
+		group.sort_custom(func(a,b): return float(a.pos)<float(b.pos))
+		var run := 1
+		for i in range(1,group.size()):
+			if int(group[i].levels)==int(group[i-1].levels) and float(group[i].pos)-float(group[i-1].pos)<22.0:
+				run += 1
+				if run==4:
+					district_quality.repetitive_runs += 1
+					if district_quality_examples.size()<40: district_quality_examples.append(String(group[i].id)+" | cuatro alturas iguales seguidas")
+			else: run = 1
+
 func _district_audit_footprint(fp: Dictionary) -> void:
 	var poly: PackedVector2Array = fp.poly
 	var id := String(fp.id)
@@ -4112,8 +4140,13 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 				var door := p-n*(depth-.15)
 				var run_a := a+t*(float(j)*length/float(count)+.55)-n*(depth*.53)
 				var run_b := a+t*(float(j+1)*length/float(count)-.55)-n*(depth*.53)
-				if _district_inside(poly,p-n*depth*.53,t,n,.25,.25):
+				var walk_at := p-n*depth*.53
+				var clear_walk := _district_inside(poly,walk_at,t,n,.25,.25) and not Geometry2D.is_point_in_polygon(Vector2(walk_at.x,walk_at.z),lower) and not street_geometry.point_on_road(walk_at)
+				if clear_walk:
 					monte_walkways.append({"a":run_a,"b":run_b,"door":door,"kind":"home"})
+				else:
+					district_quality.portal_blocked_samples += 1
+					if district_quality_examples.size()<40: district_quality_examples.append(id+" | muestra de portal sin paso libre")
 		else:
 			# A few surviving portal supports, not a continuous blank wall.
 			var remnant_mat := _mat("ruin_portal_remnant",Color("#a59a86"))
@@ -4384,6 +4417,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if record.has("district_profile"):
 			var key := String(record.district_profile)
 			district_counts[key] = int(district_counts.get(key,0))+1
+	_district_audit_rhythm()
 	print("MyCity fachadas V5 (incluye alternativas seguras): ",district_counts)
 	print("MyCity QA arquitectura: ",district_quality)
 	for warning_text in district_quality_examples: print("MyCity QA: ",warning_text)
