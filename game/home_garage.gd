@@ -1956,16 +1956,15 @@ func _refresh_carried() -> void:
 		_make_paint_can(carried_view,String(state.paint_carry))
 	elif not String(state.part).is_empty():
 		var split := String(state.part).split(":")
-		if split.size()==2 and String(split[1]).begins_with("wheel"):
-			var wheel := CylinderMesh.new()
-			wheel.top_radius = .28
-			wheel.bottom_radius = .28
-			wheel.height = .10
-			var mesh := MeshInstance3D.new()
-			mesh.mesh = wheel
-			mesh.rotation.z = PI*.5
-			mesh.material_override = Kit._mat(Color("#333739"),false)
-			carried_view.add_child(mesh)
+		if split.size()==2 and Kit.KITS.has(String(split[0])) and String(split[1]).begins_with("wheel"):
+			# Show the same wheel the player installs, with its face angled
+			# toward the camera instead of presenting only the tyre edge.
+			var wheel := Node3D.new()
+			carried_view.add_child(wheel)
+			wheel.name = "CarriedWheel"
+			wheel.rotation.y = -PI*.40
+			carried_view.position = Vector3(.33,-.30,-.98)
+			Kit.build_wheel(wheel,String(split[0]),String(split[1]),Vector3.ZERO)
 		else: business._box(carried_view,Vector3.ZERO,Vector3(.38,.30,.42),Color("#b19672"))
 
 func _project() -> Dictionary:
