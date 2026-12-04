@@ -3174,7 +3174,149 @@ func _district_wall_point(poly: PackedVector2Array,p: Vector3,t: Vector3,n: Vect
 			result = {"p":at}
 	return result
 
-func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVector2Array,h: float,ground_offset: float,upper_offset: float,ceiling: float,seed_value: int,id: String,covered: bool) -> void:
+# Stable family selection per footprint, independent of portal and ruin mix.
+func _district_family(id: String,avenue: bool) -> String:
+	var bucket := posmod(("architecture-family-v4:"+id).hash(),100)
+	if avenue:
+		if bucket<22: return "colonial"
+		if bucket<55: return "republican"
+		if bucket<70: return "deco"
+		if bucket<85: return "modern"
+		return "commercial"
+	if bucket<40: return "popular"
+	if bucket<63: return "colonial"
+	if bucket<82: return "republican"
+	if bucket<90: return "deco"
+	return "modern"
+
+func _district_projection_clear(p: Vector3,t: Vector3,n: Vector3,width: float,depth: float) -> bool:
+	var shape := street_geometry.rect(p+n*.02,p+n*depth,width)
+	for road_poly in street_geometry.near(street_geometry.road_index,shape):
+		if not Geometry2D.intersect_polygons(shape,road_poly).is_empty(): return false
+	# Do not hang balconies or equipment into a neighbouring footprint.
+	for other in geography.footprints_near(p,width+depth+1.0):
+		if not Geometry2D.intersect_polygons(shape,other.poly).is_empty(): return false
+	return true
+
+func _district_joinery(q: Vector3,t: Vector3,n: Vector3,y: float,w: float,h: float,s: int,family: String,join: StandardMaterial3D,stone: StandardMaterial3D,iron: StandardMaterial3D,window: bool) -> void:
+	var angle := atan2(n.x,n.z)
+	var ornate := family in ["colonial","republican","deco"]
+	var edge := .11 if ornate else .065
+	var material := stone if ornate else join
+	for side in [-1.0,1.0]:
+		_cube(q+t*float(side)*(w*.5-edge*.5)+n*.065+Vector3.UP*y,Vector3(edge,h,.105),material,angle)
+	_cube(q+n*.07+Vector3.UP*(y+h*.5-edge*.5),Vector3(w,edge,.12),material,angle)
+	if not window: return
+	_cube(q+n*.08+Vector3.UP*(y-h*.5+edge*.5),Vector3(w,edge,.13),material,angle)
+	var glass := _mat("district_window_glass",Color("#41565a"))
+	var board := _mat("district_window_board",Color("#8a7964"))
+	match posmod(s,7):
+		0,1:
+			# Wooden or painted shutters with narrow slats.
+			for side in [-1.0,1.0]:
+				var p := q+t*float(side)*w*.24+n*.08
+				_cube(p+Vector3.UP*y,Vector3(w*.40,h*.84,.045),join,angle)
+				for k in range(5):
+					_cube(p+n*.025+Vector3.UP*(y+h*(float(k)/5.0-.32)),Vector3(w*.34,.028,.025),iron,angle,false,true)
+		2:
+			# A closed leaf next to a dark opening suggests an open window.
+			_cube(q-t*w*.23+n*.075+Vector3.UP*y,Vector3(w*.43,h*.85,.05),join,angle)
+		3:
+			_cube(q+n*.055+Vector3.UP*y,Vector3(w*.82,h*.82,.045),glass,angle)
+			_cube(q+n*.09+Vector3.UP*y,Vector3(w*.82,.045,.045),join,angle)
+		4:
+			for k in range(5):
+				_cube(q+t*(float(k)/4.0-.5)*w*.80+n*.12+Vector3.UP*y,Vector3(.033,h*.83,.035),iron,angle,false,true)
+			_cube(q+n*.13+Vector3.UP*y,Vector3(w*.80,.035,.04),iron,angle,false,true)
+		5:
+			# Occasional boarded lower section, not a random solid window.
+			_cube(q+n*.068+Vector3.UP*(y-h*.20),Vector3(w*.80,h*.38,.035),board,angle)
+		_:
+			_cube(q+n*.068+Vector3.UP*y,Vector3(.05,h*.84,.05),join,angle)
+	if ornate:
+		_cube(q+n*.08+Vector3.UP*(y+h*.5+.035),Vector3(w+.12,.075,.17),stone,angle)
+
+func _district_balcony(q: Vector3,t: Vector3,n: Vector3,y: float,w: float,s: int,family: String,stone: StandardMaterial3D,iron: StandardMaterial3D) -> void:
+	var angle := atan2(n.x,n.z)
+	var width := w+.30
+	_cube(q+n*.23+Vector3.UP*y,Vector3(width,.18,.46),stone,angle)
+	_cube(q+n*.45+Vector3.UP*(y+.86),Vector3(width,.065,.06),iron,angle)
+	for k in range(7):
+		var p := q+t*(float(k)/6.0-.5)*width*.94+n*.45
+		_cube(p+Vector3.UP*(y+.48),Vector3(.035,.75,.035),iron,angle,false,true)
+		if family in ["colonial","republican"] and k%2==1:
+			_cube(p+Vector3.UP*(y+.53),Vector3(.11,.13,.035),iron,angle,false,true)
+	for side in [-1.0,1.0]:
+		var p := q+t*float(side)*width*.47+n*.25
+		_cube(p+Vector3.UP*(y+.86),Vector3(.05,.06,.39),iron,angle)
+		_cube(p+Vector3.UP*(y-.18),Vector3(.15,.24,.30),stone,angle,false,true)
+	if posmod(s,5)==0:
+		var cloth := _mat("district_laundry_"+str(posmod(s,3)),[Color("#d6cfc0"),Color("#9db4bd"),Color("#b3867a")][posmod(s,3)])
+		_cube(q+t*w*.20+n*.455+Vector3.UP*(y+.58),Vector3(.39,.50,.025),cloth,angle,false,true)
+	elif posmod(s,5)==1:
+		var pot := _mat("district_pot",Color("#98604a"))
+		var leaves := _mat("district_leaves",Color("#526943"))
+		_cube(q+t*w*.25+n*.23+Vector3.UP*(y+.20),Vector3(.22,.22,.20),pot,angle,false,true)
+		_cube(q+t*w*.25+n*.23+Vector3.UP*(y+.39),Vector3(.28,.22,.25),leaves,angle,false,true)
+
+func _district_ac(q: Vector3,n: Vector3,y: float,angle: float) -> void:
+	var housing := _mat("district_ac",Color("#b3b5ae"))
+	var vent := _mat("district_ac_vent",Color("#747b77"))
+	_cube(q+n*.12+Vector3.UP*y,Vector3(.48,.32,.25),housing,angle,false,true)
+	for k in range(4):
+		_cube(q+n*.255+Vector3.UP*(y-.09+float(k)*.055),Vector3(.36,.023,.025),vent,angle,false,true)
+
+func _district_weather(poly: PackedVector2Array,q: Vector3,t: Vector3,n: Vector3,y: float,w: float,bay: float,s: int,seed_value: int) -> void:
+	if posmod(s,3)!=0: return
+	var angle := atan2(n.x,n.z)
+	var paint := _district_palette(seed_value)
+	var grime_color := paint.lerp(Color("#70695d"),.32)
+	var repair := _mat("district_damp_"+grime_color.to_html(false),grime_color)
+	var spot := q+t*minf(bay*.38,w*.5+.22)
+	if not _wall_has_opening(poly,spot,n): return
+	# Narrow water runs follow gravity; no repeated high-contrast mottling.
+	for k in range(2):
+		var p := spot+t*(float(k)*.055-.025)
+		if not _wall_has_opening(poly,p,n): continue
+		var height := .23+float(posmod(s+k*7,5))*.12
+		_cube(p-n*.025+Vector3.UP*(y-height*.5),Vector3(.04,height,.04),repair,angle,false,true)
+
+func _district_roof_details(poly: PackedVector2Array,center: Vector3,h: float,seed_value: int,family: String) -> void:
+	if h<2.8 or h>16.0: return
+	var parapet := _mat("district_parapet_"+str(posmod(seed_value,20)),_district_palette(seed_value).darkened(.08))
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,h,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,h,poly[(e+1)%poly.size()].y)
+		var length := a.distance_to(b)
+		if length<1.2: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var p := mid-n*.16
+		if not _district_inside(poly,p,t,n,(length-.42)*.5,.10): continue
+		var rise := .42 if family=="modern" else (.68 if family=="republican" else .50)
+		_cube(p+Vector3.UP*rise*.5,Vector3(length-.42,rise,.20),parapet,atan2(n.x,n.z))
+	var p := Vector3(center.x,h,center.z)
+	if not _district_inside(poly,p,Vector3.RIGHT,Vector3.BACK,1.1,1.1): return
+	if seed_value%3==0:
+		_havana_roof_cistern(poly,center,h)
+	elif seed_value%3==1:
+		var tank := _mat("district_roof_blue",Color("#365e91"))
+		var stand := _mat("district_roof_stand",Color("#99968c"))
+		_cube(p+Vector3.UP*.12,Vector3(1.10,.24,.90),stand,0.0,false,true)
+		_cube(p+Vector3.UP*.62,Vector3(.82,.76,.72),tank,0.0,false,true)
+		_cube(p+Vector3.UP*1.03,Vector3(.86,.08,.76),tank,0.0,false,true)
+	if seed_value%4==0:
+		var aerial := _mat("district_aerial",Color("#666a66"))
+		var at := p+Vector3(.70,0,.70)
+		_cube(at+Vector3.UP*.75,Vector3(.05,1.5,.05),aerial,0.0,false,true)
+		_cube(at+Vector3.UP*1.42,Vector3(.90,.045,.045),aerial,0.0,false,true)
+		for k in range(3):
+			_cube(at+Vector3((float(k)-1.0)*.30,1.42,0),Vector3(.045,.045,.48),aerial,0.0,false,true)
+
+func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVector2Array,h: float,ground_offset: float,upper_offset: float,ceiling: float,seed_value: int,id: String,covered: bool,family: String) -> void:
 	var a: Vector3 = face.a
 	var b: Vector3 = face.b
 	var n: Vector3 = face.normal
@@ -3182,7 +3324,8 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 	var length := a.distance_to(b)
 	if length<2.8: return
 	var angle := atan2(n.x,n.z)
-	var count := clampi(roundi(length/(2.9+float(posmod(seed_value,4))*.33)),1,48)
+	var rhythm := 2.65 if family=="popular" else (3.65 if family=="modern" or family=="commercial" else 3.15)
+	var count := maxi(1,roundi(length/(rhythm+float(posmod(seed_value,4))*.12)))
 	var step := length/float(count)
 	var stone := _mat("facade_trim",Color("#c5baa5"))
 	var iron := _mat("facade_iron",Color("#393d3a"))
@@ -3192,12 +3335,15 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 		var s := posmod(seed_value+i*17,997)
 		var p := a+t*(float(i)+.5)*step
 		var q := p+n*(ground_offset+.045)
-		var w := minf(step*.55,1.45)
-		var door_h := minf(2.45,ceiling-.25)
+		var w := minf(step*(.68 if family in ["modern","commercial"] else .52),2.15 if family in ["modern","commercial"] else 1.48)
+		var door_h := minf(2.85 if family in ["colonial","republican","deco"] else 2.45,ceiling-.25)
 		var kind := posmod(s,joinery.size())
 		var join := _mat("district_joinery_"+str(kind),Color(joinery[kind]))
 		var window_only := i>0 and posmod(s,4)==0
 		var ground_bay := _district_wall_point(ground,p,t,n,w*.5,ground_offset)
+		if ground_bay.is_empty() and w>.75:
+			w *= .70
+			ground_bay = _district_wall_point(ground,p,t,n,w*.5,ground_offset)
 		if not ground_bay.is_empty(): q = ground_bay.p
 		if door_h>1.85 and not ground_bay.is_empty():
 			if window_only:
@@ -3206,8 +3352,9 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 				for bar in [-.30,0.0,.30]:
 					_cube(q+t*w*float(bar)+n*.12+Vector3.UP*1.65,Vector3(.035,1.18,.04),iron,angle)
 				_cube(q+n*.09+Vector3.UP*1.04,Vector3(w+.16,.12,.18),stone,angle)
+				_district_joinery(q,t,n,1.65,w,1.15,s,family,join,stone,iron,true)
 			else:
-				var garage := not covered and step>3.2 and posmod(s,6)==0
+				var garage := step>3.2 and (posmod(s,6)==0 or (family=="commercial" and posmod(s,3)==0))
 				# Garages have wider steel shutters, but only where the bay fits.
 				if garage:
 					var wider := minf(step*.72,2.45)
@@ -3221,11 +3368,17 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 				if garage:
 					for k in range(7):
 						_cube(q+n*.05+Vector3.UP*(.28+float(k)*.25),Vector3(w*.94,.035,.035),iron,angle)
-				elif door_h>=2.35 and lift==0.0:
+				elif absf(door_h-2.45)<.12 and lift==0.0:
 					_havana_door_detail(q,t,n,w,angle,kind,i,join,iron)
 				else:
 					_cube(q+n*.055+Vector3.UP*(lift+door_h*.56),Vector3(w*.72,door_h*.27,.028),dark,angle)
 				_cube(q+n*.06+Vector3.UP*(lift+door_h+.08),Vector3(w+.18,.13,.15),stone,angle)
+				_district_joinery(q,t,n,lift+door_h*.5,w,door_h,s,family,join,stone,iron,false)
+				if not garage and posmod(s,4)==0:
+					var number_at := q+t*(w*.5+.15)
+					if _wall_has_opening(ground,number_at,n):
+						_cube(number_at+n*.034+Vector3.UP*1.68,Vector3(.16,.11,.035),iron,angle,false,true)
+						_cube(number_at+n*.056+Vector3.UP*1.68,Vector3(.085,.025,.012),stone,angle,false,true)
 			# Repairs sit next to, not across, the opening.
 			var patch_pos := q+t*minf(step*.36,w*.5+.28)
 			if posmod(s,3)!=0 and _wall_has_opening(ground,patch_pos,n):
@@ -3236,27 +3389,50 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 		if remaining<2.25 or floors==0: continue
 		var fh := remaining/float(floors)
 		var upper_bay := _district_wall_point(upper,p,t,n,w*.5,upper_offset)
+		if upper_bay.is_empty() and w>.75:
+			w *= .70
+			upper_bay = _district_wall_point(upper,p,t,n,w*.5,upper_offset)
 		if upper_bay.is_empty(): continue
 		var top_q: Vector3 = upper_bay.p
 		for level in range(floors):
 			var y := ceiling+(float(level)+.5)*fh
-			var wh := minf(1.85,fh*.63)
+			var wh := minf(2.45 if family in ["colonial","republican","deco"] else 1.85,fh*.72 if family in ["colonial","republican"] else fh*.60)
 			_cube(top_q+Vector3.UP*y,Vector3(w,wh,.08),dark,angle)
 			_cube(top_q+n*.065+Vector3.UP*y,Vector3(.055,wh,.075),join,angle)
-			_cube(top_q+n*.07+Vector3.UP*(y+wh*.5+.07),Vector3(w+.16,.12,.13),stone,angle)
-			if (posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4:
-				_cube(top_q+n*.23+Vector3.UP*(y-wh*.5),Vector3(w+.30,.14,.42),stone,angle)
-				_cube(top_q+n*.42+Vector3.UP*(y-wh*.5+.58),Vector3(w+.26,.05,.05),iron,angle)
-				for k in range(4):
-					_cube(top_q+t*(float(k)/3.0-.5)*w+n*.42+Vector3.UP*(y-wh*.5+.30),Vector3(.045,.52,.045),iron,angle)
-			elif posmod(s+level,3)==0 and level<4:
-				for side in [-1.0,1.0]:
-					_cube(top_q+t*float(side)*w*.29+n*.10+Vector3.UP*y,Vector3(w*.34,wh*.94,.05),join,angle)
+			_district_joinery(top_q,t,n,y,w,wh,s+level,family,join,stone,iron,true)
+			var balcony := (posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
+			if balcony and w+.35<step and _district_projection_clear(top_q,t,n,w+.30,.48):
+				_district_balcony(top_q,t,n,y-wh*.5,w,s+level,family,stone,iron)
+			elif posmod(s+level,9)==0 and level<4:
+				var unit_at := top_q+t*(w*.5+.28)
+				if _wall_has_opening(upper,unit_at,n) and _wall_has_opening(upper,unit_at+t*.25,n) and _district_projection_clear(unit_at,t,n,.50,.25):
+					_district_ac(unit_at,n,y-wh*.38,angle)
+			_district_weather(upper,top_q,t,n,y-wh*.5,w,step,s+level,seed_value)
 	# Keep cornices short of shared corners; no detached roofs or billboard walls.
 	var top_mid: Vector3 = face.mid
-	var cornice := top_mid+n*(upper_offset+.045)
-	if _wall_has_opening(upper,cornice,n) and _wall_has_opening(upper,cornice-t*(length*.5-.12),n) and _wall_has_opening(upper,cornice+t*(length*.5-.12),n):
-		_cube(top_mid+n*(upper_offset+.055)+Vector3.UP*(h-.12),Vector3(length-.24,.19,.13),stone,angle)
+	# Per-bay cornices follow stepped boundaries, not a detached straight beam.
+	for i in range(count):
+		var p := a+t*(float(i)+.5)*step
+		var span := step-.16
+		if span<.50: continue
+		var hit := _district_wall_point(upper,p,t,n,span*.5,upper_offset)
+		if hit.is_empty(): continue
+		var at: Vector3 = hit.p
+		var ornate := family in ["colonial","republican","deco"]
+		_cube(at+n*.045+Vector3.UP*(h-.13),Vector3(span,.22,.20),stone,angle)
+		if ornate:
+			_cube(at+n*.11+Vector3.UP*(h-.31),Vector3(span,.09,.24),stone,angle)
+			_cube(at+n*.04+Vector3.UP*(h-.46),Vector3(span,.11,.16),stone,angle)
+		var floors := clampi(roundi((h-ceiling)/3.1),0,24)
+		if floors>0 and h-ceiling>=2.25 and family!="popular":
+			for level in range(floors):
+				var line_y := ceiling+float(level)*(h-ceiling)/float(floors)
+				_cube(at+n*.045+Vector3.UP*(line_y+.10),Vector3(span,.14,.18),stone,angle)
+		if ornate and posmod(seed_value+i,3)!=0:
+			var pilaster := at+t*(span*.5-.12)
+			if _wall_has_opening(upper,pilaster,n) and h-ceiling>2.25:
+				_cube(pilaster+n*.035+Vector3.UP*((h+ceiling)*.5),Vector3(.15,h-ceiling-.45,.14),stone,angle)
+
 
 func _district_round_band(p: Vector3,mat: StandardMaterial3D) -> void:
 	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
@@ -3460,6 +3636,7 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 		if not _district_calzada(face.road): continue
 		if main.is_empty() or float(face.score)<float(main.score): main = face
 	var style := "residential" if main.is_empty() else _district_profile(id)
+	var family := _district_family(id,not main.is_empty())
 	# Missing height tags were producing long rows of one-storey houses.
 	# Keep measured heights/levels; estimated Calzada buildings follow its
 	# historic 2–3 floor rhythm, including tall ground-floor arcades.
@@ -3553,12 +3730,13 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 			for j in range(count+1):
 				var p := a+t*(.55+(length-1.1)*float(j)/float(count))-n*.43
 				if not _district_inside(poly,p,t,n,.32,.32): continue
-				if style=="special" or seed_value%3==0:
-					_cube(p+Vector3.UP*ceiling*.5,Vector3(.45,ceiling,.45),column,angle,true)
+				if style=="special" or family in ["deco","modern","commercial"] or seed_value%3==0:
+					var column_width := .51 if family=="modern" else .42
+					_cube(p+Vector3.UP*ceiling*.5,Vector3(column_width,ceiling,.45),column,angle,true)
 					_cube(p+Vector3.UP*.12,Vector3(.62,.24,.62),trim,angle)
 					_cube(p+Vector3.UP*(ceiling-.13),Vector3(.62,.26,.62),trim,angle)
 					if seed_value%5!=0:
-						_cube(p+Vector3.UP*.63,Vector3(.46,1.04,.46),base_paint,angle)
+						_cube(p+Vector3.UP*.63,Vector3(column_width+.012,1.04,.462),base_paint,angle)
 				else:
 					_monte_column(p,ceiling,column,angle)
 					# The base remains round: no square sleeves on round columns.
@@ -3603,13 +3781,12 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 			var primary := _same_wall(face,main)
 			var ground_offset := -depth if primary else 0.0
 			var upper_offset := -depth if primary and style=="open" else 0.0
-			_district_front(face,lower,upper,h,ground_offset,upper_offset,ceiling,seed_value,id,covered and primary)
-		if h>=3.0 and h<=15.0 and seed_value%5==0:
-			_havana_roof_cistern(upper,fp.center,h)
+			_district_front(face,lower,upper,h,ground_offset,upper_offset,ceiling,seed_value,id,covered and primary,family)
+		_district_roof_details(upper,fp.center,h,seed_value,family)
 	mapped_buildings += 1
 	height_sources[height_source] = int(height_sources.get(height_source,0))+1
 	kept_footprints.append(fp)
-	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(fp.tags.get("name","Edificio")),"protected":false,"front":main if not main.is_empty() else (faces[0] if not faces.is_empty() else {}),"district_profile":style}
+	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(fp.tags.get("name","Edificio")),"protected":false,"front":main if not main.is_empty() else (faces[0] if not faces.is_empty() else {}),"district_profile":style,"architecture_family":family}
 	return true
 
 func _make_mapped_buildings(public_anchor: Vector3) -> void:
