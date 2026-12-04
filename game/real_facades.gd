@@ -410,26 +410,75 @@ func _mimbre(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> bool:
 	var shutter := _mat("mimbre_shutter","#738581")
 	var grille := _mat("mimbre_grille","#514f49")
 	var ground := 3.85
+	# OSM can split a long street frontage into several polygon edges.
+	# Select all visible street walls, plus aligned pieces of the same front.
+	var faces: Array = [face]
+	for candidate in city._street_facing_walls(poly):
+		if not city._same_wall(candidate,face): faces.append(candidate)
+	for edge_index in range(poly.size()):
+		var ea := Vector3(poly[edge_index].x,0,poly[edge_index].y)
+		var eb := Vector3(poly[(edge_index+1)%poly.size()].x,0,poly[(edge_index+1)%poly.size()].y)
+		if ea.distance_to(eb)<1.25: continue
+		var et := (eb-ea).normalized()
+		var em := (ea+eb)*.5
+		var en := Vector3(-et.z,0,et.x)
+		var probe := em+en*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): en = -en
+		if en.dot(n)<.96 or absf((em-mid).dot(n))>3.2: continue
+		var candidate := {"a":ea,"b":eb,"mid":em,"normal":en}
+		var duplicate := false
+		for existing in faces:
+			if city._same_wall(existing,candidate): duplicate = true
+		if not duplicate: faces.append(candidate)
 	var lower := poly
-	var depth := 0.0
-	for d in [2.55,2.2,1.8,1.4]:
-		var cut: PackedVector2Array = city._district_cut(poly,face,float(d))
-		if not cut.is_empty():
+	var recessed: Array = []
+	for candidate in faces:
+		var cn: Vector3 = candidate.normal
+		# Only Monte-facing edges get an arcade. Side street walls receive
+		# glazing but no fictional portal wrapping around the block.
+		if cn.dot(n)<.90 and not (candidate.has("road") and city._district_calzada(candidate.road)): continue
+		for d in [2.55,2.2,1.8,1.4]:
+			var cut: PackedVector2Array = city._district_cut(lower,candidate,float(d))
+			if cut.is_empty(): continue
 			lower = cut
-			depth = float(d)
+			recessed.append({"face":candidate,"depth":float(d)})
 			break
-	var covered := depth>0.0
-	if covered:
-		if not city._extrude(lower,0.0,ground,dark,tile): return false
-	if not city._extrude(poly,ground if covered else 0.0,h,cement,tile): return false
-	var bays := clampi(roundi(width/3.5),1,20)
+	if not recessed.is_empty():
+		if not city._extrude(lower,0.0,ground,cement,tile): return false
+	if not city._extrude(poly,ground if not recessed.is_empty() else 0.0,h,cement,tile): return false
+	for candidate in faces:
+		var depth := 0.0
+		for rec in recessed:
+			if city._same_wall(rec.face,candidate): depth = float(rec.depth)
+		# A collinear segment may already have been clipped by another cut.
+		if depth==0.0:
+			var cm: Vector3 = candidate.mid
+			var cn: Vector3 = candidate.normal
+			var ct := (Vector3(candidate.b)-Vector3(candidate.a)).normalized()
+			var found: Dictionary = city._district_wall_point(lower,cm,ct,cn,.20,0.0)
+			if not found.is_empty():
+				var point: Vector3 = found.p
+				depth = clampf((cm-point).dot(cn)+.045,0.0,3.0)
+		_mimbre_wall(poly,lower,candidate,depth,h,ground,cement,weathered,blue,glass,dark,shutter,grille)
+	return true
+
+func _mimbre_wall(poly: PackedVector2Array,lower: PackedVector2Array,face: Dictionary,depth: float,h: float,ground: float,cement: StandardMaterial3D,weathered: StandardMaterial3D,blue: StandardMaterial3D,glass: StandardMaterial3D,dark: StandardMaterial3D,shutter: StandardMaterial3D,grille: StandardMaterial3D) -> void:
+	var a: Vector3 = face.a
+	var b: Vector3 = face.b
+	var n: Vector3 = face.normal
+	var t := (b-a).normalized()
+	var mid := (a+b)*.5
+	var width := a.distance_to(b)
+	if width<1.25: return
+	var covered := depth>=1.0
+	var bays := maxi(1,roundi(width/3.5))
 	var bay := width/float(bays)
 	var upper_height := h-ground-.80
 	for i in range(bays):
 		var p := a+t*(float(i)+.5)*bay
 		var w := bay*.82
 		var q := p+n*.045
-		if city._wall_has_opening(poly,q,n):
+		if city._wall_has_opening(poly,q,n) and city._wall_has_opening(poly,q-t*w*.42,n) and city._wall_has_opening(poly,q+t*w*.42,n):
 			# Full-height blue metal frame, with three tall glass panes.
 			_box(q+Vector3.UP*(ground+.30+upper_height*.5),n,w,upper_height,.11,blue)
 			for j in range(3):
@@ -465,7 +514,6 @@ func _mimbre(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> bool:
 			var p := a+t*(float(i)+.5)*bay-n*depth*.52
 			if not city._district_inside(poly,p,t,n,.25,.25): continue
 			city.monte_walkways.append({"a":p-t*bay*.25,"b":p+t*bay*.25,"door":p-n*depth*.43,"kind":"shop"})
-	return true
 
 func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var key := String(selected.get(String(fp.id),""))
