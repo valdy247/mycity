@@ -1507,6 +1507,7 @@ func _make_frontages() -> void:
 		home_spawn = public_anchor+Vector3.UP*.96
 	home_gps_status = "Vivienda personalizada retirada · Monte en reconstrucción"
 	_prepare_geographic_places()
+	real_facades.bind_geographic_places()
 	_place_geographic_shops(proposals)
 	_reserve_food_factory(proposals)
 	# Keep special interiors from the prototype in small unrecorded lots.
