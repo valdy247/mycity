@@ -31,6 +31,11 @@ func _run() -> void:
 	_check(world._district_cut(split,face,2.35).is_empty(),"disconnected rear mass is rejected rather than joined by a fake wall")
 	_check(world._district_home_reserved(poly,[Vector3(5,0,4)]),"saved home inside parcel stays protected")
 	_check(not world._district_home_reserved(poly,[Vector3(40,0,40)]),"unrelated parcel can be transformed")
+	_check(world._district_tower_levels({"building:levels":"10"},32.5,"levels")==10,"ten storeys are not high-rise family")
+	_check(world._district_tower_levels({"building:levels":"11"},35.75,"levels")==11,"eleven storeys qualify")
+	_check(world._district_tower_levels({"building:levels":"20"},65.0,"levels")==20,"retain twenty storeys")
+	_check(world._district_tower_levels({},65.0,"height")==20,"derive tower storeys from mapped height")
+	_check(world._district_tower_levels({},65.0,"estimated")==0,"do not invent towers from estimated height")
 	var counts := {"special":0,"columns":0,"ruin":0,"open":0}
 	var examples: Dictionary = {}
 	for i in range(10000):
