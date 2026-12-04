@@ -84,3 +84,16 @@ powershell -ExecutionPolicy Bypass -File 'C:\mycity\tools\start_airport_review.p
 ```
 
 Ambos comandos permiten los reportes de edificios desde el juego; F7 los activa/desactiva. Las pruebas automatizadas deben continuar usando perfiles aislados, no la partida del jugador.
+
+
+## Correcci?n posterior: La Alborada y vecinos
+
+La revisi?n de la captura del jugador detect? una omisi?n de esta integraci?n:
+se hab?a conservado el generador antiguo de los cuatro vecinos de la casa.
+El recorte de aceras dejaba seleccionados frentes demasiado cortos en La
+Alborada y el edificio celeste. Se restauraron el ajuste seguro de las huellas
+y los detalles originales del respaldo local `61036ae`. Pasaron ocho pruebas
+pertinentes, la revisi?n visual antes/despu?s y 36 consultas f?sicas de paso
+por los portales. La auditor?a ahora forma parte de `*_test.gd`. Los detalles
+y las medidas constan en [ALBORADA_REFERENCE.md](ALBORADA_REFERENCE.md).
+El benchmark de arriba corresponde a la integraci?n anterior a esta correcci?n.

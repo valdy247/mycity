@@ -72,3 +72,47 @@ la vista previa admite `--benchmark --baseline-script=C:/ruta/cuba_world.gd`.
 
 Respaldo previo a esta reconstrucción:
 `C:\mycity-backups\alborada-photo-20261130-004225`.
+
+
+## Restauraci?n de la integraci?n ? 4 de diciembre de 2026
+
+La integraci?n `85286b9` conserv? una versi?n antigua de los vecinos: despu?s
+del recorte de las aceras, eleg?a un tramo corto del frente. La Alborada se
+decoraba en solo 4,412 m y el vecino celeste en 5,287 m, dejando grandes paredes
+vac?as. Se recuperaron los perfiles y el retranqueo seguro del respaldo local
+`61036ae`, junto con sus persianas, balcones, carpinter?as y relieves. Las
+alturas de referencia solo sustituyen estimaciones; los datos expl?citos de
+OSM y las ediciones del jugador mantienen prioridad.
+
+Se comprob? con el mapa real:
+
+| Edificio | Antes | Frente restaurado | ?rea a?adida fuera de la huella recortada | Solapamiento con calle/acera protegida |
+| --- | ---: | ---: | ---: | ---: |
+| La Alborada | 4,412 m | 11,152 m | 0 m? | 0 m? |
+| Colonial celeste | 5,287 m | 12,295 m | 0 m? | 0 m? |
+| Colonial crema | 9,794 m | 9,997 m | 0 m? | 0 m? |
+| Continuaci?n ocre | 18,969 m | 18,969 m | 0 m? | 0 m? |
+
+Pasaron ocho pruebas: `photo_neighbors`, `compiled_buildings`,
+`city_palette_batch`, `havana_frontages`, `real_facades`, `gps_coordinates`,
+`recovery_integration` y `home_return`. El nuevo `photo_neighbors_test.gd`
+incorpora la auditor?a del mapa a la selecci?n habitual de archivos
+`*_test.gd`; antes solo exist?a como auditor?a manual. Incluye la preservaci?n
+de una huella editada por el jugador.
+
+`photo_buildings_review.gd` dibuj? las cinco fachadas con Godot GL Compatibility
+a 1280 ? 720, comparando antes/despu?s con la misma c?mara e iluminaci?n.
+Es una vista aislada de la fila, sin cargar el resto de la ciudad. Comprob?
+que las mallas generadas usaran el contorno corregido, que el frente de la
+casa siguiera midiendo 5,8367 m y que las 36 consultas f?sicas con una c?psula
+de 1,6 m de alto y 0,28 m de radio pasaran libres por los cuatro portales.
+La auditor?a geom?trica tambi?n muestre? la banda libre de 0,9 m.
+
+Las capturas y los registros locales est?n en
+`C:\mycity\recovery_20261204\building_review_evidence`; la lista de resultados
+est? en `C:\mycity\recovery_20261204\building_tests_results.json`. Se us? el
+perfil separado `MyCityReview/BuildingReview`, sin escribir en la partida.
+Esta correcci?n conserva el agrupamiento de materiales y geometr?a existente.
+No se volvi? a medir el rendimiento de toda la ciudad. La fidelidad sigue
+siendo una aproximaci?n procedural de las referencias, no una reconstrucci?n
+medida de todos los edificios.

@@ -65,6 +65,8 @@ func _initialize() -> void:
 	for id in EXPECTED:
 		_check(neighbors.has(id) and clipped.has(id),"missing clipped neighbor "+id)
 		if not neighbors.has(id) or not clipped.has(id): continue
+		_check(neighbors[id].get("poly") is PackedVector2Array,"render outline missing "+id)
+		if not neighbors[id].get("poly") is PackedVector2Array: continue
 		var front: Dictionary = neighbors[id].front
 		var poly: PackedVector2Array = neighbors[id].poly
 		var width := Vector3(front.a).distance_to(front.b)
@@ -95,6 +97,10 @@ func _initialize() -> void:
 		print("AUDIT clipped OSM=",id," | width=",width," | outside area=",extra," | street area=",street_area," | GPS=",world.geography.coordinate_text(front.mid))
 	for fp in world.geography.footprints:
 		if String(fp.id)==HOME: _check(fp.poly==home_before,"residence polygon mutated")
+	# A recorded player edit must keep the clipped polygon/frontage intact.
+	world.map_edits[EXPECTED[0]] = {"paint":"#123456"}
+	var edited := world._photo_neighbor_shape(EXPECTED[0],neighbors[EXPECTED[0]].front)
+	_check(edited.poly==clipped[EXPECTED[0]],"player-edited footprint must not be flattened")
 	if failures==0:
 		print("AUDIT photo neighbors: raw/clipped ordering, full safe widths, protected sidewalks, residence preservation and 0.9m clear walking band: PASS")
 	world.free()

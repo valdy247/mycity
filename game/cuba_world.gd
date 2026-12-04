@@ -4820,6 +4820,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if _render_integrated_shop(fp,integrated_shops[String(fp.id)],h,height_source,tile): continue
 		var photo_home := not photo_target.is_empty() and String(fp.id)==house_id and not market
 		var photo_neighbor: Dictionary = photo_neighbors.get(String(fp.id),{}) if not photo_home and not market and edit.is_empty() else {}
+		if not photo_neighbor.is_empty(): poly = photo_neighbor.poly
 		var photo_special := photo_home or not photo_neighbor.is_empty()
 		if not photo_special and edit.is_empty() and not market and real_facades.build(fp,tile):
 			mapped_buildings += 1
@@ -4899,13 +4900,13 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			h = maxf(h,5.48)
 			base_color = Color("#8b8c84")
 		elif not photo_neighbor.is_empty():
-			h = 8.8 if int(photo_neighbor.kind)==0 else (8.1 if int(photo_neighbor.kind)==1 else maxf(h,8.1))
-			base_color = Color("#b4a080") if int(photo_neighbor.kind)==0 else Color("#aaa498")
+			if height_source=="estimated": h = float([9.4,9.9,9.6,8.9][int(photo_neighbor.kind)])
+			base_color = _photo_neighbor_paint(int(photo_neighbor.kind),String(fp.id))
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
 		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
 		if photo_home: wall_key = "mapped_wall_historic_photo_home"
-		elif not photo_neighbor.is_empty(): wall_key = "mapped_wall_photo_neighbor_"+str(photo_neighbor.kind)
+		elif not photo_neighbor.is_empty(): wall_key = "mapped_wall_historic_photo_neighbor_"+str(photo_neighbor.kind)
 		var wall := _mat(wall_key,base_color)
 		wall.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var portal := false
@@ -4914,7 +4915,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if photo_home:
 			portal_depth = float(photo_target.depth)
 			portal_ceiling = 4.68
-		elif not photo_neighbor.is_empty(): portal_ceiling = 4.35
+		elif not photo_neighbor.is_empty(): portal_ceiling = minf(6.55 if int(photo_neighbor.kind)==0 else 4.35,h-2.5)
 		var lower := poly
 		var extra: Array = []
 		if not front.is_empty() and (not photo_home or portal_depth>0.0) and (photo_special or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
@@ -4969,6 +4970,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			for inner in _havana_inner_faces(poly,dressed):
 				_district_front(inner,lower,poly,h,0.0,0.0,back_ceiling,posmod(String(fp.id).hash(),997),String(fp.id),false,"popular",back_ground_holes,back_upper_holes,_district_condition(String(fp.id)))
 		var lower_wall := _mat("monte_shaded_"+wall_key,base_color.darkened(.18)) if monte and has_arcade else wall
+		if not photo_neighbor.is_empty(): lower_wall = _mat("mapped_wall_historic_photo_neighbor_lower_"+str(photo_neighbor.kind),Color("#66999e") if int(photo_neighbor.kind)<=1 else _photo_neighbor_paint(int(photo_neighbor.kind),String(fp.id)).darkened(.12))
 		lower_wall.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var ok := _district_recess_extrude(lower,0.0,back_ceiling,lower_wall,tile,back_ground_holes)
 		if h>back_ceiling+.01:
@@ -4986,7 +4988,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				_photo_home_front(front,h,minf(portal_ceiling,h-.26),portal_depth if portal else 0.0,lower,Vector3(photo_target.door))
 				print("MyCity V10 fachada fotográfica dibujada: OSM ",fp.id," | portal ",portal)
 			elif not photo_neighbor.is_empty():
-				_photo_neighbor_front(front,h,portal_ceiling,portal_depth,lower,portal,int(photo_neighbor.kind))
+				_photo_neighbor_front(front,h,portal_ceiling,portal_depth,lower,portal,int(photo_neighbor.kind),String(fp.id))
 			else:
 				_detail_front(front,h,idx,portal,market,monte,portal_depth,PackedVector2Array() if preserve_home or market or avenue_faces.is_empty() else lower,local_dressing)
 				if monte and portal: _monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color)
@@ -6801,70 +6803,238 @@ func _photo_neighbor_targets(home: Dictionary,house_id: String) -> Dictionary:
 		if result.size()>=4: break
 		if float(c.far)<=end+1.0: continue
 		if float(c.left)-end>18.0: break
-		result[c.id] = {"front":c.front,"kind":result.size()}
-		print("MyCity FOTO VECINO | id=",c.id," | tipo=",result[c.id].kind," | ancho=",Vector3(c.front.a).distance_to(Vector3(c.front.b)))
+		var shape := _photo_neighbor_shape(String(c.id),c.front)
+		result[c.id] = {"front":shape.front,"poly":shape.poly,"kind":result.size()}
+		print("MyCity FOTO VECINO | id=",c.id," | tipo=",result[c.id].kind," | ancho=",Vector3(shape.front.a).distance_to(Vector3(shape.front.b)))
 		end = float(c.far)
 	print("MyCity FOTO VECINOS | total=",result.size())
 	return result
 
+# Flatten only the shallow sidewalk notches of these four unedited lots.
+# Starting with the already clipped polygon guarantees a subset of the safe
+# footprint. No street, sidewalk, saved edit or residence is displaced.
 
-func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,portal: bool,kind: int) -> void:
+func _photo_neighbor_shape(id: String,selected: Dictionary) -> Dictionary:
+	var current: Dictionary = {}
+	for fp in geography.footprints_near(selected.mid,40.0):
+		if String(fp.id)==id:
+			current = fp
+			break
+	if current.is_empty(): return {"front":selected,"poly":PackedVector2Array()}
+	var poly: PackedVector2Array = current.poly
+	var unchanged := {"front":selected,"poly":poly}
+	if not map_edits.get(id,{}).is_empty(): return unchanged
+	var original: Dictionary = original_footprints.get(id,current)
+	var raw: PackedVector2Array = original.poly
+	var source: Dictionary = {}
+	var longest := 0.0
+	var reference_n: Vector3 = selected.normal
+	for i in range(raw.size()):
+		var a := Vector3(raw[i].x,0,raw[i].y)
+		var b := Vector3(raw[(i+1)%raw.size()].x,0,raw[(i+1)%raw.size()].y)
+		var width := a.distance_to(b)
+		if width<2.8: continue
+		var mid := (a+b)*.5
+		var axis := (b-a).normalized()
+		var n := Vector3(-axis.z,0,axis.x)
+		if n.dot(mid-Vector3(original.center))<0.0: n = -n
+		if n.dot(reference_n)<.98 or absf((mid-Vector3(selected.mid)).dot(n))>1.8: continue
+		if width>longest:
+			longest = width
+			source = {"a":a,"b":b,"mid":mid,"normal":n,"road":selected.road}
+	if source.is_empty(): return unchanged
+	var n: Vector3 = source.normal
+	var t := Vector3(n.z,0,-n.x)
+	var origin: Vector3 = source.mid
+	var inset := 0.0
+	for v in poly:
+		var delta := Vector3(v.x,0,v.y)-origin
+		var across := delta.dot(n)
+		if across>=-1.8 and across<=.10 and absf(delta.dot(t))<=longest*.5+.20:
+			inset = maxf(inset,-across)
+	inset += .08
+	var safe := _clip_inward(poly,source,inset)
+	if safe.size()<3 or Geometry2D.triangulate_polygon(safe).is_empty(): return unchanged
+	var chosen: Dictionary = {}
+	var width := 0.0
+	for i in range(safe.size()):
+		var a := Vector3(safe[i].x,0,safe[i].y)
+		var b := Vector3(safe[(i+1)%safe.size()].x,0,safe[(i+1)%safe.size()].y)
+		if absf((a-origin).dot(n)+inset)>.01 or absf((b-origin).dot(n)+inset)>.01: continue
+		if a.distance_to(b)>width:
+			width = a.distance_to(b)
+			chosen = {"a":a,"b":b,"mid":(a+b)*.5,"normal":n,"road":source.road}
+	if chosen.is_empty() or width<Vector3(selected.a).distance_to(selected.b): return unchanged
+	print("MyCity FOTO RETRANQUEO | id=",id," | metros=",inset," | ancho continuo=",width)
+	return {"front":chosen,"poly":safe}
+
+# Palette sampled by eye from the supplied street photograph. All materials
+# are shared by tile; bars, shutters and reliefs use the existing detail LOD.
+
+func _photo_neighbor_paint(kind: int,profile_id: String="") -> Color:
+	var fallback: Color = [Color("#c7b77d"),Color("#91b8bc"),Color("#c9c3aa"),Color("#bdb38c")][clampi(kind,0,3)]
+	return real_facades.monte_block.legacy_color(profile_id,"wall_color",fallback)
+
+
+func _photo_neighbor_shutter(at: Vector3,n: Vector3,width: float,height: float,y: float,angle: float,metal: StandardMaterial3D,ribs: StandardMaterial3D) -> void:
+	_cube(at+n*.075+Vector3.UP*y,Vector3(width,height,.09),metal,angle)
+	var count := maxi(4,ceili(height/.22))
+	for i in range(count):
+		# Keep grooves clearly in front of the panel at grazing street views.
+		_cube(at+n*.18+Vector3.UP*(y-height*.5+(float(i)+.5)*height/float(count)),Vector3(width-.04,.035,.035),ribs,angle)
+
+# Low-poly elliptical stucco arch with real projecting edges, pooled in the
+# tile/material mesh. No textures of the photo and no per-window scene nodes.
+
+func _photo_neighbor_relief(center: Vector3,t: Vector3,n: Vector3,width: float,material: StandardMaterial3D) -> void:
+	var tile := Vector2i(floori(center.x/96.0),floori(center.z/96.0))
+	var mat := _textured(material,center)
+	var key := "photo_relief:"+str(tile)+":"+str(mat.get_instance_id())
+	if not map_surfaces.has(key):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(mat)
+		map_surfaces[key] = surface
+	var st: SurfaceTool = map_surfaces[key]
+	var radius := width*.5
+	for i in range(12):
+		var theta0 := PI*float(i)/12.0
+		var theta1 := PI*float(i+1)/12.0
+		var a := center+t*cos(theta0)*radius+Vector3.UP*sin(theta0)*.36+n*.24
+		var b := center+t*cos(theta1)*radius+Vector3.UP*sin(theta1)*.36+n*.24
+		var c := center+t*cos(theta1)*(radius-.10)+Vector3.UP*sin(theta1)*.25+n*.24
+		var d := center+t*cos(theta0)*(radius-.10)+Vector3.UP*sin(theta0)*.25+n*.24
+		for v in [a,b,c,a,c,d]:
+			st.set_normal(n)
+			st.add_vertex(v)
+		for edge in [[a,b],[c,d]]:
+			var p: Vector3 = edge[0]
+			var q: Vector3 = edge[1]
+			var normal := (q-p).cross(n).normalized()
+			for v in [p,p-n*.16,q,p-n*.16,q-n*.16,q]:
+				st.set_normal(normal)
+				st.add_vertex(v)
+
+func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,portal: bool,kind: int,profile_id: String="") -> void:
 	var n: Vector3 = front.normal
 	var t := Vector3(n.z,0,-n.x)
 	var mid: Vector3 = front.mid
-	var length := Vector3(front.a).distance_to(Vector3(front.b))
+	var length := Vector3(front.a).distance_to(front.b)
 	var angle := atan2(n.x,n.z)
-	var count := clampi(roundi(length/(5.5 if kind==0 else 2.8)),1,20)
+	var count := clampi(roundi(length/(4.5 if kind==0 else 2.55)),1,14)
 	var step := length/float(count)
-	var blue := _mat("mapped_wall_photo_neighbor_blue",Color("#75a4aa"))
-	var ochre := _mat("mapped_wall_photo_neighbor_ochre",Color("#bba57b"))
-	var stone := _mat("mapped_wall_photo_neighbor_stone",Color("#b1aa9d"))
-	var dark := _mat("photo_neighbor_dark",Color("#333b3e"))
-	var metal := _mat("photo_neighbor_shutter",Color("#85837b"))
-	var iron := _mat("photo_neighbor_iron",Color("#373a37"))
-	var wood := _mat("photo_neighbor_wood",Color("#78564b"))
-	var offset := -depth+.07 if portal else .07
-	var ground := minf(ceiling,h-2.2)
+	var blue := _mat("mapped_wall_historic_neighbor_blue",Color("#71a6ad"))
+	var trim := _mat("mapped_wall_historic_neighbor_limestone",Color("#d0c9b0"))
+	blue = real_facades.monte_block.legacy_material(profile_id,"base_color",blue)
+	trim = real_facades.monte_block.legacy_material(profile_id,"trim_color",trim)
+	var ochre := _mat("mapped_wall_historic_neighbor_yellow",_photo_neighbor_paint(0,profile_id))
+	var dark := _mat("photo_neighbor_recess",Color("#29383a"))
+	var shutter := _mat("photo_neighbor_shutter_silver",Color("#92968d"))
+	var ribs := _mat("photo_neighbor_shutter_ribs",Color("#555d59"))
+	var iron := _mat("photo_neighbor_aged_iron",Color("#39392f"))
+	var rust := _mat("photo_neighbor_iron_rust",Color("#69563f"))
+	var wood := _mat("historic_joinery_neighbor_teal",Color("#455f5b"))
+	var rose := _mat("historic_joinery_neighbor_rose",Color("#806052"))
+	wood = real_facades.monte_block.legacy_material(profile_id,"joinery_color",wood)
+	rose = real_facades.monte_block.legacy_material(profile_id,"joinery_color",rose)
+	var pier := blue if kind<=1 else trim
+	var back := -depth+.07 if portal else .07
+	# Rectangular load-bearing piers, kept inside the mapped frontage.
 	if portal:
 		for i in range(count+1):
-			var x := lerpf(-length*.5+.34,length*.5-.34,float(i)/float(count))
-			var p := mid+t*x-n*.33
-			if depth<.5: continue
-			_cube(p+Vector3.UP*(ground*.5),Vector3(.52,ground,.52),blue if kind<=1 else stone,angle,true)
-			if kind>0: _cube(p+Vector3.UP*(ground-.14),Vector3(.67,.26,.65),stone,angle)
+			var x := lerpf(-length*.5+.28,length*.5-.28,float(i)/float(count))
+			var p := mid+t*x-n*.35
+			var width := .56 if kind==0 else .44
+			_cube(p+Vector3.UP*(ceiling*.5),Vector3(width,ceiling,.56),pier,angle,true)
+			if kind>0:
+				_cube(p+Vector3.UP*.15,Vector3(width+.12,.30,.66),pier,angle)
+				_cube(p+Vector3.UP*(ceiling-.14),Vector3(width+.20,.28,.70),trim,angle)
 	for i in range(count):
 		var p := mid+t*((float(i)+.5)*step-length*.5)
-		var q := p+n*offset
+		var q := p+n*back
+		var w := step-.62
 		if _wall_has_opening(lower,q,n):
-			var w := step*.84
-			_cube(q+Vector3.UP*(ground*.5),Vector3(step-.04,ground-.06,.06),blue if kind<=1 else stone,angle)
-			_cube(q+n*.07+Vector3.UP*1.48,Vector3(w,2.78,.09),metal if kind==0 or i%2==0 else wood,angle)
-			_register_npc_door(q+n*.13,n,"shop",minf(w,1.5))
-			if kind==0 or i%2==0:
-				for k in range(13):
-					_cube(q+n*.13+Vector3.UP*(.18+float(k)*.20),Vector3(w-.03,.035,.025),dark,angle)
-			if ground>3.7:
-				_cube(q+n*.10+Vector3.UP*(ground-.55),Vector3(w,.64,.075),dark,angle)
-		var upper := h-ground
-		var y := ground+upper*.48 if kind!=0 else h-1.15
-		var ww := step*.76 if kind==0 else minf(step*.55,1.45)
-		var wh := minf(upper*.70,2.5) if kind!=0 else .95
-		_cube(p+n*.07+Vector3.UP*y,Vector3(ww,wh,.09),dark,angle)
-		if kind==0:
-			for k in range(4):
-				_cube(p+n*.13+Vector3.UP*(y-wh*.5+float(k)*wh/3.0),Vector3(ww,.045,.05),metal,angle)
-		else:
-			_cube(p+n*.13+Vector3.UP*y,Vector3(ww-.10,wh-.12,.06),wood,angle)
-			for side in [-1.0,1.0]:
-				_cube(p+t*float(side)*(ww*.5+.07)+n*.14+Vector3.UP*y,Vector3(.13,wh+.18,.16),stone,angle)
-			_cube(p+n*.13+Vector3.UP*(y+wh*.5+.10),Vector3(ww+.32,.18,.22),stone,angle)
-			var floor_y := y-wh*.5
-			_cube(p+n*.32+Vector3.UP*floor_y,Vector3(step*.88,.16,.75),stone,angle)
-			for k in range(7):
-				_cube(p+t*(float(k)/6.0-.5)*step*.80+n*.68+Vector3.UP*(floor_y+.47),Vector3(.035,.84,.04),iron,angle)
-			_cube(p+n*.68+Vector3.UP*(floor_y+.90),Vector3(step*.84,.05,.06),iron,angle)
-	_cube(mid+n*.06+Vector3.UP*(ground+.12),Vector3(length,.23,.23),ochre if kind==0 else stone,angle)
-	_cube(mid+n*.10+Vector3.UP*(h-.12),Vector3(length,.24,.28),ochre if kind==0 else stone,angle)
+			if kind==0:
+				# The shop has two rows of broad rolling shutters behind a
+				# tall shaded portico, not colonial windows on a blank box.
+				_photo_neighbor_shutter(q,n,w,2.65,1.43,angle,shutter,ribs)
+				_photo_neighbor_shutter(q,n,w,1.65,4.72,angle,shutter,ribs)
+				_cube(q+n*.03+Vector3.UP*3.18,Vector3(step-.02,.42,.22),blue,angle)
+			else:
+				var door_w := minf(w,1.55)
+				_cube(q+n*.04+Vector3.UP*1.88,Vector3(door_w,3.52,.09),dark,angle)
+				_cube(q+n*.10+Vector3.UP*1.83,Vector3(door_w-.12,3.34,.07),wood if kind==1 else rose,angle)
+				_cube(q+n*.15+Vector3.UP*1.83,Vector3(.055,3.32,.04),trim,angle)
+				for y in [.65,1.9,3.15]:
+					_cube(q+n*.16+Vector3.UP*float(y),Vector3(door_w-.20,.055,.035),trim,angle)
+				_cube(q+n*.08+Vector3.UP*3.87,Vector3(door_w+.20,.30,.16),dark,angle)
+			_register_npc_door(q+n*.16,n,"shop" if kind==0 else "home",minf(w,1.5))
+		if kind==0: continue
+		# Full-height balcony doors with raised jambs and a small pediment.
+		var floor_y := ceiling+.12
+		var top := h-.98
+		var wh := top-floor_y
+		var ww := minf(step*.57,1.40)
+		var y := floor_y+wh*.5
+		_cube(p+n*.055+Vector3.UP*y,Vector3(ww,wh,.08),dark,angle)
+		_cube(p+n*.11+Vector3.UP*y,Vector3(ww-.12,wh-.10,.06),wood if (i+kind)%3!=0 else rose,angle)
+		_cube(p+n*.155+Vector3.UP*y,Vector3(.045,wh-.12,.035),trim,angle)
+		for side in [-1.0,1.0]:
+			_cube(p+t*float(side)*(ww*.5+.08)+n*.13+Vector3.UP*y,Vector3(.14,wh+.20,.20),trim,angle)
+		_cube(p+n*.13+Vector3.UP*(top+.08),Vector3(ww+.38,.17,.27),trim,angle)
+		_photo_neighbor_relief(p+Vector3.UP*(top+.18),t,n,ww+.30,trim)
+		for k in range(6):
+			_cube(p+n*.155+Vector3.UP*(top-.24-float(k)*.13),Vector3(ww-.18,.025,.035),dark,angle)
+		# Shallow cross/diamond relief reads as stucco ornament at street
+		# distance without meshes, decals or one node per decorative piece.
+		_cube(p+n*.15+Vector3.UP*(top+.39),Vector3(.24,.10,.12),trim,angle)
+		_cube(p+n*.15+Vector3.UP*(top+.39),Vector3(.09,.25,.13),trim,angle)
+	if kind==0:
+		# Broad ochre fascia and continuous narrow clerestory, as photographed.
+		var y := h-.82
+		_cube(mid+n*.05+Vector3.UP*y,Vector3(length-.30,.58,.09),dark,angle)
+		for k in range(1,maxi(2,ceili(length/.85))):
+			var x := -length*.5+float(k)*length/float(maxi(2,ceili(length/.85)))
+			_cube(mid+t*x+n*.11+Vector3.UP*y,Vector3(.045,.58,.045),shutter,angle)
+		_cube(mid+n*.11+Vector3.UP*(y-.34),Vector3(length,.12,.20),ochre,angle)
+		_cube(mid-n*(depth*.5)+Vector3.UP*(ceiling-.10),Vector3(length,.20,depth),blue,angle)
+		for i in range(count+1):
+			var x := lerpf(-length*.5+.30,length*.5-.30,float(i)/float(count))
+			_cube(mid+t*x-n*(depth*.5)+Vector3.UP*(ceiling-.23),Vector3(.16,.24,depth),ribs,angle)
+	else:
+		# One continuous iron balcony, not isolated window railings.
+		var floor_y := ceiling+.12
+		var width := length-.18
+		_cube(mid+n*.31+Vector3.UP*floor_y,Vector3(width,.18,.79),trim,angle)
+		_cube(mid+n*.34+Vector3.UP*(floor_y-.16),Vector3(width,.15,.66),rust,angle)
+		var rail_n := .68
+		for y in [.17,1.05]:
+			_cube(mid+n*rail_n+Vector3.UP*(floor_y+float(y)),Vector3(width,.055,.055),iron,angle)
+		var bars := clampi(ceili(width/.24),8,96)
+		for i in range(bars+1):
+			var x := (float(i)/float(bars)-.5)*width
+			_cube(mid+t*x+n*rail_n+Vector3.UP*(floor_y+.60),Vector3(.026,.91,.035),iron,angle)
+			if i%2==1:
+				_cube(mid+t*x+n*rail_n+Vector3.UP*(floor_y+.57),Vector3(.14,.035,.04),rust,angle)
+		# Return rails and regularly spaced corbels attach the balcony.
+		for side in [-1.0,1.0]:
+			_cube(mid+t*float(side)*width*.5+n*.35+Vector3.UP*(floor_y+1.05),Vector3(.05,.055,.68),iron,angle)
+		for i in range(count+1):
+			var x := lerpf(-width*.5+.12,width*.5-.12,float(i)/float(count))
+			_cube(mid+t*x+n*.29+Vector3.UP*(floor_y-.31),Vector3(.20,.32,.52),trim,angle)
+	# Layered cornice, weathered parapet and small roofline posts.
+	_cube(mid+n*.09+Vector3.UP*(h-.42),Vector3(length,.16,.30),trim if kind>0 else ochre,angle)
+	_cube(mid+n*.12+Vector3.UP*(h-.22),Vector3(length,.20,.40),trim if kind>0 else ochre,angle)
+	_cube(mid+n*.12+Vector3.UP*(h-.08),Vector3(length,.10,.46),trim,angle)
+	if kind>0:
+		for i in range(count+1):
+			var x := lerpf(-length*.5+.18,length*.5-.18,float(i)/float(count))
+			_cube(mid+t*x+Vector3.UP*(h+.14),Vector3(.21,.36,.27),trim,angle)
+	# A handful of placed chips/damp streaks replaces dense noisy plaster.
+	var stain := _mat("photo_neighbor_damp",Color("#79786a"))
+	for i in range(count):
+		var p := mid+t*((float(i)+.23)*step-length*.5)+n*.025
+		_cube(p+Vector3.UP*(h-.63),Vector3(minf(.26,step*.12),.30,.025),stain,angle)
 
 func _historic_edge_key(edge: Dictionary) -> String:
 	var a := String(edge.get("a_id",""))
