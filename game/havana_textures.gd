@@ -9,7 +9,7 @@ var prepared_surfaces: Dictionary = {}
 # Produce only Image data on the worker; ImageTexture creation stays on
 # the main thread, preserving the original resolution and material quality.
 func prepare_images(with_detail: bool) -> void:
-	for kind in ["plaster","asphalt","stone","tile","wood","cardboard"]:
+	for kind in ["plaster","asphalt","stone","tile","wood","cardboard","courtyard_concrete"]:
 		prepared_albedo[kind] = _albedo_image(kind)
 		if with_detail: prepared_surfaces[kind] = _surface_images(kind)
 var normal_textures: Dictionary = {}
@@ -51,7 +51,7 @@ func _surface_images(kind: String) -> Array:
 				"plaster":
 					h -= .16*smoothstep(.60,.72,c+s*.20)
 					r = .76+.20*s
-				"asphalt","stone":
+				"asphalt","stone","courtyard_concrete":
 					var seam := 1.0-smoothstep(.008,.028,absf(c-.53))
 					h -= seam*smoothstep(.48,.68,s)*.13
 					r = .87+.10*f
@@ -139,6 +139,12 @@ func _albedo_image(kind: String) -> Image:
 				var stain: float = smoothstep(.60,.78,s)
 				tone = .95+.035*f-crack*.05-stain*.035
 				pixel = Color(tone,tone*.99,tone*.96)
+			elif kind=="courtyard_concrete":
+				var crack: float = (1.0-smoothstep(.004,.017,absf(c-.52)))*smoothstep(.40,.66,s)
+				var stain: float = smoothstep(.53,.77,s)
+				var worn: float = smoothstep(.63,.77,c)
+				tone = .80+.12*f+.10*c-crack*.32-stain*.18-worn*.08
+				pixel = Color(tone,tone*.995,tone*.96)
 			elif kind=="tile":
 				var xx: int = posmod(x,64)
 				var yy: int = posmod(y,64)
@@ -171,7 +177,7 @@ func material(base: StandardMaterial3D,kind: String) -> StandardMaterial3D:
 	m.albedo_texture = _texture(kind)
 	m.uv1_triplanar = true
 	m.uv1_world_triplanar = true
-	var scale_value: float = .5 if kind=="tile" else (.35 if kind=="asphalt" else .65)
+	var scale_value: float = .5 if kind=="tile" else (.35 if kind in ["asphalt","courtyard_concrete"] else .65)
 	m.uv1_scale = Vector3.ONE*scale_value
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	materials[key] = m
