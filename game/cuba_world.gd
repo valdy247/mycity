@@ -288,7 +288,7 @@ func _textured(base: StandardMaterial3D,at: Vector3) -> StandardMaterial3D:
 		if mats[key]!=base:
 			continue
 		var k := String(key)
-		if k.begins_with("mapped_wall") or k.begins_with("custom_wall") or k.begins_with("monte_shaded_mapped_wall_monte_phase2_") or k.begins_with("phase2_avenue_bay_") or k.begins_with("plaster") or k in ["home_old","alborada_wall","market_wall"]:
+		if k.begins_with("mapped_wall") or k.begins_with("monte_wall") or k.begins_with("monte_shaded_") or k.begins_with("custom_wall") or k.begins_with("monte_shaded_mapped_wall_monte_phase2_") or k.begins_with("phase2_avenue_bay_") or k.begins_with("plaster") or k in ["home_old","alborada_wall","market_wall"]:
 			kind = "plaster"
 		elif k in ["asphalt_cuba"]:
 			kind = "asphalt"
@@ -2028,7 +2028,7 @@ func _street_facing_walls(poly: PackedVector2Array) -> Array:
 		var samples := maxi(1,ceili(length/7.0))
 		for j in range(samples):
 			var p := a.lerp(b,(float(j)+.5)/float(samples))
-			for road in geography.roads_near(p,18.0):
+			for road in geography.roads_near(p,24.0):
 				if not bool(road.driveable): continue
 				var ra: Vector3 = road.a
 				var rb: Vector3 = road.b
@@ -2038,11 +2038,12 @@ func _street_facing_walls(poly: PackedVector2Array) -> Array:
 				var distance := p.distance_to(q)
 				if distance<.1 or n.dot((q-p)/distance)<.85: continue
 				var gap := distance-float(road.width)*.5
-				if gap<-.20 or gap>7.5: continue
+				var max_gap := 12.5 if _district_calzada(road) else 7.5
+				if gap<-.20 or gap>max_gap: continue
 				# A segment endpoint is not a parallel frontage on the
 				# adjoining street. Require a point directly across it.
 				if absf((q-p).dot(t))>1.8: continue
-				var score := gap+(0.0 if _arcade_edge(road) else 1.25)
+				var score := gap+(0.0 if _district_calzada(road) else 1.25)
 				if score<best:
 					best = score
 					chosen = road
@@ -3059,8 +3060,8 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 func _district_profile(id: String) -> String:
 	var bucket := posmod(("district-portal-v2:"+id).hash(),100)
 	if bucket<10: return "special"
-	if bucket<70: return "columns"
-	if bucket<80: return "ruin"
+	if bucket<85: return "columns"
+	if bucket<95: return "ruin"
 	return "open"
 
 func _district_calzada(road: Dictionary) -> bool:
@@ -3084,20 +3085,34 @@ func _district_area(poly: PackedVector2Array) -> float:
 	return absf(area)*.5
 
 func _district_cut(poly: PackedVector2Array,front: Dictionary,depth: float) -> PackedVector2Array:
-	# Half-plane clipping a concave lot may join disconnected pieces with
-	# fictitious walls. Only use this operation on convex, valid footprints.
-	var sign_value := 0.0
-	for i in range(poly.size()):
-		var cross := (poly[(i+1)%poly.size()]-poly[i]).cross(poly[(i+2)%poly.size()]-poly[(i+1)%poly.size()])
-		if absf(cross)<.001: continue
-		if sign_value==0.0: sign_value = signf(cross)
-		elif signf(cross)!=sign_value: return PackedVector2Array()
-	var cut := _arcade_cut(poly,front,depth)
-	if cut.size()<3 or _district_area(cut)<maxf(9.0,_district_area(poly)*.50): return PackedVector2Array()
+	# Intersect with a true finite half-plane covering the parcel. This
+	# supports concave lots when the rear remains one connected polygon.
+	var mid: Vector3 = front.mid
+	var n3: Vector3 = front.normal
+	var n := Vector2(n3.x,n3.z)
+	var t := Vector2(-n.y,n.x)
+	var origin := Vector2(mid.x,mid.z)-n*depth
+	var reach := depth+10.0
+	for p in poly: reach = maxf(reach,p.distance_to(origin)+10.0)
+	var half_plane := PackedVector2Array([origin-t*reach,origin+t*reach,origin+t*reach-n*reach,origin-t*reach-n*reach])
+	var pieces := Geometry2D.intersect_polygons(poly,half_plane)
+	if pieces.size()!=1: return PackedVector2Array()
+	var cut: PackedVector2Array = pieces[0]
+	if cut.size()<3 or Geometry2D.triangulate_polygon(cut).is_empty() or _district_area(cut)<maxf(5.0,_district_area(poly)*.32): return PackedVector2Array()
+	var a: Vector3 = front.a
+	var b: Vector3 = front.b
+	var samples := maxi(3,ceili(a.distance_to(b)/2.0))
+	var valid := 0
+	for i in range(samples):
+		var p := a.lerp(b,(float(i)+.5)/float(samples))-n3*(depth-.045)
+		if _wall_has_opening(cut,p,n3): valid += 1
+	if float(valid)/float(samples)<.50: return PackedVector2Array()
 	return cut
 
 func _district_palette(seed_value: int) -> Color:
-	var colors := ["#a5b9ad","#c9b292","#b6d3d4","#bb9183","#d9c69b","#b2aaa2","#a1b0bf","#c98e89","#8cad9b","#e0d9c7","#a8a096","#c7b5cc","#7fa5b5","#d1a968","#c4baaa","#a8bdc9","#d0b3a2","#b9c29d","#9f9a91","#e2c1ab"]
+	# Reference photographs and Calzada video: warm chalk, cement, washed
+	# colonial blues, mint, ochre and old rose. Dark saturated colors are accents.
+	var colors := ["#d8d3c5","#d2c6ad","#c7bba4","#e0d9ca","#c8c6bc","#d9cdb8","#e2e0d5","#a5a49c","#b9b5ab","#aaa69c","#c1bfb6","#82a8c7","#8dbbc3","#a8c8d0","#a4bba5","#99c585","#d1b77d","#bca16b","#c49c91","#c1a8a0"]
 	return Color(colors[posmod(seed_value,colors.size())])
 
 func _district_inside(poly: PackedVector2Array,p: Vector3,t: Vector3,n: Vector3,half_width: float,half_depth: float) -> bool:
@@ -3142,7 +3157,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 	var stone := _mat("facade_trim",Color("#c5baa5"))
 	var iron := _mat("facade_iron",Color("#393d3a"))
 	var dark := _mat("facade_shadow",Color("#414b4a"))
-	var joinery := ["#64796c","#7b5944","#416875","#b3ad9f","#60757a","#54443e","#c3c5bf","#8e695c"]
+	var joinery := ["#466759","#70483a","#416875","#a5a29a","#557278","#493d36","#8e9694","#80534a"]
 	for i in range(count):
 		var s := posmod(seed_value+i*17,997)
 		var p := a+t*(float(i)+.5)*step
@@ -3196,7 +3211,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 			_cube(top_q+Vector3.UP*y,Vector3(w,wh,.08),dark,angle)
 			_cube(top_q+n*.065+Vector3.UP*y,Vector3(.055,wh,.075),join,angle)
 			_cube(top_q+n*.07+Vector3.UP*(y+wh*.5+.07),Vector3(w+.16,.12,.13),stone,angle)
-			if posmod(s+level,4)==0 and level<4:
+			if (posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4:
 				_cube(top_q+n*.23+Vector3.UP*(y-wh*.5),Vector3(w+.30,.14,.42),stone,angle)
 				_cube(top_q+n*.42+Vector3.UP*(y-wh*.5+.58),Vector3(w+.26,.05,.05),iron,angle)
 				for k in range(4):
@@ -3209,6 +3224,14 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 	var cornice := top_mid+n*(upper_offset+.045)
 	if _wall_has_opening(upper,cornice,n) and _wall_has_opening(upper,cornice-t*(length*.5-.12),n) and _wall_has_opening(upper,cornice+t*(length*.5-.12),n):
 		_cube(top_mid+n*(upper_offset+.055)+Vector3.UP*(h-.12),Vector3(length-.24,.19,.13),stone,angle)
+
+func _district_round_band(p: Vector3,mat: StandardMaterial3D) -> void:
+	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
+	var origin := Vector3(float(tile.x)*96.0,0,float(tile.y)*96.0)
+	var key := str(tile)+":"+str(mat.get_instance_id())
+	if not monte_columns.has(key):
+		monte_columns[key] = {"origin":origin,"material":mat,"transforms":[]}
+	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.356,.94,.356)),p+Vector3.UP*.80-origin))
 
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array) -> bool:
 	var id := String(fp.id)
@@ -3223,15 +3246,21 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 		if not _district_calzada(face.road): continue
 		if main.is_empty() or float(face.score)<float(main.score): main = face
 	var style := "residential" if main.is_empty() else _district_profile(id)
+	# Missing height tags were producing long rows of one-storey houses.
+	# Keep measured heights/levels; estimated Calzada buildings follow its
+	# historic 2–3 floor rhythm, including tall ground-floor arcades.
+	if not main.is_empty() and height_source=="estimated":
+		var level_bucket := posmod(("calzada-levels:"+id).hash(),100)
+		h = 4.05 if level_bucket<7 else (7.35 if level_bucket<58 else (10.55 if level_bucket<96 else 13.75))
 	var lower := poly
 	var upper := poly
 	var depth := 0.0
-	var ceiling := minf(3.1,h)
+	var ceiling := minf(3.6 if not main.is_empty() else 3.1,h)
 	var covered := false
 	if not main.is_empty():
 		var front_length := Vector3(main.a).distance_to(Vector3(main.b))
-		if front_length>=4.0 and h>=2.8:
-			for candidate_depth in [2.75,2.35,1.95]:
+		if front_length>=2.8 and h>=2.8:
+			for candidate_depth in [2.75,2.35,1.95,1.65,1.40]:
 				var candidate := _district_cut(poly,main,float(candidate_depth))
 				if candidate.is_empty(): continue
 				var feasible := true
@@ -3239,9 +3268,11 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 					var t := (Vector3(main.b)-Vector3(main.a)).normalized()
 					var n: Vector3 = main.normal
 					var count := maxi(1,roundi((front_length-1.1)/3.0))
+					var supports := 0
 					for j in range(count+1):
 						var p := Vector3(main.a)+t*(.55+(front_length-1.1)*float(j)/float(count))-n*.43
-						if not _district_inside(poly,p,t,n,.32,.32): feasible = false
+						if _district_inside(poly,p,t,n,.32,.32): supports += 1
+					feasible = supports>=1
 				if not feasible: continue
 				lower = candidate
 				depth = float(candidate_depth)
@@ -3251,7 +3282,7 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 			style = "direct"
 		elif style in ["special","columns"]:
 			covered = true
-			ceiling = minf(3.55,h-.32)
+			ceiling = minf(3.8,h-.32)
 		elif style=="open":
 			upper = lower
 		elif style=="ruin":
@@ -3279,17 +3310,28 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 		var count := maxi(1,roundi((length-1.1)/3.0))
 		if covered:
 			var trim := _mat("monte_capital",Color("#d1c8b7"))
-			var column := _mat("district_column_"+str(posmod(seed_value,20)),paint.lightened(.12))
+			var column := _mat("district_column_"+str(posmod(seed_value,20)),paint.lightened(.06))
+			var base_colors := ["#27608b","#284e70","#944a3b","#8f7553","#557b69","#a67a1e","#777770"]
+			var accent_index := posmod(seed_value,base_colors.size())
+			var base_paint := _mat("district_column_base_"+str(accent_index),Color(base_colors[accent_index]))
 			for j in range(count+1):
 				var p := a+t*(.55+(length-1.1)*float(j)/float(count))-n*.43
+				if not _district_inside(poly,p,t,n,.32,.32): continue
 				if style=="special" or seed_value%3==0:
 					_cube(p+Vector3.UP*ceiling*.5,Vector3(.45,ceiling,.45),column,angle,true)
 					_cube(p+Vector3.UP*.12,Vector3(.62,.24,.62),trim,angle)
 					_cube(p+Vector3.UP*(ceiling-.13),Vector3(.62,.26,.62),trim,angle)
+					if seed_value%5!=0:
+						_cube(p+Vector3.UP*.63,Vector3(.46,1.04,.46),base_paint,angle)
 				else:
 					_monte_column(p,ceiling,column,angle)
+					# The base remains round: no square sleeves on round columns.
+					if seed_value%5!=0:
+						_district_round_band(p,base_paint)
 			# Open arcade remains clear, with a continuous roof rather than floating pieces.
-			_cube(main.mid-n*.43+Vector3.UP*(ceiling-.09),Vector3(length-1.0,.18,.48),trim,angle)
+			var beam_center: Vector3 = main.mid-n*.43
+			if _district_inside(poly,beam_center,t,n,(length-1.0)*.5,.24):
+				_cube(beam_center+Vector3.UP*(ceiling-.09),Vector3(length-1.0,.18,.48),trim,angle)
 			if style=="special" and ceiling>=2.80:
 				# Stepped segmental arches, attached to the roof beam. Nothing
 				# crosses the pavement below the minimum pedestrian clearance.
@@ -3298,6 +3340,7 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 				if arch_width>=.8:
 					for j in range(count):
 						var center := a+t*(.55+(float(j)+.5)*spacing)-n*.43
+						if not _district_inside(poly,center,t,n,arch_width*.5,.24): continue
 						for k in range(9):
 							var u := (float(k)+.5)/9.0*2.0-1.0
 							var thickness := .13+.43*u*u
@@ -3343,7 +3386,7 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 	return true
 
 func _make_mapped_buildings(public_anchor: Vector3) -> void:
-	var palette: Array[Color] = [Color("#a5b2a5"),Color("#c3b49b"),Color("#a2b8ba"),Color("#b19a88"),Color("#c3bc9d"),Color("#a4a29a"),Color("#b8ad99")]
+	var palette: Array[Color] = [Color("#d8d3c5"),Color("#b9b5ab"),Color("#82a8c7"),Color("#a4bba5"),Color("#d1b77d"),Color("#c49c91"),Color("#c8c6bc")]
 	var market_pos: Vector3 = geography.project(23.1234716,-82.3659728)
 	var market_poly_id := ""
 	var home_pin := geography.project(23.1223007,-82.3668138)
@@ -3413,9 +3456,26 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		# Phase 2: dress only ordinary, unedited residential footprints near the playable district.
 		var residential_kind := String(tags.get("building","yes"))
 		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
-		var ordinary := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","commercial","retail"]
+		var ordinary := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","detached","semidetached_house","commercial","retail"]
 		if ordinary and not _district_home_reserved(poly,district_home_points):
-			var district_faces: Array = faces if not faces.is_empty() else _street_facing_walls(poly)
+			var district_faces: Array = _street_facing_walls(poly)
+			if not monte_front.is_empty():
+				var already_found := false
+				for face in district_faces:
+					if _same_wall(face,monte_front): already_found = true
+				var mp: Vector3 = monte_front.mid
+				var mn: Vector3 = monte_front.normal
+				if not already_found and _wall_has_opening(poly,mp+mn*.045,mn):
+					var candidate_face := monte_front.duplicate()
+					candidate_face["score"] = 12.0
+					district_faces.append(candidate_face)
+			if district_faces.is_empty() and not front.is_empty():
+				var fp_mid: Vector3 = front.mid
+				var fn: Vector3 = front.normal
+				if _wall_has_opening(poly,fp_mid+fn*.045,fn):
+					var fallback := front.duplicate()
+					fallback["score"] = 15.0
+					district_faces.append(fallback)
 			if _district_build(fp,tile,h,height_source,district_faces):
 				continue
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
@@ -3946,7 +4006,7 @@ func _register_npc_door(threshold: Vector3,normal: Vector3,kind: String,width: f
 	npc_doorways.append({"threshold":threshold,"normal":normal.normalized(),"kind":kind,"width":width})
 
 func _monte_color(index: int) -> Color:
-	var palette: Array[Color] = [Color("#8fbdac"),Color("#dbada7"),Color("#70b7c8"),Color("#d8c096"),Color("#a5c9cb"),Color("#c4a18b"),Color("#e2d1b4")]
+	var palette: Array[Color] = [Color("#d8d3c5"),Color("#c49c91"),Color("#82a8c7"),Color("#d1b77d"),Color("#8dbbc3"),Color("#a4bba5"),Color("#c8c6bc")]
 	return palette[posmod(index,palette.size())]
 
 func _nearest_monte_street(p: Vector3,tangent: Vector3) -> Dictionary:
@@ -4339,7 +4399,7 @@ func _facade(lot: Dictionary,index: int,service: String) -> void:
 		incident_services["hospital" if service.begins_with("HOSPITAL") else "police"] = c+front*4.8
 	var angle := atan2(front.x,front.z)
 	var basis := Basis(Vector3.UP,angle)
-	var palette: Array[Color] = [Color("#9bafa3"),Color("#b4ab92"),Color("#8eabb1"),Color("#b69883"),Color("#c1b995"),Color("#92918b"),Color("#a8a18c")]
+	var palette: Array[Color] = [Color("#d8d3c5"),Color("#d2c6ad"),Color("#82a8c7"),Color("#c49c91"),Color("#d1b77d"),Color("#b9b5ab"),Color("#a4bba5")]
 	var monte := _arcade_edge(lot.edge)
 	var plaster := _mat("monte_wall"+str(index%7),_monte_color(index)) if monte else _mat("plaster"+str(index%7),palette[index%7])
 	var weathered := _mat("weathered",Color("#8d8574"))
