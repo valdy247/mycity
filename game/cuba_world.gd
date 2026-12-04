@@ -3237,6 +3237,79 @@ func _district_estimated_calzada_height(id: String) -> float:
 	var bucket := posmod(("calzada-levels:"+id).hash(),100)
 	return 4.05 if bucket<7 else (7.35 if bucket<58 else (10.55 if bucket<96 else 13.75))
 
+# Ruins are masonry shells, not a shortened solid extrusion. Real openings
+# reveal the empty interior; every surviving upper pier rests on a lower pier.
+func _district_ruin_shell(poly: PackedVector2Array,h: float,seed_value: int) -> void:
+	var tones := ["#ad9878","#a7a095","#c5b798","#9c8978","#b2a38e"]
+	var tone_index := posmod(seed_value,tones.size())
+	var masonry := _mat("mapped_wall_ruin_"+str(tone_index),Color(tones[tone_index]))
+	var trim := _mat("ruin_cornice",Color("#8f8577"))
+	var exposed := _mat("ruin_exposed_brick",Color("#9b6951"))
+	var iron := _mat("ruin_iron",Color("#514a43"))
+	var stone := _mat("ruin_rubble",Color("#a9a094"))
+	var floors := clampi(roundi(h/3.35),2,4)
+	var floor_height := clampf(h/float(floors),2.65,3.65)
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,0,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,0,poly[(e+1)%poly.size()].y)
+		var length := a.distance_to(b)
+		if length<.65: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var check := mid+n*.12
+		if Geometry2D.is_point_in_polygon(Vector2(check.x,check.z),poly): n = -n
+		var angle := atan2(n.x,n.z)
+		var bays := maxi(1,ceili(length/3.15))
+		var bay_width := length/float(bays)
+		for j in range(bays):
+			var s := posmod(seed_value+e*31+j*17,997)
+			var p := a+t*(float(j)+.5)*bay_width-n*.22
+			var width := bay_width-.07
+			if width<.50 or not _district_inside(poly,p,t,n,width*.5,.15): continue
+			var surviving := floors
+			if posmod(s,7)<2: surviving = maxi(1,floors-1)
+			if posmod(s,13)==0: surviving = 1
+			var pier := minf(.55,width*.26)
+			var opening := width-2.0*pier
+			if opening<.48:
+				_cube(p+Vector3.UP*(floor_height*.5),Vector3(width,floor_height,.30),masonry,angle,true)
+				continue
+			for level in range(surviving):
+				var base_y := float(level)*floor_height
+				for side in [-1.0,1.0]:
+					var post := p+t*float(side)*(width-pier)*.5
+					_cube(post+Vector3.UP*(base_y+floor_height*.5),Vector3(pier,floor_height,.30),masonry,angle,true)
+				# Ground floor has door voids and occasional low window sills.
+				var sill := .10 if level==0 else .72
+				if level==0 and posmod(s,4)==0: sill = .70
+				var head := .48 if level==0 else .55
+				_cube(p+Vector3.UP*(base_y+sill*.5),Vector3(opening+.02,sill,.30),masonry,angle,true)
+				_cube(p+Vector3.UP*(base_y+floor_height-head*.5),Vector3(opening+.02,head,.30),masonry,angle,true)
+				if level>0:
+					_cube(p+Vector3.UP*(base_y+.63),Vector3(opening+.12,.15,.38),trim,angle)
+					if posmod(s+level,4)==0:
+						var rail := p+n*.13
+						for k in range(3):
+							_cube(rail+t*(float(k)-1.0)*opening*.29+Vector3.UP*(base_y+1.04),Vector3(.035,.61,.04),iron,angle)
+						_cube(rail+Vector3.UP*(base_y+1.34),Vector3(opening*.82,.045,.05),iron,angle)
+				if posmod(s+level,3)==0:
+					var scar := p+t*(width-pier)*.5+n*.155
+					_cube(scar+Vector3.UP*(base_y+floor_height*.62),Vector3(pier*.60,.48,.022),exposed,angle,false,true)
+			# Broken parapet on top of standing masonry, never unsupported blocks.
+			if posmod(s,3)!=0:
+				var rise := .20+float(posmod(s,5))*.13
+				var crest := p+t*(width-pier)*.5
+				_cube(crest+Vector3.UP*(float(surviving)*floor_height+rise*.5),Vector3(pier*.88,rise,.28),exposed,angle,true)
+			# Rubble behind the original facade. Keep fragments small and
+			# ensure the rotated pieces remain within the original parcel.
+			for k in range(3):
+				var q := p-n*(.60+float(k)*.38)+t*(float(posmod(s+k*7,5))-2.0)*width*.10
+				if not _district_inside(poly,q,t,n,.42,.42): continue
+				var rh := .12+float(posmod(s+k*11,4))*.09
+				_cube(q+Vector3.UP*(rh*.5),Vector3(.38+float(k)*.08,rh,.33),stone if k!=1 else exposed,angle+float(posmod(s+k,7))*.18)
+	# No continuous roof is placed on a collapsed shell.
+
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array) -> bool:
 	var id := String(fp.id)
 	var poly: PackedVector2Array = fp.poly
@@ -3301,13 +3374,15 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 			upper = lower
 		elif style=="ruin":
 			upper = lower
-			h = minf(h,2.3+float(seed_value%5)*.38)
-			ceiling = minf(3.1,h)
+			h = clampf(h,6.7,10.95)
+			ceiling = minf(3.6,h)
 	if covered:
 		var shaded := _mat("mapped_wall_district_shade_"+str(posmod(seed_value,20)),paint.darkened(.18))
 		shaded.cull_mode = BaseMaterial3D.CULL_DISABLED
 		if not _extrude(lower,0.0,ceiling,shaded,tile): return false
 		_extrude(poly,ceiling,h,wall,tile)
+	elif style=="ruin":
+		_district_ruin_shell(upper,h,seed_value)
 	else:
 		if not _extrude(upper,0.0,h,wall,tile): return false
 	if depth>0.0:
@@ -3368,23 +3443,14 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 				if _district_inside(poly,p-n*depth*.53,t,n,.25,.25):
 					monte_walkways.append({"a":run_a,"b":run_b,"door":door,"kind":"home"})
 		else:
-			# Partial ruin: masonry fragments stay attached to the mapped lot
-			# and rubble stays behind its frontage, not on the sidewalk.
-			var rubble := _mat("old_stone",Color("#a5a095"))
-			for j in range(count):
-				var p := a+t*(float(j)+.5)*length/float(count)-n*.46
-				if _district_inside(poly,p,t,n,.35,.24) and posmod(seed_value+j,3)!=0:
-					var rh := .35+float(posmod(seed_value+j*3,7))*.23
-					_cube(p+Vector3.UP*rh*.5,Vector3(.60,rh,.36),wall,angle,true)
-				var q := p-n*.78
-				if _district_inside(poly,q,t,n,.34,.30):
-					_cube(q+Vector3.UP*.11,Vector3(.62,.22,.48),rubble,angle+.22)
-				# Irregular surviving wall crest, supported by the rear mass.
-				var remnant := a+t*(float(j)+.5)*length/float(count)-n*(depth+.22)
-				var rw := minf(.72,length/float(count)*.27)
-				if posmod(seed_value+j,4)!=0 and _district_inside(lower,remnant,t,n,rw*.5,.17):
-					var rise := .22+float(posmod(seed_value+j*7,5))*.16
-					_cube(remnant+Vector3.UP*(h+rise*.5-.025),Vector3(rw,rise+.05,.30),wall,angle,true)
+			# A few surviving portal supports, not a continuous blank wall.
+			var remnant_mat := _mat("ruin_portal_remnant",Color("#a59a86"))
+			for j in range(count+1):
+				if posmod(seed_value+j*7,5)!=0: continue
+				var p := a+t*(.55+(length-1.1)*float(j)/float(count))-n*.43
+				if not _district_inside(poly,p,t,n,.30,.30): continue
+				var rh := .55+float(posmod(seed_value+j,4))*.42
+				_cube(p+Vector3.UP*(rh*.5),Vector3(.38,rh,.38),remnant_mat,angle,true)
 	if style!="ruin":
 		for face in faces:
 			var primary := _same_wall(face,main)
