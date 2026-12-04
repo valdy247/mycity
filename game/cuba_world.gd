@@ -2804,7 +2804,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-depth-v5d",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-inhabited-v6a",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3587,10 +3587,14 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 	var dark := _mat("facade_shadow",Color("#414b4a"))
 	var joinery := ["#466759","#70483a","#416875","#a5a29a","#557278","#493d36","#8e9694","#80534a"]
 	var visible_bays := 0
+	var interior := bool(face.get("interior",false))
+	var nearby: Array = geography.footprints_near(Vector3(face.mid),length*.5+13.0) if interior else []
 	district_quality.fronts += 1
 	for i in range(count):
 		var s := posmod(seed_value+i*17,997)
 		var p := a+t*(float(i)+.5)*step
+		var gap := _havana_gap(p,n,id,nearby) if interior else {"width":12.0,"id":""}
+		if interior and float(gap.width)<1.15: continue
 		var q := p+n*(ground_offset+.045)
 		var w := minf(step*(.68 if family in ["modern","commercial"] else .52),2.15 if family in ["modern","commercial"] else 1.48)
 		var door_h := minf(2.85 if family in ["colonial","republican","deco"] else 2.45,ceiling-.25)
@@ -3615,13 +3619,13 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 				_district_joinery(q,t,n,1.65,w,1.15,s,family,join,stone,iron,true)
 				q = exterior
 			else:
-				var garage := step>3.2 and (posmod(s,6)==0 or (family=="commercial" and posmod(s,3)==0))
+				var garage := not interior and step>3.2 and (posmod(s,6)==0 or (family=="commercial" and posmod(s,3)==0))
 				# Garages have wider steel shutters, but only where the bay fits.
 				if garage:
 					var wider := minf(step*.72,2.45)
 					if _wall_has_opening(ground,q-t*wider*.5,n) and _wall_has_opening(ground,q+t*wider*.5,n): w = wider
 				var lift := 0.0
-				if not covered and not garage and posmod(s,5)<3:
+				if not interior and not covered and not garage and posmod(s,5)<3:
 					lift = _district_step(q,n,w,angle,1+posmod(s,2),id)
 				door_h = minf(door_h,ceiling-.20-lift)
 				var display_shop := family=="commercial" and not garage and posmod(s,5)==0 and door_h>2.15
@@ -3653,6 +3657,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 			if condition>=2 and posmod(s,3)!=0 and _wall_has_opening(ground,patch_pos,n):
 				var repair := _mat("plaster_repair_"+str(posmod(s,4)),[Color("#968d7b"),Color("#b7a898"),Color("#c6c0b2"),Color("#a89b83")][posmod(s,4)])
 				_cube(patch_pos+n*.012+Vector3.UP*(.45+float(posmod(s,3))*.28),Vector3(minf(.26,step*.12),.22+float(posmod(s,4))*.12,.025),repair,angle, false,true)
+		if interior: _havana_gap_life(p,t,n,step,gap,s)
 		var remaining := h-ceiling
 		var floors := clampi(roundi(remaining/3.1),0,24)
 		if remaining<2.25 or floors==0: continue
@@ -3671,7 +3676,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 			_cube(inset+Vector3.UP*y,Vector3(w,wh,.08),_district_lit_glass() if posmod(s+level,13)==0 else dark,angle)
 			_cube(inset+n*.065+Vector3.UP*y,Vector3(.055,wh,.075),join,angle)
 			_district_joinery(inset,t,n,y,w,wh,s+level,family,join,stone,iron,true)
-			var balcony := (bool(face.get("corner",false)) or posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
+			var balcony := (not interior or float(gap.width)>=2.6) and (bool(face.get("corner",false)) or posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
 			if balcony and w+.35<step and _district_projection_clear(top_q,n,w+.30,.52):
 				_district_balcony(top_q,t,n,y-wh*.5,w,s+level,family,stone,iron)
 			elif posmod(s+level,9)==0 and level<4:
@@ -3686,6 +3691,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 	# Per-bay cornices follow stepped boundaries, not a detached straight beam.
 	for i in range(count):
 		var p := a+t*(float(i)+.5)*step
+		if interior and float(_havana_gap(p,n,id,nearby).width)<1.15: continue
 		var span := step-.16
 		if span<.50: continue
 		var hit := _district_wall_point(upper,p,t,n,span*.5,upper_offset)
@@ -3999,6 +4005,151 @@ func _district_audit_footprint(fp: Dictionary) -> void:
 			if district_quality_examples.size()<40: district_quality_examples.append(id+" / "+String(other.id)+" | huellas OSM superpuestas")
 			break
 
+# Havana V6: expose actual non-street walls, with clearance sampled against
+# original mapped footprints. A party wall is not a residential frontage.
+func _havana_inner_faces(poly: PackedVector2Array,existing: Array) -> Array:
+	var out: Array = []
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		if a.distance_to(b)<1.55: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var face := {"a":a,"b":b,"mid":mid,"normal":n,"interior":true}
+		var exists := false
+		for old in existing:
+			if _same_wall(face,old):
+				exists = true
+				break
+		if not exists: out.append(face)
+	return out
+
+func _havana_gap(p: Vector3,n: Vector3,id: String,nearby: Array) -> Dictionary:
+	var start := Vector2(p.x,p.z)
+	var direction := Vector2(n.x,n.z)
+	var finish := start+direction*12.0
+	var distance := 12.0
+	var neighbour := ""
+	for fp in nearby:
+		if String(fp.id)==id: continue
+		var poly: PackedVector2Array = fp.poly
+		if Geometry2D.is_point_in_polygon(start+direction*.06,poly):
+			return {"width":0.0,"id":String(fp.id)}
+		for j in range(poly.size()):
+			var hit: Variant = Geometry2D.segment_intersects_segment(start+direction*.025,finish,poly[j],poly[(j+1)%poly.size()])
+			if hit==null: continue
+			var at: Vector2 = hit
+			var d := start.distance_to(at)
+			if d<distance:
+				distance = d
+				neighbour = String(fp.id)
+	return {"width":distance,"id":neighbour}
+
+func _havana_gap_clear(shape: PackedVector2Array,p: Vector3,radius: float) -> bool:
+	if not street_geometry.clear(shape) or _market_reserved(shape) or real_facades.reserved(shape): return false
+	for fp in geography.footprints_near(p,radius):
+		if not Geometry2D.intersect_polygons(shape,fp.poly).is_empty(): return false
+	for lot in _lots_near(p):
+		if not Geometry2D.intersect_polygons(shape,_lot_polygon(lot)).is_empty(): return false
+	return true
+
+# Each occupied bay contributes a small, independently seeded patch of life.
+# Keep the centre of the passage open; wider courts get more domestic objects.
+func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictionary,s: int) -> void:
+	var width := float(gap.width)
+	if String(gap.id).is_empty() or width<1.65 or step<1.75: return
+	var depth := minf(width*.38,1.15)
+	var floor_shape := street_geometry.rect(p+n*.12,p+n*depth,step*.88)
+	if not _havana_gap_clear(floor_shape,p,step+depth+2.0): return
+	var kind := "pasillo" if width<2.6 else ("pasaje" if width<5.0 else "solar")
+	var cement := _mat("havana_"+kind+"_cement",Color("#9e998a") if kind=="pasillo" else Color("#aaa293"))
+	_draw_street_polygon(floor_shape,.024,cement,"havana_gap_"+kind)
+	var angle := atan2(n.x,n.z)
+	var damp := _mat("havana_gap_damp",Color("#77776b"))
+	var metal := _mat("havana_gap_pipe",Color("#65685f"))
+	var plastic := _mat("havana_gap_water",Color("#4a6265"))
+	var rim := _mat("havana_gap_rim",Color("#394c50"))
+	var fabric_colors := [Color("#d2c9b6"),Color("#a27e77"),Color("#7d9895"),Color("#a8a38c")]
+	var side := -1.0 if s%2==0 else 1.0
+	var edge := p+t*side*step*.35
+	_cube(edge+n*.035+Vector3.UP*.36,Vector3(minf(.28,step*.13),.66,.04),damp,angle,false,true)
+	if s%3==0:
+		_cube(edge+n*.08+Vector3.UP*1.10,Vector3(.065,2.15,.07),metal,angle,false,true)
+		_cube(edge+n*.13+Vector3.UP*.14,Vector3(.18,.07,.12),metal,angle,false,true)
+	var at := edge+n*minf(depth*.65,.65)
+	if width>=2.25 and step>=2.2 and s%4==0:
+		_cube(at+Vector3.UP*.42,Vector3(.50,.84,.50),plastic,angle,true)
+		_cube(at+Vector3.UP*.85,Vector3(.54,.06,.54),rim,angle)
+	elif s%3==1:
+		_cube(at+Vector3.UP*.12,Vector3(.23,.24,.23),plastic,angle,false,true)
+		_cube(at+t*.19+Vector3.UP*.035,Vector3(.14,.07,.18),damp,angle,false,true)
+	elif s%3==2:
+		_cube(at+Vector3.UP*.045,Vector3(.19,.09,.12),damp,angle,false,true)
+	if width>=2.6 and step>=2.7 and s%3==0:
+		var line_center := p+n*minf(depth*.72,.70)
+		var span := minf(step*.65,2.4)
+		_cube(line_center+Vector3.UP*2.56,Vector3(span,.025,.025),metal,angle,false,true)
+		for sign_value in [-1.0,1.0]:
+			_cube(line_center+t*span*.5*float(sign_value)+Vector3.UP*2.56,Vector3(.035,.035,minf(depth*.72,.70)),metal,angle,false,true)
+		for j in range(3):
+			var cloth := _mat("havana_gap_cloth_"+str(posmod(s+j,4)),fabric_colors[posmod(s+j,4)])
+			_cube(line_center+t*(float(j)-1.0)*span*.29+Vector3.UP*(2.30-float(posmod(s+j,3))*.05),Vector3(span*.23,.50+float(posmod(s+j,3))*.10,.035),cloth,angle,false,true)
+
+# Join only selected, already very close ordinary buildings. The small
+# ground-floor infill touches both walls; it never consumes a walkable solar.
+func _havana_join_close_buildings() -> int:
+	var joined := 0
+	var pairs: Dictionary = {}
+	for key in editable_buildings:
+		var id := String(key)
+		var record: Dictionary = editable_buildings[key]
+		if record.get("district_profile","")!="residential" or float(record.height)>11.0: continue
+		if record.get("protected",false) or map_edits.has(id): continue
+		var poly: PackedVector2Array = record.poly
+		for face in _havana_inner_faces(poly,[record.front] if not record.front.is_empty() else []):
+			var a: Vector3 = face.a
+			var b: Vector3 = face.b
+			var n: Vector3 = face.normal
+			var mid: Vector3 = face.mid
+			var length := a.distance_to(b)
+			if length<3.0 or length>20.0: continue
+			var near: Array = geography.footprints_near(mid,length*.5+3.0)
+			var gap := _havana_gap(mid,n,id,near)
+			var other_id := String(gap.id)
+			var width := float(gap.width)
+			if width<.12 or width>1.05 or other_id.is_empty() or not editable_buildings.has(other_id): continue
+			var other: Dictionary = editable_buildings[other_id]
+			if other.get("district_profile","")!="residential" or float(other.height)>11.0 or other.get("protected",false) or map_edits.has(other_id): continue
+			var pair := id+":"+other_id if id.naturalnocasecmp_to(other_id)<0 else other_id+":"+id
+			if pairs.has(pair) or posmod(pair.hash(),4)==0: continue
+			var t := (b-a).normalized()
+			var left := a+t*.15
+			var right := b-t*.15
+			var gl := _havana_gap(left,n,id,near)
+			var gr := _havana_gap(right,n,id,near)
+			if String(gl.id)!=other_id or String(gr.id)!=other_id: continue
+			if absf(float(gl.width)-width)>.15 or absf(float(gr.width)-width)>.15: continue
+			var shape := PackedVector2Array([Vector2(left.x,left.z),Vector2(right.x,right.z),Vector2(right.x+n.x*float(gr.width),right.z+n.z*float(gr.width)),Vector2(left.x+n.x*float(gl.width),left.z+n.z*float(gl.width))])
+			if not street_geometry.clear(shape) or _market_reserved(shape) or real_facades.reserved(shape): continue
+			var blocked := false
+			for fp in near:
+				if String(fp.id)==id or String(fp.id)==other_id: continue
+				if not Geometry2D.intersect_polygons(shape,fp.poly).is_empty():
+					blocked = true
+					break
+			for lot in _lots_near(mid):
+				if not Geometry2D.intersect_polygons(shape,_lot_polygon(lot)).is_empty(): blocked = true
+			if blocked: continue
+			var tile := Vector2i(floori(mid.x/96.0),floori(mid.z/96.0))
+			var mat := _mat("havana_join_"+str(posmod(pair.hash(),4)),[Color("#a9a497"),Color("#b6a18a"),Color("#8d9d9a"),Color("#b6aca0")][posmod(pair.hash(),4)])
+			if _extrude(shape,0.0,minf(3.05,minf(float(record.height),float(other.height))),mat,tile):
+				pairs[pair] = true
+				joined += 1
+	return joined
+
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array,manual_levels: int = 0) -> bool:
 	var id := String(fp.id)
 	var poly: PackedVector2Array = fp.poly
@@ -4183,6 +4334,8 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 							if _district_inside(poly,p,ft,fn,.30,.30) and not Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),lower):
 								_monte_column(p,ceiling,_mat("district_column_"+str(posmod(seed_value,20)),paint.lightened(.06)),atan2(fn.x,fn.z))
 			_district_front(face,lower,upper,h,ground_offset,upper_offset,ceiling,seed_value,id,covered and shared_arcade,family,ground_holes,upper_holes,condition)
+		for inner in _havana_inner_faces(poly,faces):
+			_district_front(inner,lower,upper,h,0.0,0.0,ceiling,seed_value,id,false,"popular",ground_holes,upper_holes,condition)
 		var ground_mat := wall
 		if covered:
 			ground_mat = _mat("mapped_wall_district_shade_"+str(posmod(seed_value,20))+"_"+str(condition),paint.darkened(.18))
@@ -4353,11 +4506,19 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var has_arcade := portal
 		for entry in extra:
 			if bool(entry.portal): has_arcade = true
-		if has_arcade:
-			var lower_wall := _mat("monte_shaded_"+wall_key,base_color.darkened(.18)) if monte else wall
-			lower_wall.cull_mode = BaseMaterial3D.CULL_DISABLED
-			_extrude(lower,0.0,portal_ceiling,lower_wall,tile)
-		var ok := _extrude(poly,portal_ceiling if has_arcade else 0.0,h,wall,tile)
+		var back_ground_holes: Array = []
+		var back_upper_holes: Array = []
+		var back_ceiling := portal_ceiling if has_arcade else minf(3.10,h)
+		if not market and not preserve_home and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id:
+			var dressed: Array = [front] if not front.is_empty() else []
+			for entry in extra: dressed.append(entry.face)
+			for inner in _havana_inner_faces(poly,dressed):
+				_district_front(inner,lower,poly,h,0.0,0.0,back_ceiling,posmod(String(fp.id).hash(),997),String(fp.id),false,"popular",back_ground_holes,back_upper_holes,_district_condition(String(fp.id)))
+		var lower_wall := _mat("monte_shaded_"+wall_key,base_color.darkened(.18)) if monte and has_arcade else wall
+		lower_wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var ok := _district_recess_extrude(lower,0.0,back_ceiling,lower_wall,tile,back_ground_holes)
+		if h>back_ceiling+.01:
+			ok = _district_recess_extrude(poly,back_ceiling,h,wall,tile,back_upper_holes) and ok
 		if not ok:
 			continue
 		mapped_buildings += 1
@@ -4412,13 +4573,15 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				var n: Vector3 = front.normal
 				var z: float = -portal_depth+.07 if portal else .08
 				_label(name_value.to_upper(),m+n*z+Vector3.UP*2.85,.010,atan2(n.x,n.z),Color("#f5ead0"))
+	var joined := _havana_join_close_buildings()
+	print("MyCity V6: edificios unidos por medianeras nuevas: ",joined)
 	var district_counts: Dictionary = {}
 	for record in editable_buildings.values():
 		if record.has("district_profile"):
 			var key := String(record.district_profile)
 			district_counts[key] = int(district_counts.get(key,0))+1
 	_district_audit_rhythm()
-	print("MyCity fachadas V5 (incluye alternativas seguras): ",district_counts)
+	print("MyCity fachadas V6 (interiores habitados): ",district_counts)
 	print("MyCity QA arquitectura: ",district_quality)
 	for warning_text in district_quality_examples: print("MyCity QA: ",warning_text)
 	if not market_drawn:
