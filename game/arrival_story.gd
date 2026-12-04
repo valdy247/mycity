@@ -70,6 +70,7 @@ var departure_origin := Vector3.ZERO
 var departure_started := false
 var departure_record: Dictionary = {}
 var approach_cut_done := false
+var home_layer_borrowed := false
 
 func active() -> bool:
 	return phase!="done"
@@ -584,6 +585,19 @@ func _action() -> String:
 	return "Acércate al maletero del taxi."
 
 func interact() -> void:
+	if game.business.modal_open() or game.business.story_active: return
+	if _home_side_allowed():
+		var garage = game.garage
+		if _home_motion_locked() and not garage.dining_seated: return
+		if not _home_story_target():
+			var action: String = garage.action_text(game.player.global_position)
+			if action.begins_with("[E]") and action!="[E] Salir de casa":
+				if not game.business.layer.visible:
+					home_layer_borrowed = true
+					game.business.layer.show()
+				garage.interact(game.player.global_position)
+				_restore_home_layer()
+				return
 	if phase=="investment" and investment!=null:
 		investment.interact()
 		return
@@ -875,6 +889,7 @@ func _start_investment() -> void:
 
 func investment_finished() -> void:
 	phase = "done"
+	home_layer_borrowed = false
 	layer.hide()
 	game.status.show()
 	game.map_credit.show()
@@ -889,6 +904,12 @@ func _process(_delta: float) -> void:
 		departure_record = {}
 
 func handle_look(relative: Vector2) -> void:
+	if game.business.modal_open(): return
+	if _home_side_allowed():
+		if not game.garage.bath_mode.is_empty(): return
+		if game.garage.dining_seated:
+			game.garage.dining_look(relative,.003)
+			return
 	if phase=="approach" and is_instance_valid(cab_view):
 		look.x = clampf(look.x-relative.x*.003,-1.15,1.15)
 		look.y = clampf(look.y-relative.y*.003,-.48,.35)
@@ -904,6 +925,7 @@ func handle_look(relative: Vector2) -> void:
 		game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 
 func tick(delta: float) -> void:
+	_restore_home_layer()
 	if is_instance_valid(cab) and is_instance_valid(classic_cab_visual):
 		var at := cab.global_position
 		if classic_last_position.is_finite():
@@ -912,6 +934,19 @@ func tick(delta: float) -> void:
 		classic_last_position = at
 	_update_house_arrow(delta)
 	_update_bag_markers()
+	if _home_side_allowed():
+		# Only household systems; never run commercial sales or future missions.
+		game.garage._tick_rice(delta)
+		if not (phase=="investment" and investment.phase=="clean" and String(game.garage.state.paint_tool)=="broom"):
+			game.garage._tick_home_paint(delta)
+		game.garage._update_wall_clock()
+		if game.business.life!=null and not game.business.life.state.meal.is_empty():
+			game.business.life.tick(delta,false,false)
+		if game.business.modal_open() or game.business.story_active or _home_motion_locked():
+			game.player.velocity = Vector3.ZERO
+			if game.garage.dining_seated and not game.business.modal_open():
+				subtitle.text = game.garage.action_text(game.player.global_position)
+			return
 	match phase:
 		"investment":
 			if investment!=null: investment.tick(delta)
@@ -964,6 +999,9 @@ func tick(delta: float) -> void:
 				game.player.global_position = Vector3(home.door)+basis.z*1.4+Vector3.UP*.9
 				game.player.velocity = Vector3.ZERO
 				game.garage.inside = false
+	if _home_side_allowed() and not _home_story_target():
+		var action: String = game.garage.action_text(game.player.global_position)
+		if action.begins_with("[E]") and action!="[E] Salir de casa": subtitle.text = action
 
 func _mat(color: Color) -> StandardMaterial3D:
 	var key := color.to_html()
@@ -1288,3 +1326,48 @@ func _suitcase(color: Color) -> Node3D:
 	detail_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	bag.add_child(detail_node)
 	return bag
+
+# Free household interactions do not advance or skip narrative checkpoints.
+# Carrying mission cargo and cinematic phases retain exclusive control.
+func _restore_home_layer() -> void:
+	if not home_layer_borrowed: return
+	# A household modal still needs the layer. Restore only the visibility
+	# borrowed by this story, after that modal/dialogue has actually closed.
+	if game.business.modal_open() or game.business.story_active: return
+	home_layer_borrowed = false
+	if phase!="done": game.business.layer.hide()
+
+func _home_side_allowed() -> bool:
+	if not is_instance_valid(game.garage) or not game.garage.inside or cinematic() or busy: return false
+	match phase:
+		"unload": return carry<0
+		"morning": return is_instance_valid(morning) and morning.phase in ["bed","brush","wash","door"]
+		"investment":
+			return is_instance_valid(investment) and investment.carry.is_empty() and not investment.carry_table and investment.phase in ["clean","return_door","outbound","unload","neighbor"]
+	return false
+
+func _home_story_target() -> bool:
+	if not _home_side_allowed(): return false
+	var at: Vector3 = game.player.global_position
+	match phase:
+		"unload": return at.distance_to(Vector3(-.7,110.86,5.25))<1.8
+		"morning":
+			match String(morning.phase):
+				"bed": return morning._near(morning._bed_stand(),1.5)
+				"brush","wash": return morning._near(Vector3(5.65,110.86,-4.42),1.1)
+				"door": return morning._near(Vector3(-.7,110.86,4.85),1.45)
+		"investment":
+			if investment.phase=="clean": return String(game.garage.state.paint_tool)!="broom" and investment._near_story_broom()
+			if investment.phase=="return_door": return investment._near_return_door()
+			if investment.phase in ["outbound","unload","neighbor"]:
+				return investment._near(Vector3(-.7,110.86,4.85),1.8)
+	return false
+
+func _home_motion_locked() -> bool:
+	var g = game.garage
+	return not g.bath_mode.is_empty() or g.dining_seated or g.dining_water_busy or g.home_food_busy or g.rice_pouring or g.coffee_busy or g.coffee_cleaning or g.dish_washing
+
+func home_side_space() -> bool:
+	if not _home_side_allowed() or game.business.modal_open() or not game.garage.dining_seated: return false
+	game.garage._stand_from_dining()
+	return true

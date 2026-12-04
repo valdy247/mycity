@@ -388,10 +388,12 @@ func _enable_mobile_controls() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func touch_blocked() -> bool:
+	if is_instance_valid(carlos_mission) and is_instance_valid(carlos_mission.rooftop) and carlos_mission.rooftop.cinema!=null and carlos_mission.rooftop.cinema.active(): return true
 	if arrival_story!=null and arrival_story.cinematic(): return true
 	return (is_instance_valid(game_menu) and game_menu.menu_open) or building_mode or (business!=null and (business.modal_open() or business.story_active)) or (taxis!=null and taxis.dialog.visible) or (city_navigation!=null and city_navigation.active) or (street_market!=null and not street_market.active.is_empty())
 
 func gameplay_input() -> bool:
+	if is_instance_valid(carlos_mission) and is_instance_valid(carlos_mission.rooftop) and carlos_mission.rooftop.cinema!=null and carlos_mission.rooftop.cinema.active(): return false
 	if home_exit_loading: return false
 	if mobile_mode: return not touch_blocked()
 	return Input.mouse_mode==Input.MOUSE_MODE_CAPTURED
@@ -407,6 +409,7 @@ func touch_action(key: Key) -> void:
 	if home_exit_loading: return
 	if arrival_story!=null and arrival_story.active():
 		if key==KEY_E: arrival_story.interact()
+		elif key==KEY_SPACE: arrival_story.home_side_space()
 		return
 	if touch_blocked(): return
 	var event := InputEventKey.new()
@@ -880,8 +883,14 @@ func begin_home_exit_loading() -> void:
 func _yordi_enabled() -> bool:
 	return yordi_mission!=null and (not adaptation_mode or (daniel_mission!=null and daniel_mission.completed()) or yordi_mission._stage()>0)
 
+func _carlos_rooftop_active() -> bool:
+	return is_instance_valid(carlos_mission) and is_instance_valid(carlos_mission.rooftop) and carlos_mission.rooftop.active
+
 func ambient_city_suspended() -> bool:
 	if is_instance_valid(daniel_mission) and daniel_mission.inside: return true
+	if is_instance_valid(carlos_mission):
+		if carlos_mission.inside: return true
+		if is_instance_valid(carlos_mission.rooftop) and carlos_mission.rooftop.active and carlos_mission.rooftop.care!=null and carlos_mission.rooftop.care.inside(): return true
 	return adaptation_mode and is_instance_valid(garage) and garage.inside and is_instance_valid(player) and player.global_position.y>70.0 and not home_exit_loading and (arrival_story==null or not arrival_story.active())
 
 func _record_city_cost(key: String,started: int) -> void:
@@ -926,10 +935,11 @@ func _finish_home_exit_loading() -> void:
 	print("MyCity: transición exterior (ms)=",Time.get_ticks_msec()-started)
 
 func _process(delta: float) -> void:
+	if is_instance_valid(business): business.ledger.tick_autosave(delta)
 	if adaptation_mode and not deferred_vehicles_done and not ambient_city_suspended():
 		_tick_deferred_vehicles(delta)
 	perf_sample_clock += delta
-	if perf_sample_clock>=5.0:
+	if perf_sample_clock>=(5.0 if preload("res://runtime_log.gd").diagnostics() else 15.0):
 		perf_sample_clock = 0.0
 		if Engine.get_frames_per_second()<30:
 			print("MyCity PERF: fps=",Engine.get_frames_per_second()," interior=",ambient_city_suspended()," draw calls=",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)," max ms=",perf_samples)
@@ -987,7 +997,36 @@ func _open_city_map() -> void:
 	if business!=null and business.modal_open(): business.close()
 	city_navigation.open()
 
+# The arrival story owns gameplay keys, but must leave a way to release the
+# pointer, pause, and change window mode during every cinematic/checkpoint.
+func _arrival_window_input(event: InputEvent) -> bool:
+	if arrival_story==null or not arrival_story.active(): return false
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key: int = event.keycode if event.keycode!=KEY_NONE else event.physical_keycode
+		if key==KEY_ESCAPE:
+			if business!=null and business.modal_open(): business.close()
+			else: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			return true
+		if key==KEY_F10 and is_instance_valid(game_menu):
+			# The generic checkpoint reset does not own arrival-story state.
+			# Pause/resume is safe; keep that unrelated recovery action hidden.
+			game_menu.open_menu(true)
+			return true
+		if key==KEY_F11:
+			var window := get_window()
+			window.mode = Window.MODE_WINDOWED if window.mode in [Window.MODE_FULLSCREEN,Window.MODE_EXCLUSIVE_FULLSCREEN] else Window.MODE_FULLSCREEN
+			return true
+	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and not mobile_mode:
+		if (business!=null and business.modal_open()) or (is_instance_valid(game_menu) and game_menu.menu_open): return false
+		if Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			return true
+	return false
+
 func _input(event: InputEvent) -> void:
+	if _arrival_window_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7 and OS.get_cmdline_user_args().has("--test-humans"):
 		human_render_mode = (human_render_mode+1)%3
 		get_tree().set_meta("mycity_human_render_mode",human_render_mode)
@@ -1012,6 +1051,9 @@ func _input(event: InputEvent) -> void:
 	if home_exit_loading:
 		get_viewport().set_input_as_handled()
 		return
+	if _home_return_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	# Daniel owns his doorway and interior interaction before the generic
 	# home/commerce handlers. Consume the key once, including a blocked visit.
 	if is_instance_valid(daniel_mission) and not touch_blocked() and not business.modal_open() and event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E):
@@ -1030,7 +1072,11 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if arrival_story!=null and arrival_story.active() and event is InputEventKey:
-		if event.pressed and not event.echo and (event.keycode==KEY_E or event.physical_keycode==KEY_E): arrival_story.interact()
+		# Let real UI controls receive keys while a household dialog is open.
+		if business!=null and business.modal_open(): return
+		if event.pressed and not event.echo:
+			if event.keycode==KEY_E or event.physical_keycode==KEY_E: arrival_story.interact()
+			elif event.keycode==KEY_SPACE or event.physical_keycode==KEY_SPACE: arrival_story.home_side_space()
 		get_viewport().set_input_as_handled()
 		return
 	if player!=null and (event is InputEventScreenTouch or event is InputEventScreenDrag):
@@ -1057,6 +1103,26 @@ func _input(event: InputEvent) -> void:
 		_open_city_map()
 		get_viewport().set_input_as_handled()
 
+func _home_return_input(event: InputEvent) -> bool:
+	if not event is InputEventKey or not event.pressed or event.echo: return false
+	var key: int = event.keycode if event.keycode!=KEY_NONE else event.physical_keycode
+	if key not in [KEY_G,KEY_X] or garage==null: return false
+	if driving or taxi_riding or bus_riding or garage.riding or touch_blocked() or (pilar_editor!=null and pilar_editor.active): return false
+	if arrival_story!=null and arrival_story.active():
+		if arrival_story.busy or arrival_story.carry>=0: return false
+		var investment = arrival_story.investment
+		if is_instance_valid(investment):
+			if not investment.carry.is_empty() or investment.carry_table: return false
+			if investment.phase=="clean" and String(garage.state.get("paint_tool",""))=="broom":
+				if business!=null: business._notify("Termina de barrer la casa antes de devolver la escoba.")
+				return true
+	var returned: bool = garage.return_home_tool() if key==KEY_X else garage.return_home_item()
+	if not returned: return false
+	cargo_requested = false
+	interact_requested = false
+	_update_hud()
+	return true
+
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked(): return
 	if is_instance_valid(park_leisure) and park_leisure.active():
@@ -1073,7 +1139,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode in [KEY_B,KEY_G,KEY_I,KEY_X,KEY_F9]: return
 		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT: return
 	if arrival_story!=null and arrival_story.active():
-		if event is InputEventMouseMotion: arrival_story.handle_look(event.relative)
+		if event is InputEventMouseMotion and gameplay_input() and not (business!=null and business.modal_open()): arrival_story.handle_look(event.relative)
 		return
 	# Touch gestures own the camera; emulated mouse clicks still reach GUI
 	# controls first, but must not trigger gameplay or browser pointer lock.
@@ -1610,6 +1676,9 @@ func _face_cuba_home() -> void:
 	pivot.rotation = Vector3(pitch,yaw,0)
 
 func _reset_player() -> void:
+	if _carlos_rooftop_active():
+		carlos_mission.rooftop.leave()
+		return
 	if business!=null and business.first_story!=null and business.first_story.reset_checkpoint(): return
 	if is_instance_valid(park_leisure) and park_leisure.active():
 		park_leisure.end_session()
@@ -1691,8 +1760,9 @@ func _update_hud() -> void:
 	performance_label.visible = controls_expanded and cuba_world!=null and not building_mode
 	gps_label.visible = controls_expanded and cuba_world!=null and not building_mode
 	if business!=null:
+		var expanded_changed := business.hud_expanded!=controls_expanded
 		business.hud_expanded = controls_expanded
-		business._update_hud()
+		business.refresh_hud_if_due(expanded_changed)
 	if not controls_expanded:
 		_update_compact_hud()
 		return
@@ -1720,6 +1790,7 @@ func _update_hud() -> void:
 	else:
 		status.text = title + "\nWASD / flechas: caminar | Mouse: mirar | Espacio: saltar\nShift: correr | R: regresar | Esc: liberar mouse"
 		var action: String = garage.action_text(player.global_position) if adaptation_mode and garage!=null and (garage.inside or garage.rental_entry_near(player.global_position)) else ""
+		if _carlos_rooftop_active(): action = carlos_mission.rooftop.action_text()
 		if action.is_empty() and not adaptation_mode and business!=null and business.first_story!=null: action = business.first_story.action_text()
 		if action.is_empty() and daniel_mission!=null: action = daniel_mission.action_text()
 		if action.is_empty() and is_instance_valid(park_leisure): action = park_leisure.action_text()
@@ -1786,6 +1857,7 @@ func _update_compact_hud() -> void:
 		lines.append("%d km/h · [Shift] Turbo · [E] Bajar detenido" % roundi(absf(drive_speed)*3.6))
 	else:
 		var action: String = garage.action_text(player.global_position) if adaptation_mode and garage!=null and (garage.inside or garage.rental_entry_near(player.global_position)) else ""
+		if _carlos_rooftop_active(): action = carlos_mission.rooftop.action_text()
 		if action.is_empty() and not adaptation_mode and business!=null and business.first_story!=null: action = business.first_story.action_text()
 		if action.is_empty() and daniel_mission!=null: action = daniel_mission.action_text()
 		if action.is_empty() and is_instance_valid(park_leisure): action = park_leisure.action_text()
@@ -2015,15 +2087,29 @@ func _physics_process(delta: float) -> void:
 	if player == null:
 		return
 	if arrival_story!=null and arrival_story.active():
+		var started := Time.get_ticks_usec()
 		cuba_world.tick(delta)
+		_record_city_cost("city",started)
+		started = Time.get_ticks_usec()
 		urban_buses.tick(delta)
+		_record_city_cost("buses",started)
+		started = Time.get_ticks_usec()
 		taxis.tick(delta,cuba_world.cuba_clock)
+		_record_city_cost("taxis",started)
+		started = Time.get_ticks_usec()
 		monte_services.tick(delta)
+		_record_city_cost("traffic",started)
+		started = Time.get_ticks_usec()
 		monte_pedestrians.tick(delta)
+		_record_city_cost("pedestrians",started)
 		# Ambient vehicles must run during the taxi, sleep and house scenes.
 		# Do not run garage commerce, paint or mission systems here.
+		started = Time.get_ticks_usec()
 		if garage!=null: garage.tick_ambient_traffic(delta)
+		_record_city_cost("home_traffic",started)
+		started = Time.get_ticks_usec()
 		arrival_story.tick(delta)
+		_record_city_cost("arrival_story",started)
 		return
 	if _hold_story_input(): return
 	if city_navigation!=null and city_navigation.active:
@@ -2237,6 +2323,11 @@ func _physics_process(delta: float) -> void:
 			elif not _safe_exit():
 				exit_message = "No hay espacio para salir. Mueve la van."
 				message_time = 2.0
+		elif _carlos_rooftop_active():
+			carlos_mission.rooftop.interact()
+			player.velocity = Vector3.ZERO
+			_update_hud()
+			return
 		elif adaptation_mode and garage!=null and (garage.rental_entry_near(player.global_position) or (garage.inside and garage.action_text(player.global_position).begins_with("[E]"))):
 			garage.interact(player.global_position)
 			player.velocity = Vector3.ZERO
@@ -2368,7 +2459,7 @@ func _physics_process(delta: float) -> void:
 			avatar.rotation.y = lerp_angle(avatar.rotation.y, atan2(direction.x, direction.z), minf(delta * 13.0, 1.0))
 		if not player.is_on_floor():
 			player.velocity.y -= 18.0 * delta
-		elif gameplay_input() and control_pressed(KEY_SPACE):
+		elif gameplay_input() and control_pressed(KEY_SPACE) and not _carlos_rooftop_active():
 			player.velocity.y = 5.5
 		player.move_and_slide()
 		if not first_person:

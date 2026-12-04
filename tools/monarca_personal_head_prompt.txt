@@ -1,0 +1,15 @@
+Mode: built-in image_gen, edit / identity-preserve.
+Edit target: game/characters/monarca/textures/head.png (prior Monarca atlas).
+Identity references: user photos 3, 4, 5, 8 from attachment folder 70155C3D-29C7-4498-9780-CD0A5D411BB1.
+Selected output: game/characters/monarca/textures/head_personal_v2.png; copied to head.png for the current build.
+
+Use case: identity-preserve.
+Asset type: diffuse albedo UV texture atlas for a lightweight 3D game character in Godot. This is a production texture EDIT, not a portrait or render.
+Input images: Image 1 is the exact square UV atlas to edit. Images 2-5 are identity references of the SAME person supplied by the user: front, one profile, opposite profile, and a less close front view. Their faces replace the man painted on Image 1.
+Primary request: repaint the head/face/hair/eye atlas to match the reference person faithfully, retaining its exact UV registration.
+CRITICAL INVARIANTS: preserve the exact normalized position, extent, border and shape of every UV island in Image 1 and all facial landmark centers. Keep the two empty eye openings, nose base center, lip line center, ear centers, scalp silhouette, black unused space, lower-left inner mouth/teeth island and separate lower eyeball island exactly registered. Do not turn this into a frontal face photo, do not add a background, do not crop, move or scale islands. The mesh shape is being adjusted separately.
+Identity details: young adult man with medium light warm skin with a gentle pink/olive undertone, dense dark brown to black straight eyebrows, dark brown irises, short black straight/slightly wavy hair with tapered sides and short forward fringe. Natural, slightly full pink lips with clear cupid bow. Fine dark mustache and short natural beard stubble across cheeks, jaw and chin, a slightly denser chin rim, and a small faint patch below lower lip. REMOVE the previous sharp isolated black goatee and stylized thin mustache completely; use the reference's distributed light stubble. Include the small subtle brown mole below the person's anatomical right eye (left side in front-view reference) and restrained natural skin variation. Do not exaggerate blemishes. Match facial hair pattern, eyebrow density and complexion from the photos, not from Image 1.
+Hair must stay within the existing scalp island. Do not paint a cap; a separate 3D backward cap remains on the model. Keep diffuse scalp texture usable underneath it.
+Materials and lighting: neutral evenly lit diffuse albedo suitable for a 1024 square game atlas, with restrained pores. Remove directional light/shadow, flash glare, white reflections and phone-camera shine. Keep mouth/teeth usable, recolor only the iris if necessary to dark brown while retaining eyeball island alignment.
+Avoid: earbuds, earrings, jewelry, clothing, cap, white door, street, text, watermark, labels, diagrams, new UV islands, rearranged UVs, painted open eyeballs inside the two facial eye openings, detached artistic portrait.
+Output ONLY one square UV texture atlas matching Image 1 layout, opaque background.

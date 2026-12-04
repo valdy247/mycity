@@ -4,10 +4,17 @@ extends RefCounted
 var city
 var selected: Dictionary = {}
 var school_campuses: Dictionary = {}
+const TejasPlan = preload("res://tejas_facade_plan.gd")
+const OppositeTejas = preload("res://tejas_opposite_facade.gd")
+const MeshBatch = preload("res://facade_mesh_batch.gd")
+const MonteBlock = preload("res://monte_pila_matadero_facades.gd")
+var monte_block := MonteBlock.new()
 const SCHOOLS := ["van_troi","pedagogica"]
 const NAMES := {"pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas","cuarta":"4ta Estación PNR Infanta","van_troi":"Escuela Primaria Nguyen Van Troi","pedagogica":"Escuela Pedagógica Fulgencio Oroz Gómez"}
 
 static func profile(id: String,label: String,kind: String) -> String:
+	if MonteBlock.is_enabled(id) and not MonteBlock.uses_legacy(id): return "monte_pila_matadero"
+	if id in OppositeTejas.IDS: return "opposite_tejas"
 	if id=="362658318": return "cuarta"
 	if id=="1408396834" or label.contains("nguyen van troi"): return "van_troi"
 	if id=="413030705" or label.contains("fulgencio oroz"): return "pedagogica"
@@ -24,6 +31,7 @@ func _kind(tags: Dictionary) -> String:
 
 func prepare(world) -> void:
 	city = world
+	monte_block.prepare(world)
 	selected.clear()
 	school_campuses.clear()
 	var candidates: Dictionary = {}
@@ -538,42 +546,52 @@ func _tower(fp: Dictionary,h: float) -> void:
 			for divider in [-.22,0.0,.22]:
 				_box(mid+t*width*float(divider)+n*.09+Vector3.UP*y,n,.19,step*.40,.18,wall)
 
-# Two-storey historic corner café, based on the player's reference.
-# All columns, balusters and window trim use the city's batched boxes.
-func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> bool:
-	var poly: PackedVector2Array = fp.poly
-	var cream := _mat("cafe_tejas_cream","#d1cbbb")
-	var blue := _mat("cafe_tejas_blue","#35657c")
-	var dark := _mat("cafe_tejas_dark","#35443f")
-	var green := _mat("cafe_tejas_green","#61766a")
-	var stone := _mat("cafe_tejas_stone","#b7b3a0")
-	var ground := h*.46
-	var depth := 2.0
-	var faces: Array = [face]
-	var first_normal: Vector3 = face.normal
-	var best_score := INF
-	var second: Dictionary = {}
-	for other in city._street_facing_walls(poly):
-		var normal: Vector3 = other.normal
-		if absf(normal.dot(first_normal))>.65: continue
-		var score: float = float(other.score)
-		if score<best_score:
-			best_score = score
-			second = other
-	if not second.is_empty(): faces.append(second)
-	# Clip both sides before extruding the solid lower floor, keeping the
-	# original mapped footprint for the upper storey and roof.
-	var lower := poly
-	var recessed: Array = []
-	for wall in faces:
-		var cut: PackedVector2Array = city._arcade_cut(lower,wall,depth)
-		if cut.size()>=3 and not Geometry2D.triangulate_polygon(cut).is_empty():
-			lower = cut
-			recessed.append(wall)
-	if not recessed.is_empty():
-		city._extrude(lower,0.0,ground,blue,tile)
-	if not city._extrude(poly,ground if not recessed.is_empty() else 0.0,h,cream,tile): return false
+# Photo-matched corner cafe. Round columns, turned balusters and arched
+# surrounds share four low-poly meshes; all other parts use city box batches.
+func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float,plan: Dictionary) -> bool:
+	var poly: PackedVector2Array = plan.poly
+	var cream := _mat("cafe_tejas_cream_v2","#e1ddc6")
+	var blue := _mat("cafe_tejas_blue_v2","#286e86")
+	var green := _mat("cafe_tejas_green_v2","#568c7b")
+	var white := _mat("cafe_tejas_balusters","#dddaca")
+	var dark := _mat("cafe_tejas_recess_v2","#2c3935")
+	var wood := _mat("cafe_tejas_wood_v2","#79554f")
+	var stone := _mat("cafe_tejas_stone_v2","#a9aaa0")
+	cream.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for material in [cream,blue,green]:
+		city.texture_kinds[material.get_instance_id()] = "historic_plaster"
+	var ground := minf(float(plan.ground),h-3.5)
+	var depth: float = plan.depth
+	var lower: PackedVector2Array = plan.lower
+	var open_portal: bool = not plan.recessed.is_empty()
+	if open_portal and not city._extrude(lower,0.0,ground,cream,tile): return false
+	if not city._extrude(poly,ground if open_portal else 0.0,h,cream,tile): return false
+	var parts := MeshBatch.new()
+	parts.city = city
+	var shaft: ArrayMesh = parts.lathe("tejas_column",PackedVector2Array([Vector2(1,0),Vector2(1,.035),Vector2(.83,.08),Vector2(.80,.88),Vector2(1,.94),Vector2(1,1)]),10)
+	var spindle: ArrayMesh = parts.lathe("stone_baluster",PackedVector2Array([Vector2(.50,0),Vector2(.48,.14),Vector2(.90,.37),Vector2(.72,.59),Vector2(.29,.79),Vector2(.46,1)]),6)
 	var columns: Array[Vector3] = []
+	var faces: Array = plan.faces
+	var trim_faces: Array = faces+plan.curve
+	# The fascia, balcony slab and cornice follow the rounded corner.
+	for wall in trim_faces:
+		var a: Vector3 = wall.a
+		var b: Vector3 = wall.b
+		var n: Vector3 = wall.normal
+		var width := a.distance_to(b)
+		var mid := (a+b)*.5
+		_box(mid-n*.09+Vector3.UP*(ground-.22),n,width+.025,.58,.30,blue)
+		_box(mid+n*.07+Vector3.UP*(ground+.07),n,width+.025,.18,.36,green)
+		_box(mid+n*.10+Vector3.UP*(ground+.23),n,width+.025,.12,.42,white)
+		_box(mid+n*.08+Vector3.UP*(ground+1.08),n,width+.025,.14,.31,green)
+		_box(mid+n*.08+Vector3.UP*(ground+1.18),n,width+.025,.07,.35,white)
+		_box(mid+n*.05+Vector3.UP*(h-.45),n,width+.025,.15,.21,cream)
+		_box(mid+n*.09+Vector3.UP*(h-.24),n,width+.025,.26,.34,green)
+		_box(mid+n*.12+Vector3.UP*(h-.08),n,width+.025,.09,.43,white)
+		var count := maxi(1,roundi(width/.34))
+		for i in range(count):
+			var p := a.lerp(b,(float(i)+.5)/float(count))+n*.08+Vector3.UP*(ground+.29)
+			parts.add(spindle,white,p,Basis.IDENTITY.scaled(Vector3(.083,.72,.083)),true)
 	for wall in faces:
 		var a: Vector3 = wall.a
 		var b: Vector3 = wall.b
@@ -581,45 +599,84 @@ func _tejas_cafe(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> boo
 		var tangent := (b-a).normalized()
 		var width := a.distance_to(b)
 		var mid := (a+b)*.5
-		var bay_count := clampi(roundi(width/3.7),2,12)
-		var bay := width/float(bay_count)
-		var open_portal: bool = recessed.has(wall)
-		# Deep blue fascia, pale stone balcony and roof cornice.
-		_box(mid+n*.07+Vector3.UP*(ground-.25),n,width,.58,.24,blue)
-		_box(mid+n*.16+Vector3.UP*(ground+.08),n,width,.20,.40,stone)
-		_box(mid+n*.12+Vector3.UP*(h-.17),n,width,.28,.32,stone)
-		_box(mid+n*.09+Vector3.UP*(h-.44),n,width,.12,.20,cream)
-		for i in range(bay_count):
-			var p := a+tangent*(float(i)+.5)*bay
+		var bays := clampi(roundi(width/3.6),2,12)
+		var step := width/float(bays)
+		for i in range(bays):
+			var p := a+tangent*(float(i)+.5)*step
 			var back := p-n*(depth-.07) if open_portal else p+n*.06
 			if city._wall_has_opening(lower,back,n):
-				_box(back+Vector3.UP*(ground*.48),n,bay*.77,ground*.77,.09,dark)
-				_box(back+n*.08+Vector3.UP*(ground*.48),n,.11,ground*.77,.14,green)
-			var sill := ground+.85
-			var arch_height := h-sill-.60
-			_arch(p+Vector3.UP*sill,n,tangent,minf(1.58,bay*.68),arch_height,green,dark)
-			_box(p+n*.105+Vector3.UP*(sill+arch_height*.40),n,.065,arch_height*.74,.08,green)
-			_box(p+n*.11+Vector3.UP*(sill-.07),n,minf(1.85,bay*.80),.12,.20,stone)
-		for i in range(bay_count+1):
-			var p := a+tangent*clampf(float(i)*bay,.26,width-.26)-n*.22
-			var duplicate := false
-			for old in columns:
-				if old.distance_to(p)<.72: duplicate = true
-			if duplicate or not _safe_front(p): continue
-			columns.append(p)
-			_box(p+Vector3.UP*(ground*.5),n,.40,ground,.40,blue,open_portal)
-			_box(p+Vector3.UP*.23,n,.57,.46,.57,stone)
-			_box(p+Vector3.UP*(ground-.16),n,.57,.28,.57,blue)
-		# Continuous balustrade across the visible upper façades.
-		_box(mid+n*.22+Vector3.UP*(ground+.66),n,width,.13,.26,stone)
-		var railing_count := clampi(roundi(width/.39),3,100)
-		for i in range(railing_count):
-			var p := a+tangent*(float(i)+.5)*width/float(railing_count)+n*.22
-			_box(p+Vector3.UP*(ground+.37),n,.12,.48,.16,stone)
-		var sign_at := mid+n*.22+Vector3.UP*(ground-.28)
-		_box(sign_at,n,minf(width*.65,8.0),.43,.12,blue)
-		_sign("Esquina de Tejas",sign_at+n*.075,n,minf(width*.60,7.7),Color("#f1dfc6"))
+				_box(back+n*.045+Vector3.UP*2.43,n,step*.85,2.45,.08,dark)
+				_box(back+n*.11+Vector3.UP*.54,n,step*.88,1.08,.14,cream)
+				_box(back+n*.17+Vector3.UP*1.10,n,step*.92,.11,.30,stone)
+				_box(back+n*.13+Vector3.UP*2.55,n,.065,2.65,.05,blue)
+				_box(p-n*(depth*.5)+Vector3.UP*(ground-.12),n,.18,.20,depth,blue)
+			_tejas_window(parts,p,n,minf(1.66,step*.60),ground+1.09,h-ground-1.76,green,dark,wood,white)
+		for i in range(bays+1):
+			var p := a+tangent*clampf(float(i)*step,.72,width-.72)-n*.36
+			_tejas_column(parts,shaft,p,n,ground,blue,columns,open_portal)
+		# Blue corner-pier blocks carry the upper stone balustrade rails.
+		for x in [.18,width-.18]:
+			_box(a+tangent*float(x)+n*.08+Vector3.UP*(ground+.68),n,.26,.84,.30,green)
+		var sign_w := minf(width-.80,8.5)
+		var sign_at := mid+n*.115+Vector3.UP*(ground-.24)
+		_box(sign_at,n,sign_w,.54,.075,blue)
+		var right := Vector3(n.z,0,-n.x)
+		var title: Label3D = city._label("Esquina de Tejas",sign_at-right*sign_w*.12+n*.055,minf(.011,sign_w*.70/520.0),atan2(n.x,n.z),Color("#bf4e5d"))
+		title.font_size = 64
+		title.outline_size = 8
+		title.outline_modulate = Color("#fff3df")
+		_sign("Cafetería",sign_at+right*sign_w*.39+n*.06,n,sign_w*.19,Color("#f5f0d8"))
+	# One structural corner column, with curved balustrade above it.
+	if not plan.curve.is_empty():
+		var curve: Array = plan.curve
+		var wall: Dictionary = curve[curve.size()/2]
+		var p: Vector3 = wall.a
+		var n: Vector3 = (Vector3(curve[curve.size()/2-1].normal)+Vector3(wall.normal)).normalized()
+		_tejas_column(parts,shaft,p-n*.40,n,ground,blue,columns,open_portal)
+		_tejas_window(parts,p,n,1.28,ground+1.09,h-ground-1.76,green,dark,wood,white)
+	parts.flush()
+	print("Tejas FOTO | radio=",plan.radius," | columnas=",columns.size()," | porticos=",plan.recessed.size()," | altura=",h)
 	return true
+
+func _tejas_column(parts,shaft: ArrayMesh,p: Vector3,n: Vector3,ground: float,blue: StandardMaterial3D,columns: Array[Vector3],solid: bool) -> void:
+	for old in columns:
+		if old.distance_to(p)<.80: return
+	if not _safe_front(p): return
+	columns.append(p)
+	_box(p+Vector3.UP*.48,n,.69,.96,.69,blue,solid)
+	_box(p+Vector3.UP*1.01,n,.57,.12,.57,blue)
+	parts.add(shaft,blue,p+Vector3.UP*1.04,Basis.IDENTITY.scaled(Vector3(.26,ground-1.25,.26)))
+	_box(p+Vector3.UP*(ground-.16),n,.64,.28,.64,blue)
+	if solid:
+		var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
+		var shape := CylinderShape3D.new()
+		shape.radius = .26
+		shape.height = ground-1.04
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		var body: StaticBody3D = city._chunk_body(tile,1)
+		body.add_child(collider)
+		collider.position = p+Vector3.UP*(1.04+shape.height*.5)-body.position
+
+func _tejas_window(parts,p: Vector3,n: Vector3,w: float,sill: float,h: float,green: StandardMaterial3D,dark: StandardMaterial3D,wood: StandardMaterial3D,white: StandardMaterial3D) -> void:
+	var angle := atan2(n.x,n.z)
+	var right := Vector3(n.z,0,-n.x)
+	var basis := Basis(Vector3.UP,angle).scaled_local(Vector3(w,h,1))
+	var at := p+Vector3.UP*sill
+	parts.add(parts.arch(false),dark,at+n*.045,basis)
+	parts.add(parts.arch(true),green,at+n*.20,basis)
+	for side in [-1.0,1.0]:
+		var leaf := at+right*float(side)*w*.205+n*.105+Vector3.UP*(h*.37)
+		_box(leaf,n,w*.37,h*.70,.075,wood)
+		for y in [-.22,.22]:
+			_box(leaf+Vector3.UP*(float(y)*h)+n*.05,n,w*.28,.05,.03,dark)
+	_box(at+n*.18+Vector3.UP*(h*.74),n,w*.83,.07,.05,green)
+	_box(at+n*.15+Vector3.UP*(h*.38),n,.045,h*.69,.045,green)
+	_box(at+n*.17-Vector3.UP*.065,n,w+.22,.13,.30,white)
+	# Three inexpensive fanlight ribs under the curved surround.
+	for x in [-.23,0.0,.23]:
+		var rise := h*(.23 if float(x)==0.0 else .18)
+		_box(at+right*float(x)*w+n*.14+Vector3.UP*(h*.74+rise*.5),n,.035,rise,.035,green)
 
 # Exterior-only interpretation of the reference photo supplied by the player.
 # Preserve the mapped footprint; height, ornament spacing and window size
@@ -899,6 +956,15 @@ func _cuarta_facade(fp: Dictionary,face: Dictionary,h: float,plan: Dictionary) -
 func build(fp: Dictionary,tile: Vector2i) -> bool:
 	var key := String(selected.get(String(fp.id),""))
 	if key.is_empty(): return false
+	if key=="monte_pila_matadero": return not monte_block.build(fp,tile).is_empty()
+	if key=="opposite_tejas":
+		var frontage := OppositeTejas.new()
+		frontage.city = city
+		var plan: Dictionary = frontage.build(fp,tile)
+		if plan.is_empty(): return false
+		city.editable_buildings[String(fp.id)] = {"poly":plan.poly,"center":fp.center,"height":plan.height,"name":"Esquina frente a Tejas","protected":true,"front":plan.face,"height_source":"photo_estimate"}
+		city.real_facade_sites.append({"name":"Esquina frente a Tejas","p":plan.face.mid})
+		return true
 	var poly: PackedVector2Array = fp.poly
 	var face := _front(fp,key)
 	if face.is_empty() or Geometry2D.triangulate_polygon(poly).is_empty(): return false
@@ -924,7 +990,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 			h = 9.2
 			material = _mat("cuarta_pale","#a9d0df")
 		"cafe_tejas":
-			h = 8.1
+			h = 9.4
 			material = _mat("cafe_tejas_cream","#d1cbbb")
 		"tejas":
 			h = 22.0*3.1
@@ -936,7 +1002,10 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 	if raw.is_valid_float() and key=="tejas" and float(raw)>35.0: h = clampf(float(raw),35.0,85.0)
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if key=="cafe_tejas":
-		if not _tejas_cafe(fp,face,tile,h): return false
+		var plan := TejasPlan.make(city,fp,face)
+		if not _tejas_cafe(fp,face,tile,h,plan): return false
+		poly = plan.poly
+		if not plan.faces.is_empty(): face = plan.faces[0]
 	else:
 		if not _standard_landmark(fp,face,tile,h,material,key): return false
 	var name_value := String(NAMES[key])

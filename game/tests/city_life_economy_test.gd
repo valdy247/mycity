@@ -8,7 +8,7 @@ func _initialize() -> void:
 	var ledger := Ledger.new()
 	ledger.persistence_enabled = false
 	life.ledger = ledger
-	life.state = {"cafes":{"test":{"cash":0,"harina":0,"queso":0,"tomate":0,"refresco":0,"perrito":0,"supplier_debt":0}},"supplies":Life.INITIAL.duplicate(true)}
+	life.state = {"minutes":600.0,"cafes":{"test":{"cash":0,"harina":0,"queso":0,"tomate":0,"refresco":0,"perrito":0,"supplier_debt":0}},"supplies":Life.INITIAL.duplicate(true)}
 	var cafe: Dictionary = life.state.cafes.test
 	for key in Life.MENU:
 		var menu: Dictionary = Life.MENU[key]
@@ -31,6 +31,9 @@ func _initialize() -> void:
 	cafe.delivery_cooldown = 120.0
 	_check(not life._delivery_available("test","queso"),"contract cooldown prevents repeated deliveries")
 	_check(life._delivery_price("queso")>int(Ledger.PRODUCTS.queso.cost),"delivery premium")
+	life.state.minutes = 1210.0
+	_check(life.citizen_purchase("test",60)==0,"closed cafe refuses purchases")
+	_check(not life._delivery_available("test","queso"),"closed cafe does not offer deliveries")
 	life.free()
 	print("City life economy: ","PASS" if failures==0 else "FAIL"," | failures: ",failures)
 	quit(0 if failures==0 else 1)

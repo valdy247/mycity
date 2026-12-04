@@ -182,6 +182,13 @@ func _near(at: Vector3,radius: float=1.5) -> bool:
 
 func _mark(at: Vector3) -> void:
 	marker.global_position = at+Vector3.UP*(.65+sin(clock*3.0)*.10)
+	# Keep the distant guide, but cap its apparent size near the player so
+	# it cannot cover Albertico or the target (roughly 60 px at 720p).
+	marker.pixel_size = .008
+	var camera := get_viewport().get_camera_3d()
+	if is_instance_valid(camera):
+		var depth := maxf(.01,-camera.to_local(marker.global_position).z)
+		marker.pixel_size *= minf(1.0,depth/6.0)
 	marker.show()
 
 func _walk(delta: float) -> void:
@@ -1080,9 +1087,20 @@ func _table_tick(delta: float) -> void:
 	var forward: Vector3 = -game.pivot.global_basis.z
 	forward.y = 0.0
 	forward = forward.normalized()
-	table.global_position = game.player.global_position+forward*.82-Vector3.UP*.35
-	table.rotation.y = atan2(forward.x,forward.z)+PI*.5
-	actor.set_meta("mycity_grip_prop",table)
+	# The model origin is at the feet; its tabletop is already .79 m above it.
+	# Lift it a little above the floor instead of lifting the top into the eyes.
+	table.global_position = game.player.global_position+forward*.82-Vector3.UP*.75
+	table.rotation.y = atan2(forward.x,forward.z)
+	# Carry across the short edge so the long tabletop cannot reach the eyes.
+	# The hand solver uses a .63 m half-length; map that to this .31 m edge.
+	var grip := table.get_node_or_null("CarryGrip") as Node3D
+	if not is_instance_valid(grip):
+		grip = Node3D.new()
+		grip.name = "CarryGrip"
+		table.add_child(grip)
+		grip.position.y = .79
+		grip.basis = Basis(Vector3.UP,PI*.5).scaled_local(Vector3(.31/.63,1,1))
+	actor.set_meta("mycity_grip_prop",grip)
 	actor.set_meta("mycity_table_grip",true)
 	var target: Vector3 = game.player.global_position+forward*1.55-Vector3.UP*.86
 	var actor_start: Vector3 = actor.global_position

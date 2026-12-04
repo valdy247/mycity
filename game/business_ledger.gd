@@ -62,6 +62,53 @@ var low_alert: Dictionary = {}
 var sales_clock := 0.0
 var life_data: Dictionary = {}
 var last_saved_json := ""
+const AUTOSAVE_QUIET_SECONDS := .10
+const AUTOSAVE_MAX_DELAY_SECONDS := .25
+const AUTOSAVE_RETRY_SECONDS := 1.0
+var autosave_pending := false
+var autosave_request_count := 0
+var save_attempt_count := 0
+var save_serialization_count := 0
+var save_write_count := 0
+var save_last_elapsed_ms := 0.0
+var save_max_elapsed_ms := 0.0
+var autosave_quiet_remaining := 0.0
+var autosave_elapsed := 0.0
+var autosave_retry_remaining := 0.0
+
+# Only periodic housekeeping uses this queue. Purchases, inventory and story
+# checkpoints keep calling save_game(), which persists immediately.
+func request_autosave() -> void:
+	autosave_request_count += 1
+	if not persistence_enabled: return
+	if not autosave_pending: autosave_elapsed = 0.0
+	autosave_pending = true
+	autosave_quiet_remaining = AUTOSAVE_QUIET_SECONDS
+
+# Driven once per frame by the main controller, including active stories.
+func tick_autosave(delta: float) -> void:
+	if not autosave_pending: return
+	if not persistence_enabled:
+		_clear_autosave()
+		return
+	var passed := maxf(0.0,delta)
+	if autosave_retry_remaining>0.0:
+		autosave_retry_remaining = maxf(0.0,autosave_retry_remaining-passed)
+		if autosave_retry_remaining<=0.0: flush_autosave()
+		return
+	autosave_elapsed += passed
+	autosave_quiet_remaining -= passed
+	if autosave_quiet_remaining<=0.0 or autosave_elapsed>=AUTOSAVE_MAX_DELAY_SECONDS:
+		flush_autosave()
+
+func flush_autosave() -> void:
+	if autosave_pending: save_game()
+
+func _clear_autosave() -> void:
+	autosave_pending = false
+	autosave_quiet_remaining = 0.0
+	autosave_elapsed = 0.0
+	autosave_retry_remaining = 0.0
 
 func _read_save(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path): return {}
@@ -75,6 +122,8 @@ func _read_save(path: String) -> Dictionary:
 
 func load_game() -> void:
 	if not persistence_enabled: return
+	_clear_autosave()
+	last_saved_json = ""
 	var value := _read_save(save_path)
 	if value.is_empty():
 		# An interrupted atomic rename can leave a complete newer temp file.
@@ -127,23 +176,41 @@ func _counts(value: Variant) -> Dictionary:
 	return result
 
 func save_game() -> void:
-	if not persistence_enabled: return
+	if not persistence_enabled:
+		_clear_autosave()
+		return
+	save_attempt_count += 1
+	var started := Time.get_ticks_usec()
+	var saved := _save_game_atomic()
+	save_last_elapsed_ms = (Time.get_ticks_usec()-started)/1000.0
+	save_max_elapsed_ms = maxf(save_max_elapsed_ms,save_last_elapsed_ms)
+	if saved:
+		_clear_autosave()
+	else:
+		# Preserve pending state after I/O failure, with a bounded retry rate.
+		autosave_pending = true
+		autosave_elapsed = 0.0
+		autosave_quiet_remaining = AUTOSAVE_QUIET_SECONDS
+		autosave_retry_remaining = AUTOSAVE_RETRY_SECONDS
+
+func _save_game_atomic() -> bool:
 	var data := {"cash":cash,"stage":stage,"pending":pending,"carry":carry,"cargo":cargo,"stock":stock,"sold":sold,"revenue":revenue,"wages":wages,"expenses":expenses,"messages":messages,"unread":unread,"low_alert":low_alert,"city_life":life_data}
+	save_serialization_count += 1
 	var encoded := JSON.stringify(data)
-	if encoded==last_saved_json and FileAccess.file_exists(save_path): return
+	if encoded==last_saved_json and FileAccess.file_exists(save_path): return true
 	# Write beside the live save, then replace it only after a complete write.
 	var temp := save_path+".tmp"
 	var f := FileAccess.open(temp,FileAccess.WRITE)
 	if f==null:
 		push_warning("MyCity: no se pudo abrir guardado temporal.")
-		return
+		return false
 	f.store_string(encoded)
 	f.flush()
 	var error := f.get_error()
 	f.close()
 	if error!=OK:
 		push_warning("MyCity: escritura de partida incompleta; se conserva la anterior.")
-		return
+		return false
 	# Preserve the last valid snapshot; do not overwrite it with corrupt data.
 	if not _read_save(save_path).is_empty():
 		var backup_temp := save_path+".bak.tmp"
@@ -152,8 +219,10 @@ func save_game() -> void:
 				DirAccess.remove_absolute(backup_temp)
 	if DirAccess.rename_absolute(temp,save_path)!=OK:
 		push_warning("MyCity: no se pudo reemplazar la partida; se conserva el archivo temporal.")
-		return
+		return false
 	last_saved_json = encoded
+	save_write_count += 1
+	return true
 
 # City purchases share the same wallet and save transaction as missions.
 func spend(amount: int) -> bool:

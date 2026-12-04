@@ -26,7 +26,7 @@ const CAN_CAPACITY := 300
 const WASTE_CAPACITY := 10
 const TRASH_POS := Vector3(4.9,0,5.20)
 const RENTAL_TRASH_POS := Vector3(-6.37,0,1.92)
-const RENTAL_FIXED_LAYOUT := {"sofa":[-4.1,0,2.35],"mesa":[-3.55,0,-.85],"cama":[-4.5,0,-4.1],"armario":[-1.7,0,-5.0]}
+const RENTAL_FIXED_LAYOUT := {"sofa":[-4.1,0,2.35],"mesa":[-3.55,0,-.85],"cama":[-4.5,0,-4.75],"armario":[-1.7,0,-5.50]}
 var empty_cans: Dictionary = {}
 var waste_root: Node3D
 var waste_bag: Node3D
@@ -65,6 +65,11 @@ var world
 var business
 var state: Dictionary
 var interior: Node3D
+# Optional desktop benchmark: only the protagonist's rented interior.
+var house_ultra := OS.get_cmdline_user_args().has("--house-ultra")
+var ultra_maps: Dictionary = {}
+var ultra_materials: Dictionary = {}
+var ultra_cushions: Dictionary = {}
 # The fridge belongs to the rented house, not to the mission NPC.
 const RENTAL_FRIDGE_LOCAL := Vector3(-6.29,0,1.0)
 var rental_fridge: Node3D
@@ -168,6 +173,8 @@ var home_light_switches: Dictionary = {}
 var home_room_lights: Dictionary = {}
 var home_fixture_materials: Dictionary = {}
 var home_shadow_active := false
+var home_lighting_signature: Array = []
+var home_shadow_room := ""
 var television: Node3D
 var television_screen: MeshInstance3D
 var television_led: MeshInstance3D
@@ -688,6 +695,11 @@ func _solid(root: Node3D,p: Vector3,size: Vector3,color: Color,layer: int = 1) -
 		var base := visual.material_override as StandardMaterial3D
 		if base!=null:
 			visual.material_override = game.cuba_world.havana_textures.material(base,"tile")
+	if _ultra_inside(root):
+		if layer==2 and size.x>=5.0 and size.z>=5.0:
+			visual.material_override = _ultra_material(Color("#d7cbb5"),"tile")
+		else:
+			_ultra_surface(visual,color,size)
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -768,6 +780,11 @@ func _build_interior() -> void:
 		_decorate_rental_home()
 		_build_rental_fridge()
 		_build_rental_bathroom()
+		if house_ultra:
+			_ultra_house_details()
+			print("MyCity: HOUSE ULTRA visual benchmark enabled (Compatibility)")
+	if game.adaptation_mode and OS.get_cmdline_user_args().has("--house-ultra-plus"):
+		preload("res://house_ultra_plus.gd").install(self)
 	_refresh_preview()
 
 # The city and interior are separate rooms; the door remains a logical
@@ -809,14 +826,16 @@ func _refresh_furniture(id: String) -> void:
 # Rental decoration is deliberately inexpensive-looking. All furniture
 # visuals are built locally; no assets, money, inventory or missions are granted.
 func _rental_part(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> MeshInstance3D:
-	return business._box(parent,at,size,paint) as MeshInstance3D
+	var part := business._box(parent,at,size,paint) as MeshInstance3D
+	if _ultra_inside(parent): _ultra_surface(part,paint,size)
+	return part
 
 func _rental_round(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
 	mesh.radius = .5
 	mesh.height = 1.0
-	mesh.radial_segments = 12
-	mesh.rings = 6
+	mesh.radial_segments = 40 if _ultra_inside(parent) else 12
+	mesh.rings = 24 if _ultra_inside(parent) else 6
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
 	part.material_override = business._mat(paint)
@@ -824,6 +843,7 @@ func _rental_round(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> Mes
 	parent.add_child(part)
 	part.position = at
 	part.scale = size
+	if _ultra_inside(parent): _ultra_surface(part,paint,size)
 	return part
 
 func _rental_cylinder(parent: Node3D,at: Vector3,radius: float,height: float,paint: Color) -> MeshInstance3D:
@@ -831,13 +851,14 @@ func _rental_cylinder(parent: Node3D,at: Vector3,radius: float,height: float,pai
 	mesh.top_radius = radius
 	mesh.bottom_radius = radius
 	mesh.height = height
-	mesh.radial_segments = 16
+	mesh.radial_segments = 40 if _ultra_inside(parent) else 16
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
 	part.material_override = business._mat(paint)
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(part)
 	part.position = at
+	if _ultra_inside(parent): _ultra_surface(part,paint,Vector3(radius*2.0,height,radius*2.0))
 	return part
 
 func _rental_root(parent: Node3D,at: Vector3,angle: float=0.0) -> Node3D:
@@ -860,12 +881,12 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 				for z in [-.30,.30]:
 					_rental_part(root,Vector3(float(x),.085,float(z)),Vector3(.11,.17,.11),dark)
 			for x in [-.40,.40]:
-				_rental_round(root,Vector3(float(x),.40,.065),Vector3(.79,.25,.67),cloth)
-				_rental_round(root,Vector3(float(x),.65,-.30),Vector3(.80,.64,.25),cloth.lightened(.055))
+				_ultra_cushion(root,Vector3(float(x),.40,.065),Vector3(.79,.25,.67),cloth)
+				_ultra_cushion(root,Vector3(float(x),.65,-.30),Vector3(.80,.64,.25),cloth.lightened(.055))
 			for x in [-.84,.84]:
-				_rental_round(root,Vector3(float(x),.47,.02),Vector3(.20,.32,.79),cloth.darkened(.10))
-			_rental_round(root,Vector3(-.63,.65,-.14),Vector3(.33,.33,.16),Color("#788477")).rotation.z = -.22
-			_rental_round(root,Vector3(.58,.65,-.15),Vector3(.30,.31,.16),Color("#ad7961")).rotation.z = .18
+				_ultra_cushion(root,Vector3(float(x),.47,.02),Vector3(.20,.32,.79),cloth.darkened(.10))
+			_ultra_cushion(root,Vector3(-.63,.65,-.14),Vector3(.33,.33,.16),Color("#788477")).rotation.z = -.22
+			_ultra_cushion(root,Vector3(.58,.65,-.15),Vector3(.30,.31,.16),Color("#ad7961")).rotation.z = .18
 		"mesa":
 			_rental_part(root,Vector3(0,.705,0),Vector3(1.20,.09,.80),wood)
 			_rental_part(root,Vector3(0,.61,0),Vector3(1.03,.14,.63),dark)
@@ -875,20 +896,7 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 			_rental_part(root,Vector3(0,.756,0),Vector3(.36,.012,.67),Color("#d5c3a6"))
 			if body is StaticBody3D: _build_dining_table(root)
 		"cama":
-			_rental_part(root,Vector3(0,.20,0),Vector3(1.5,.26,2.0),wood)
-			for x in [-.62,.62]:
-				for z in [-.87,.87]:
-					_rental_part(root,Vector3(float(x),.065,float(z)),Vector3(.09,.13,.09),dark)
-			_rental_part(root,Vector3(0,.37,0),Vector3(1.45,.19,1.94),Color("#d9d5c7"))
-			var unmade := bool(business.life.state.get("bed_unmade",false))
-			var blanket := _rental_part(root,Vector3(.18,.53,.50) if unmade else Vector3(0,.49,.31),Vector3(1.05,.14,.85) if unmade else Vector3(1.46,.06,1.29),Color("#819b9c"))
-			blanket.rotation.y = .18 if unmade else 0.0
-			_rental_part(root,Vector3(.20,.59,.16) if unmade else Vector3(0,.53,-.28),Vector3(.80,.09,.18) if unmade else Vector3(1.46,.045,.18),Color("#a7b8b4"))
-			for x in [-.35,.35]:
-				_rental_round(root,Vector3(float(x),.55,-.68),Vector3(.62,.18,.40),Color("#eee9d8"))
-			_rental_part(root,Vector3(0,.53,-.95),Vector3(1.50,.87,.085),wood)
-			for x in [-.69,.69]:
-				_rental_part(root,Vector3(float(x),.54,-.95),Vector3(.09,1.04,.12),dark)
+			_model_natural_bed(root,wood,dark)
 		"armario":
 			_rental_part(root,Vector3(0,.99,-.23),Vector3(.95,1.82,.045),wood)
 			for x in [-.455,.455]: _rental_part(root,Vector3(float(x),.99,0),Vector3(.04,1.82,.50),wood)
@@ -904,13 +912,18 @@ func _model_rental_furniture(body: Node3D,id: String,size: Vector3) -> void:
 			_rental_part(root,Vector3(0,.20,.26),Vector3(.86,.17,.045),dark)
 
 func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> void:
-	# The house interior is a separate scene volume. A luminous frosted
-	# jalousie creates believable daylight without exposing the city below.
+	# The interior is a separate volume: keep the solid wall and the existing
+	# paint collision, and mount a shallow frosted jalousie on its surface.
 	var root := _rental_root(parent,at,angle)
-	_rental_part(root,Vector3.ZERO,Vector3(width+.14,1.28,.11),Color("#b8ae92"))
-	var pane := _rental_part(root,Vector3(0,0,.068),Vector3(width,1.13,.045),Color("#b9cbd0"))
+	var frame := Color("#aeb5ad")
+	var dark := Color("#596866")
+	var glass := Color("#c3d6d7")
+	# The back of the frame meets the wall face, not a floating wooden block.
+	_rental_part(root,Vector3(0,0,-.010),Vector3(width+.12,1.25,.065),frame)
+	var pane := _rental_part(root,Vector3(0,0,.036),Vector3(width-.045,1.13,.025),glass)
 	var daylight := StandardMaterial3D.new()
-	daylight.albedo_color = Color("#c8d6d7")
+	daylight.albedo_color = glass
+	daylight.roughness = .31
 	daylight.emission_enabled = true
 	daylight.emission = Color("#a1bcc3")
 	daylight.emission_energy_multiplier = .38
@@ -920,28 +933,48 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 	var window_open := bool(saved.get("window",false))
 	var curtains_open := bool(saved.get("curtain",true))
 	var slats: Array[Node3D] = []
+	var slat_mat := StandardMaterial3D.new()
+	slat_mat.albedo_color = Color("#b8cdce")
+	slat_mat.roughness = .36
+	slat_mat.metallic = .08
 	for i in range(8):
-		var slat := _rental_part(root,Vector3(0,-.49+float(i)*.14,.112),Vector3(width,.115,.047),Color("#b5c5c3"))
-		slat.rotation.x = -1.22 if window_open else -.30
-		slats.append(slat)
+		for side in [-1.0,1.0]:
+			var blade := _rental_part(root,Vector3(float(side)*width*.25,-.49+float(i)*.14,.085),Vector3(width*.5-.045,.138,.018),glass)
+			blade.material_override = slat_mat
+			blade.rotation.x = -1.22 if window_open else -.30
+			blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			slats.append(blade)
 	for x in [-width*.5,width*.5,0.0]:
-		_rental_part(root,Vector3(float(x),0,.14),Vector3(.042,1.17,.06),Color("#66797a"))
-	_rental_part(root,Vector3(0,-.66,.17),Vector3(width+.23,.065,.28),Color("#b9af98"))
-	_rental_part(root,Vector3(0,.74,.24),Vector3(width+.48,.045,.05),Color("#78634f"))
-	var curtains: Array[Node3D] = []
+		_rental_part(root,Vector3(float(x),0,.065),Vector3(.037,1.20,.065),dark)
+	for y in [-.595,.595]:
+		_rental_part(root,Vector3(0,float(y),.065),Vector3(width+.04,.037,.065),dark)
+	# Thin sill, anchored at its back edge; curtains stop above the sill.
+	_rental_part(root,Vector3(0,-.635,.035),Vector3(width+.16,.045,.15),Color("#b9af98"))
+	var rod := _rental_cylinder(root,Vector3(0,.705,.205),.014,width+.24,dark)
+	rod.rotation.z = PI*.5
 	for side in [-1.0,1.0]:
-		var curtain := _rental_root(root,Vector3(float(side)*width*.25,0,.22))
-		for k in range(9):
-			var fold := _rental_part(curtain,Vector3(-width*.25+width*.5*(float(k)+.5)/9.0,-.01,float(k%2)*.045),Vector3(width*.5/9.0+.018,1.46,.06),Color("#ded3bd").darkened(float(k%2)*.035))
-			fold.rotation.z = float(side)*.015
+		var x := float(side)*(width*.5+.07)
+		_rental_part(root,Vector3(x,.705,.000),Vector3(.045,.085,.050),dark)
+		_rental_part(root,Vector3(x,.705,.102),Vector3(.022,.025,.21),dark)
+		_rental_round(root,Vector3(x,.705,.205),Vector3(.050,.045,.045),dark)
+	var curtains: Array[Node3D] = []
+	var fabric := _natural_bed_material(Color("#d9d1bc"),true)
+	fabric.cull_mode = BaseMaterial3D.CULL_DISABLED
+	fabric.roughness = 1.0
+	fabric.uv1_scale = Vector3(2,3,1)
+	for side in [-1.0,1.0]:
+		var curtain := _rental_root(root,Vector3(float(side)*width*.25,0,.205))
+		_make_window_fabric(curtain,width*.5+.025,fabric)
+		for i in range(5):
+			var loop_x := (float(i)/4.0-.5)*(width*.5-.025)
+			var loop := _rental_cylinder(curtain,Vector3(loop_x,.687,0),.018,.024,dark)
+			loop.rotation.z = PI*.5
 		curtain.scale.x = .30 if curtains_open else 1.0
 		curtain.position.x = float(side)*width*(.45 if curtains_open else .25)
 		curtains.append(curtain)
-	# Window light is a stationary source facing into the room. It does not
-	# depend on the room occupied by the player or on the camera direction.
 	var window_light := SpotLight3D.new()
 	root.add_child(window_light)
-	window_light.position = Vector3(0,.12,.32)
+	window_light.position = Vector3(0,.12,.29)
 	window_light.rotation = Vector3(-.20,PI,0)
 	window_light.spot_range = 7.2
 	window_light.spot_angle = 62.0
@@ -953,6 +986,43 @@ func _rental_window(parent: Node3D,at: Vector3,angle: float,width: float) -> voi
 	window_light.shadow_normal_bias = .6
 	window_light.hide()
 	home_windows.append({"root":root,"width":width,"slats":slats,"curtains":curtains,"window":window_open,"curtain":curtains_open,"id":window_id,"pane_material":daylight,"room":_home_room_at(at),"daylight_source":window_light})
+
+func _make_window_fabric(parent: Node3D,width: float,mat: Material) -> void:
+	# One continuous cloth surface, with rounded vertical folds, a soft hem
+	# and tiny natural variation rather than separate rectangular planks.
+	var columns := 64
+	var rows := 18
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var points := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	for j in range(rows+1):
+		var v := float(j)/float(rows)
+		for i in range(columns+1):
+			var u := float(i)/float(columns)
+			var wave := TAU*u*5.0+.14*sin(v*4.0+u*5.0)
+			var depth := sin(wave)*(.024+.017*v)+.010*sin(u*TAU*2.0+v*4.0)
+			var hem := .025*sin(u*TAU*5.0)*pow(v,5.0)
+			var x := (u-.5)*width*(.95+.05*v)
+			var y := lerpf(.661,-.565,v)+hem
+			points.append(Vector3(x,y,depth))
+			uvs.append(Vector2(u,v))
+	for j in range(rows):
+		for i in range(columns):
+			var a := j*(columns+1)+i
+			var b := a+1
+			var c := a+columns+1
+			var d := c+1
+			for idx in [a,b,c,b,d,c]:
+				st.set_uv(uvs[idx])
+				st.add_vertex(points[idx])
+	st.index()
+	st.generate_normals()
+	var cloth := MeshInstance3D.new()
+	cloth.mesh = st.commit()
+	cloth.material_override = mat
+	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(cloth)
 
 func _rental_fixture(parent: Node3D,at: Vector3) -> void:
 	_rental_cylinder(parent,at+Vector3.UP*.08,.13,.07,Color("#aaa38e"))
@@ -1024,6 +1094,12 @@ func _make_storage_leaf(root: Node3D,x: float,y: float,z: float,w: float,h: floa
 	var hinge := _rental_root(root,Vector3(x-w*.5,y-h*.5,z))
 	_rental_part(hinge,Vector3(w*.5,h*.5,0),Vector3(w,h,.05),paint)
 	_rental_part(hinge,Vector3(w*.77,h*.73,.035),Vector3(.12,.035,.035),Color("#77756a"))
+	if _ultra_inside(hinge):
+		# Shallow routed cabinet panels follow the original animated door.
+		for edge in [.055,w-.055]:
+			_rental_part(hinge,Vector3(float(edge),h*.5,.027),Vector3(.022,h-.08,.008),paint.darkened(.16))
+		for edge in [.055,h-.055]:
+			_rental_part(hinge,Vector3(w*.5,float(edge),.027),Vector3(w-.09,.022,.008),paint.darkened(.16))
 	_register_storage_door(hinge,Vector3(w*.5,h*.5,.02),Vector3(w,h,.10),label_text)
 	return hinge
 
@@ -1135,12 +1211,12 @@ func _decorate_rental_home() -> void:
 	decor.name = "RentalHomeDetails"
 	var trim := Color("#948775")
 	# Skirting and ceiling coves stay outside the paint and floor-mark surfaces.
-	for x in [-6.76,6.76]:
+	for x in [-6.773,6.773]:
 		_rental_part(decor,Vector3(float(x),.077,0),Vector3(.055,.15,11.6),trim)
 		_rental_part(decor,Vector3(float(x),2.93,0),Vector3(.07,.07,11.6),Color("#d2c8b3"))
-	_rental_part(decor,Vector3(0,.077,-5.76),Vector3(13.6,.15,.055),trim)
+	_rental_part(decor,Vector3(0,.077,-5.773),Vector3(13.6,.15,.055),trim)
 	for seg in [Vector2(-4.01,5.42),Vector2(3.23,6.72)]:
-		_rental_part(decor,Vector3(seg.x,.077,5.76),Vector3(seg.y,.15,.055),trim)
+		_rental_part(decor,Vector3(seg.x,.077,5.773),Vector3(seg.y,.15,.055),trim)
 	_rental_part(decor,Vector3(0,2.93,-5.76),Vector3(13.6,.07,.07),Color("#d2c8b3"))
 	_rental_part(decor,Vector3(0,2.93,5.76),Vector3(13.6,.07,.07),Color("#d2c8b3"))
 	# The original doorway and suitcase drop point remain unobstructed.
@@ -1156,8 +1232,8 @@ func _decorate_rental_home() -> void:
 	_rental_window(decor,Vector3(-4.45,1.78,-5.76),0.0,1.45)
 	# Keep the east window clear of the bathroom partition and mirror.
 	_rental_window(decor,Vector3(6.76,2.0,2.35),-PI*.5,1.50)
-	_rental_wall_frame(decor,Vector3(-3.4,1.9,-2.18),0.0,Color("#8b9e8b"))
-	_rental_wall_frame(decor,Vector3(-2.72,1.9,-2.18),0.0,Color("#b59872"))
+	_rental_wall_frame(decor,Vector3(-3.4,1.9,-2.196),0.0,Color("#8b9e8b"))
+	_rental_wall_frame(decor,Vector3(-2.72,1.9,-2.196),0.0,Color("#b59872"))
 	# A low woven mat under the living-room area, below the existing
 	# sweepable floor overlay at y=.036.
 	_rental_part(decor,Vector3(-4.1,.012,2.68),Vector3(2.68,.020,2.40),Color("#a49a84"))
@@ -1234,7 +1310,7 @@ func _decorate_rental_home() -> void:
 	television_led = _rental_part(tv,Vector3(.46,.813,.047),Vector3(.016,.009,.01),Color("#722f2c"))
 	_build_tv_program()
 	# Bedside shelf and small lamp do not alter the movable bed.
-	var bedside := _rental_root(decor,Vector3(-6.40,0,-4.60))
+	var bedside := _rental_root(decor,Vector3(-6.50,0,-5.45))
 	_solid(bedside,Vector3(0,.31,0),Vector3(.54,.62,.46),Color("#82694e"))
 	# A real hollow drawer, with a moving front and a bottom.
 	var bedside_body: Node3D = bedside.get_child(0)
@@ -1625,28 +1701,88 @@ func _home_room_at(p: Vector3) -> String:
 	if p.x<0.0 and p.z< -2.30: return "dormitorio"
 	return "sala" if p.x<0.0 else "garaje"
 
+func _home_shadow_room_at(p: Vector3) -> String:
+	# A small overlap keeps shadow selection steady while crossing a doorway.
+	match home_shadow_room:
+		"baño":
+			if p.x>3.80 and p.z< -3.05: return home_shadow_room
+		"dormitorio":
+			if p.x<.25 and p.z< -2.05: return home_shadow_room
+		"sala":
+			if p.x<.25 and p.z>= -2.55: return home_shadow_room
+		"garaje":
+			if p.x>= -.25 and not (p.x>4.30 and p.z< -3.55): return home_shadow_room
+	return _home_room_at(p)
+
+func _home_shadow_candidate(light: Light3D,room: String,focus: Vector3,window: bool) -> Dictionary:
+	var score := light.global_position.distance_to(focus)
+	if room!=home_shadow_room: score += 100.0
+	# Window shadows preserve the wall opening and furniture silhouettes.
+	if window: score -= 20.0
+	return {"light":light,"score":score}
+
 func update_home_lighting(day: float,active: bool) -> float:
-	if home_shadow_active!=active:
-		home_shadow_active = active
-		for group in home_room_lights.values():
-			for light in group:
-				if is_instance_valid(light): light.shadow_enabled = active and not light.has_meta("no_home_shadow")
-		if is_instance_valid(bedside_glow): bedside_glow.shadow_enabled = active
+	var quality := 2
+	if is_instance_valid(game):
+		var configured: Variant = game.get("graphics_quality")
+		if configured is int: quality = clampi(int(configured),0,2)
+	var focus := ROOM+Vector3(-3,1.5,1)
+	var camera := get_viewport().get_camera_3d()
+	if is_instance_valid(camera): focus = camera.global_position
+	elif is_instance_valid(game):
+		var actor := game.get("player") as Node3D
+		if is_instance_valid(actor): focus = actor.global_position
+	var local_focus := interior.to_local(focus) if is_instance_valid(interior) else focus-ROOM
+	home_shadow_room = _home_shadow_room_at(local_focus) if active else ""
+	# Quantized position and doorway overlap avoid per-step shadow churn.
+	var cell := Vector2i(floori(local_focus.x/.75),floori(local_focus.z/.75))
+	var signature: Array = [day,active,quality,home_shadow_room,cell,home_room_lights.size(),home_windows.size()]
+	for group in home_room_lights.values():
+		for light in group:
+			if is_instance_valid(light): signature.append_array([light.get_instance_id(),light.visible])
+	if is_instance_valid(bedside_glow): signature.append_array([bedside_glow.get_instance_id(),bedside_glow.visible])
+	for entry in home_windows:
+		var source := entry.daylight_source as SpotLight3D
+		signature.append_array([source.get_instance_id() if is_instance_valid(source) else 0,bool(entry.window),bool(entry.curtain)])
+	var ambient := (.12 if house_ultra else .009) if active else 0.0
+	if signature==home_lighting_signature: return ambient
+	home_lighting_signature = signature
+	home_shadow_active = active
+	var candidates: Array[Dictionary] = []
+	var lights: Array[Light3D] = []
+	for room in home_room_lights:
+		for light in home_room_lights[room]:
+			if not is_instance_valid(light): continue
+			lights.append(light)
+			if active and light.visible and not light.has_meta("no_home_shadow"):
+				candidates.append(_home_shadow_candidate(light,room,focus,false))
+	if is_instance_valid(bedside_glow):
+		lights.append(bedside_glow)
+		if active and bedside_glow.visible: candidates.append(_home_shadow_candidate(bedside_glow,"dormitorio",focus,false))
 	for entry in home_windows:
 		var source: SpotLight3D = entry.daylight_source
 		if not is_instance_valid(source): continue
+		lights.append(source)
 		var transmission := (1.0 if bool(entry.window) else .72)*(1.0 if bool(entry.curtain) else .07)
 		var strength := day*transmission
 		var pane: StandardMaterial3D = entry.pane_material
-		pane.emission_enabled = active and day>.025
-		pane.emission_energy_multiplier = .38*day
+		if pane.emission_enabled!=(active and day>.025): pane.emission_enabled = active and day>.025
+		if not is_equal_approx(pane.emission_energy_multiplier,.38*day): pane.emission_energy_multiplier = .38*day
 		var visible_light := active and strength>.006
 		if source.visible!=visible_light: source.visible = visible_light
-		if source.shadow_enabled!=visible_light: source.shadow_enabled = visible_light
-		source.light_energy = 1.65*strength
+		var energy := (2.25 if house_ultra else 1.65)*strength
+		if not is_equal_approx(source.light_energy,energy): source.light_energy = energy
+		if visible_light: candidates.append(_home_shadow_candidate(source,String(entry.room),focus,true))
+	candidates.sort_custom(func(a,b): return float(a.score)<float(b.score))
+	var budget := candidates.size() if quality==2 else (2 if quality==0 else 4)
+	var selected: Array[Light3D] = []
+	for i in range(mini(budget,candidates.size())): selected.append(candidates[i].light)
+	for light in lights:
+		var enabled := selected.has(light)
+		if light.shadow_enabled!=enabled: light.shadow_enabled = enabled
 	# Constant low ambient for the entire interior. All room differences
 	# are produced by fixed local lights, window transmission and shadows.
-	return .009 if active else 0.0
+	return ambient
 
 func _make_light_switch(root: Node3D,key: String,at: Vector3,angle: float) -> void:
 	var node := _rental_root(root,at,angle)
@@ -1933,7 +2069,7 @@ func _near_coffee_market(at: Vector3) -> bool:
 	return false
 
 func _coffee_market_menu() -> void:
-	var needed := _coffee_machine_phase()=="missing" and not bool(state.coffee_machine.replacement)
+	var needed := _coffee_machine_phase()=="missing" and not bool(state.coffee_machine.replacement) and not bool(state.coffee_machine.get("replacement_stored",false))
 	var clean := int(state.coffee_machine.dirty)==0
 	business._open("Mercado de Cuatro Caminos · Hogar","Cafetera cubana de una taza · %d CUP. Lleva el repuesto a casa y colócalo en el fogón." % COFFEE_REPLACEMENT_PRICE)
 	if not clean: business._button("Primero limpia la cocina",func(): pass,true)
@@ -1942,6 +2078,7 @@ func _coffee_market_menu() -> void:
 
 func _buy_coffee_replacement() -> void:
 	if not _near_coffee_market(game.player.global_position) or _coffee_machine_phase()!="missing" or int(state.coffee_machine.dirty)>0 or not _free_hands(): return
+	if bool(state.coffee_machine.get("replacement_stored",false)): return
 	if business.ledger.cash<COFFEE_REPLACEMENT_PRICE: return
 	state.coffee_machine.replacement = true
 	if not business.ledger.spend(COFFEE_REPLACEMENT_PRICE):
@@ -2275,7 +2412,7 @@ func _coffee_machine_phase() -> String:
 func _refresh_coffee_machine() -> void:
 	if not is_instance_valid(coffee_pot): return
 	var phase := _coffee_machine_phase()
-	coffee_pot.visible = phase in ["idle","heating","ready"]
+	coffee_pot.visible = phase in ["idle","heating","ready"] or bool(state.coffee_machine.get("replacement_stored",false))
 	coffee_broken_prop.visible = phase=="broken"
 	coffee_heat.visible = phase in ["heating","ready"]
 	coffee_steam.emitting = phase=="ready" or (phase=="heating" and float(state.coffee_machine.remaining)<=3.0)
@@ -2300,6 +2437,7 @@ func _coffee_special_action() -> String:
 		if _coffee_stove_aimed(): return "[E] Colocar cafetera nueva" if int(state.coffee_machine.dirty)==0 else "[E] Limpia el fogón antes de colocar la cafetera"
 		return ""
 	if _coffee_stove_aimed():
+		if bool(state.coffee_machine.get("replacement_stored",false)) and _free_hands(): return "[E] Recoger cafetera guardada"
 		match phase:
 			"heating": return "[E] Apagar fogón · preparando café"
 			"ready": return "[E] Apagar fogón · %d s" % ceili(float(state.coffee_machine.remaining))
@@ -2332,6 +2470,12 @@ func _coffee_special_interact() -> bool:
 		_refresh_carried()
 		_save()
 		business._notify("Lleva la cafetera rota a la bolsa de basura o a un contenedor.")
+	elif action.contains("Recoger cafetera guardada"):
+		state.coffee_machine.replacement_stored = false
+		state.coffee_machine.replacement = true
+		_refresh_coffee_machine()
+		_refresh_carried()
+		_save()
 	elif action.contains("Recoger trapo"):
 		if not _free_hands(): return true
 		state.coffee_machine.rag_held = true
@@ -2398,7 +2542,7 @@ func _tick_coffee_machine(delta: float) -> void:
 		coffee_save_clock += delta
 		if coffee_save_clock>=5.0:
 			coffee_save_clock = 0.0
-			_save()
+			business.ledger.request_autosave()
 		if phase=="heating":
 			var steaming := float(state.coffee_machine.remaining)<=3.0
 			if coffee_steam.emitting!=steaming: coffee_steam.emitting = steaming
@@ -3116,7 +3260,7 @@ func _home_food_action() -> String:
 		if pan_aim: return "[E] Cocinar "+hand if pan.is_empty() else "[E] La cazuela está ocupada"
 	else:
 		if not _free_hands(): return ""
-		if plate_aim: return "[E] Recoger plato"
+		if plate_aim: return "[E] Recoger plato guardado" if not food.get("stored_plate",{}).is_empty() else "[E] Recoger plato"
 		if pan_aim:
 			if pan.is_empty(): return "[E] Cazuela · busca carne o huevo en el refrigerador"
 			if float(food.remaining)>0.0: return "[E] Cocinando "+pan+" · %d s" % ceili(float(food.remaining))
@@ -3155,6 +3299,13 @@ func _home_food_interact() -> bool:
 		food.remaining = 0.0
 		food.overcook = 0.0
 		food.burned = false
+	elif action=="[E] Recoger plato guardado":
+		var stored: Dictionary = food.stored_plate
+		food.hand = "plato"
+		food.plate = stored.ingredients.duplicate()
+		food.plate_dirty = bool(stored.dirty)
+		food.just_washed = bool(stored.just_washed)
+		food.stored_plate = {}
 	elif action=="[E] Recoger plato":
 		food.hand = "plato"
 		food.plate_dirty = false
@@ -3258,7 +3409,7 @@ func _tick_home_pan(delta: float) -> void:
 	home_pan_save_clock += delta
 	if home_pan_save_clock>=5.0:
 		home_pan_save_clock = 0.0
-		_save()
+		business.ledger.request_autosave()
 	if float(food.remaining)>0.0:
 		food.remaining = maxf(0.0,float(food.remaining)-delta)
 		if float(food.remaining)<=0.0:
@@ -3726,7 +3877,7 @@ func action_text(at: Vector3) -> String:
 		var tool_action := _house_tool_action(at)
 		if not tool_action.is_empty(): return tool_action
 		if _aimed_project(at): return "[E] Mejorar / ensamblar "+String(Kit.KITS.get(String(state.project),{}).get("name","vehículo"))
-		if game.adaptation_mode: return ""
+		if game.adaptation_mode: return "[G] Devolver objeto a casa" if has_home_item() else ""
 		if not String(state.held_furniture).is_empty(): return "[E] Colocar mueble · llévalo afuera para desechar"
 		var id := _aimed_furniture()
 		return "[E] Mover "+String(FURNITURE[id].name) if not id.is_empty() else ""
@@ -3740,7 +3891,7 @@ func action_text(at: Vector3) -> String:
 	for kind in owned:
 		var body: CharacterBody3D = owned[kind]
 		if at.distance_to(body.global_position+Vector3.UP*.6)<2.8 and not _listed(String(kind)): return "[E] Montar "+String(Kit.KITS[kind].name)
-	return ""
+	return "[G] Devolver objeto a casa" if has_home_item() else ""
 
 func interact(at: Vector3) -> bool:
 	if riding:
@@ -4648,6 +4799,12 @@ func _home_wall(id: String,p: Vector3,size: Vector3,color: Color,positive: bool,
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = texture
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		if house_ultra and game.adaptation_mode:
+			# Preserve the paint-cell albedo texture and all paint interactions.
+			mat.roughness = .96
+			mat.normal_enabled = true
+			mat.normal_texture = _ultra_texture_set("plaster")["normal"]
+			mat.normal_scale = .30
 		visual.material_override = mat
 		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		home_paint_images[key] = img
@@ -4720,7 +4877,7 @@ func _build_house_tools() -> void:
 		if saved_pos.is_finite() and absf(saved_pos.x)<6.8 and absf(saved_pos.z)<5.8 and absf(saved_pos.y)<.2:
 			resting_broom.position = saved_pos
 			resting_broom.rotation = Vector3(-.145,float(saved_broom.get("yaw",0.0)),0)
-	floor_image = Image.create(FLOOR_COLS*3,FLOOR_ROWS*3,false,Image.FORMAT_RGBA8)
+	floor_image = Image.create(FLOOR_COLS*16,FLOOR_ROWS*16,false,Image.FORMAT_RGBA8)
 	floor_image.fill(Color(0,0,0,0))
 	floor_texture = ImageTexture.create_from_image(floor_image)
 	var quad := QuadMesh.new()
@@ -4734,7 +4891,7 @@ func _build_house_tools() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_texture = floor_texture
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	visual.material_override = mat
 	_refresh_floor_marks()
 	_refresh_tools()
@@ -5104,10 +5261,10 @@ func _house_tool_action(at: Vector3) -> String:
 	if tool=="brush":
 		if not _aim_can().is_empty(): return "[E] Embarrar brocha"
 		if _aim_tool(resting_brush,Vector3.ZERO,Vector3(.38,.14,.28)): return "[E] Dejar brocha sobre el papel"
-		return "Clic izquierdo: pintar · [X] Guardar brocha" if int(state.paint_charge)>0 else "Moja la brocha en un cubo de pintura · [X] Guardar"
+		return "Clic izquierdo: pintar · [G/X] Devolver brocha" if int(state.paint_charge)>0 else "Moja la brocha en un cubo de pintura · [G/X] Devolver"
 	if tool=="broom":
 		if not _broom_wall_pose().is_empty(): return "[E] Apoyar escoba en la pared"
-		return "[E] Busca una pared libre · Clic izquierdo: barrer"
+		return "[E] Busca una pared libre · Clic izquierdo: barrer · [G/X] Devolver escoba"
 	if not _free_hands(): return ""
 	if _aim_tool(resting_brush,Vector3.ZERO,Vector3(.27,.12,.24)): return "[E] Recoger brocha"
 	if _aim_tool(resting_broom,Vector3(0,.72,0),Vector3(.23,.73,.13)): return "[E] Recoger escoba"
@@ -5212,11 +5369,67 @@ func has_home_tool() -> bool:
 func return_home_tool() -> bool:
 	if not has_home_tool(): return false
 	var tool := String(state.paint_tool)
-	if tool=="broom" and inside:
-		_place_broom_at_wall()
-		return true
 	_stop_home_paint()
 	business._notify("Brocha devuelta al papel." if tool=="brush" else "Escoba devuelta a su última ubicación.")
+	return true
+
+func has_home_item() -> bool:
+	return has_home_tool() or not String(state.get("held_furniture","")).is_empty() or not String(state.get("part","")).is_empty() or not String(state.get("paint_carry","")).is_empty() or not String(state.get("rice_recipe",{}).get("hand","")).is_empty() or not String(state.get("home_food",{}).get("hand","")).is_empty() or bool(state.get("coffee_machine",{}).get("rag_held",false)) or bool(state.get("coffee_machine",{}).get("replacement",false)) or not state.get("waste_hand",{}).is_empty()
+
+# Restore only household-owned cargo. Mission suitcases, deliveries and tables
+# belong to their story controllers and are never changed by this action.
+func return_home_item() -> bool:
+	if not has_home_item(): return false
+	if home_food_busy or rice_pouring or coffee_busy or coffee_cleaning or dish_washing:
+		business._notify("Termina la interacción antes de devolver el objeto.")
+		return true
+	if has_home_tool(): return return_home_tool()
+	var id := String(state.get("held_furniture",""))
+	if not id.is_empty():
+		if not FURNITURE.has(id) or not state.furniture.has(id): return false
+		state.held_furniture = ""
+		_refresh_furniture(id)
+	elif not String(state.get("part","")).is_empty():
+		var token := String(state.part)
+		state.inventory[token] = int(state.inventory.get(token,0))+1
+		state.part = ""
+	elif not String(state.get("paint_carry","")).is_empty():
+		var color := String(state.paint_carry)
+		state.paint_stock[color] = int(state.paint_stock.get(color,0))+CAN_CAPACITY
+		state.paint_carry = ""
+		_refresh_paint_station()
+	elif not String(state.get("rice_recipe",{}).get("hand","")).is_empty():
+		# Ingredients leave stock only when added to the cooker.
+		state.rice_recipe.hand = ""
+		_refresh_rice_visuals()
+	elif not String(state.get("home_food",{}).get("hand","")).is_empty():
+		var food: Dictionary = state.home_food
+		if String(food.hand)=="plato" and (not food.plate.is_empty() or bool(food.plate_dirty)):
+			if not food.get("stored_plate",{}).is_empty():
+				business._notify("Recoge primero el plato guardado en el armario.")
+				return true
+			food.stored_plate = {"ingredients":food.plate.duplicate(),"dirty":bool(food.plate_dirty),"just_washed":bool(food.get("just_washed",false))}
+			food.plate = []
+			food.plate_dirty = false
+		food.hand = ""
+		_refresh_home_food()
+	elif bool(state.get("coffee_machine",{}).get("rag_held",false)):
+		state.coffee_machine.rag_held = false
+		_refresh_coffee_machine()
+	elif bool(state.get("coffee_machine",{}).get("replacement",false)):
+		state.coffee_machine.replacement = false
+		state.coffee_machine.replacement_stored = true
+		_refresh_coffee_machine()
+	elif not state.get("waste_hand",{}).is_empty():
+		var item: Dictionary = state.waste_hand.duplicate(true)
+		if String(item.get("kind",""))=="bag" and state.waste_items.is_empty():
+			state.waste_items = item.get("items",[]).duplicate(true)
+		else: state.waste_overflow.append(item)
+		state.waste_hand = {}
+		_refresh_waste()
+	_refresh_carried()
+	_save()
+	business._notify("Objeto devuelto a casa. Tienes las manos libres.")
 	return true
 
 func _stop_home_paint() -> void:
@@ -5243,20 +5456,31 @@ func _floor_key(at: Vector3) -> String:
 func _refresh_floor_marks() -> void:
 	if floor_image==null: return
 	floor_image.fill(Color(0,0,0,0))
+	var rng := RandomNumberGenerator.new()
 	for key in state.floor_marks:
 		var index := int(key)
 		if index<0 or index>=FLOOR_COLS*FLOOR_ROWS: continue
 		var kind := String(state.floor_marks[key])
-		var color := Color(PAINT_COLORS.get(kind,"#655548"))
-		color.a = .84 if PAINT_COLORS.has(kind) else .52
-		var x := (index%FLOOR_COLS)*3
-		var y := floori(float(index)/FLOOR_COLS)*3
-		# Irregular low-resolution splashes, not square floor tiles.
-		floor_image.set_pixel(x+1,y+1,color)
-		floor_image.set_pixel(x+posmod(index,2),y+1,color)
-		floor_image.set_pixel(x+1,y+posmod(index,3),color)
-		if posmod(index,3)!=0: floor_image.set_pixel(x+2,y+2,color)
-		if PAINT_COLORS.has(kind): floor_image.set_pixel(x+2,y,color)
+		var painted := PAINT_COLORS.has(kind)
+		var color := Color(PAINT_COLORS.get(kind,"#685849"))
+		rng.seed = 71283+index*193
+		var x := (index%FLOOR_COLS)*16
+		var y := floori(float(index)/FLOOR_COLS)*16
+		var angle := rng.randf_range(0.0,TAU)
+		var rx := rng.randf_range(.60,.98)
+		var ry := rng.randf_range(.42,.86)
+		for py in range(16):
+			for px in range(16):
+				var p := Vector2((float(px)+.5)/8.0-1.0,(float(py)+.5)/8.0-1.0).rotated(angle)
+				var dist := Vector2(p.x/rx,p.y/ry).length()
+				var edge := 1.0-smoothstep(.46,1.0,dist+rng.randf_range(-.14,.14))
+				if edge<=.005: continue
+				var pigment := color.lightened(rng.randf_range(0.0,.12))
+				pigment.a = edge*(.83 if painted else .46)*rng.randf_range(.45,1.0)
+				# A faint broken tread, not a rectangular pixel block.
+				if not painted and index%4==0:
+					pigment.a *= .55 if sin(p.y*15.0+p.x*2.5)>.35 else 1.0
+				floor_image.set_pixel(x+px,y+py,pigment)
 	floor_texture.update(floor_image)
 
 func _floor_mark(at: Vector3,color: String) -> void:
@@ -5343,7 +5567,7 @@ func _tick_home_paint(delta: float) -> void:
 		if paint_save_clock>=2.0:
 			paint_save_clock = 0.0
 			home_paint_dirty = false
-			_save()
+			business.ledger.request_autosave()
 	if inside and String(state.paint_tool)=="broom":
 		var sweeping: bool = not business.modal_open() and game.gameplay_input() and game.primary_held()
 		var grounded := _tick_grounded_broom(delta,sweeping)
@@ -5397,3 +5621,301 @@ func gps_hint() -> String:
 	var at: Vector3 = game.player.global_position
 	var distance := Vector2(at.x-waypoint_point.x,at.z-waypoint_point.z).length()
 	return "%s · %.0f m" % [waypoint_label,distance]
+
+
+# House-only procedural PBR materials. No downloaded assets and no changes
+# to mission state, body shapes, furniture IDs, switches or save data.
+func _ultra_inside(parent: Node3D) -> bool:
+	return house_ultra and is_instance_valid(interior) and (parent==interior or interior.is_ancestor_of(parent))
+
+func _ultra_kind(paint: Color) -> String:
+	var key := paint.to_html(false)
+	if key in ["77563e","554233","82694e","8a6d51","9b8062","78614a","8b7155","76573e","83654f","8a7057","8a6d54","685144","a39b82","c9bda1","cec3ac","bcb098","79694e","78634f","765c45"]:
+		return "wood"
+	if key in ["9f8b72","788477","ad7961","819b9c","a7b8b4","eee9d8","ded3bd","d5c3a6","96a69c","a49a84","807968","d9d5c7"]:
+		return "fabric"
+	if key in ["a9b5b5","b0bdbd","a6b2b1","a9b4b4","9caaa9","b4bfc0","c2b8a6","c9b27d","bca985","626b68","77756a"]:
+		return "metal"
+	if key in ["efeee6","efede2","f5f2e8","f4f1e7","e5e3d7","e5e2d8","d5ddd7","e8e9e5","e1e7e3","c3cbc7"]:
+		return "ceramic"
+	if key in ["777d76","596669","777e7f","454947"]:
+		return "stone"
+	return "plaster"
+
+func _ultra_texture_set(kind: String) -> Dictionary:
+	if ultra_maps.has(kind): return ultra_maps[kind]
+	var n := 512 if kind=="tile" else 256
+	var albedo := Image.create(n,n,false,Image.FORMAT_RGB8)
+	var height := Image.create(n,n,false,Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91827 + kind.hash()
+	var noise := FastNoiseLite.new()
+	noise.seed = 471
+	noise.frequency = .045
+	for y in range(n):
+		for x in range(n):
+			var u := float(x)/float(n)
+			var v := float(y)/float(n)
+			var speck := rng.randf_range(-.035,.035)
+			var cloud := noise.get_noise_2d(float(x),float(y))
+			var tone := .91 + cloud*.075 + speck
+			var relief := .50 + cloud*.08 + speck*.55
+			match kind:
+				"wood":
+					var grain := sin(TAU*(u*30.0+sin(v*TAU*2.0)*.48+cloud*.38))
+					var fine := sin(TAU*(u*81.0+sin(v*TAU)*.35))
+					tone = .87+grain*.075+fine*.025+cloud*.06+speck
+					relief = .52+grain*.055+fine*.025
+				"fabric":
+					var weave := sin(TAU*u*64.0)*sin(TAU*v*64.0)
+					tone = .91+weave*.07+speck
+					relief = .5+weave*.10+speck*.5
+				"metal":
+					tone = .95+sin(TAU*u*88.0)*.023+speck*.4
+					relief = .5+sin(TAU*u*88.0)*.022
+				"ceramic":
+					tone = .97+cloud*.025+speck*.20
+					relief = .5+cloud*.02
+				"stone":
+					tone = .87+cloud*.12+speck*1.4
+					relief = .5+cloud*.06+speck
+				"tile":
+					var seam := minf(minf(u,1.0-u),minf(v,1.0-v))
+					var edge := smoothstep(.010,.025,seam)
+					var mottled := .91+cloud*.10+speck*.55+sin(TAU*(u+v)*3.0+cloud*2.0)*.024
+					tone = lerpf(.52,mottled,edge)
+					relief = lerpf(.25,.57+cloud*.025,edge)
+			albedo.set_pixel(x,y,Color(tone,tone,tone))
+			height.set_pixel(x,y,Color(relief,relief,relief))
+	height.bump_map_to_normal_map(1.5)
+	albedo.generate_mipmaps()
+	height.generate_mipmaps(true)
+	var maps := {"albedo":ImageTexture.create_from_image(albedo),"normal":ImageTexture.create_from_image(height)}
+	ultra_maps[kind] = maps
+	return maps
+
+func _ultra_material(paint: Color,kind: String) -> StandardMaterial3D:
+	var key := kind+":"+paint.to_html(false)
+	if ultra_materials.has(key): return ultra_materials[key] as StandardMaterial3D
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = paint
+	var maps := _ultra_texture_set(kind)
+	mat.albedo_texture = maps["albedo"]
+	mat.normal_enabled = true
+	mat.normal_texture = maps["normal"]
+	mat.normal_scale = .65 if kind in ["fabric","wood","tile"] else .26
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	mat.roughness = .90
+	match kind:
+		"metal":
+			mat.metallic = .72
+			mat.roughness = .31
+		"ceramic":
+			mat.roughness = .24
+		"tile":
+			mat.roughness = .55
+			mat.uv1_triplanar = true
+			mat.uv1_scale = Vector3(2.0,2.0,2.0)
+		"wood":
+			mat.roughness = .64
+		"stone":
+			mat.roughness = .73
+	ultra_materials[key] = mat
+	return mat
+
+func _ultra_surface(part: MeshInstance3D,paint: Color,size: Vector3) -> void:
+	if part==null: return
+	part.material_override = _ultra_material(paint,_ultra_kind(paint))
+	# Only larger objects cast additional shadows, not every tiny screw.
+	if maxf(size.x,maxf(size.y,size.z))>=.42 and minf(size.x,minf(size.y,size.z))>=.07:
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+func _ultra_cushion(parent: Node3D,at: Vector3,size: Vector3,paint: Color) -> MeshInstance3D:
+	if not _ultra_inside(parent): return _rental_round(parent,at,size,paint)
+	if not ultra_cushions.has(size):
+		var box := BoxMesh.new()
+		box.size = size
+		box.subdivide_width = 18
+		box.subdivide_height = 18
+		box.subdivide_depth = 18
+		var arrays := box.get_mesh_arrays()
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var radius := minf(size.x,minf(size.y,size.z))*.42
+		var inner := size*.5-Vector3.ONE*radius
+		for i in range(vertices.size()):
+			var p := vertices[i]
+			var center := Vector3(clampf(p.x,-inner.x,inner.x),clampf(p.y,-inner.y,inner.y),clampf(p.z,-inner.z,inner.z))
+			var direction := (p-center).normalized()
+			vertices[i] = center+direction*radius
+			normals[i] = direction
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		var rounded := ArrayMesh.new()
+		rounded.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		ultra_cushions[size] = rounded
+	var part := MeshInstance3D.new()
+	part.mesh = ultra_cushions[size] as Mesh
+	part.material_override = _ultra_material(paint,"fabric")
+	parent.add_child(part)
+	part.position = at
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	return part
+
+func _ultra_ring(parent: Node3D,at: Vector3,inside_radius: float,outside_radius: float,scale_z: float,paint: Color,kind: String) -> void:
+	var ring := TorusMesh.new()
+	ring.inner_radius = inside_radius
+	ring.outer_radius = outside_radius
+	ring.rings = 48
+	ring.ring_segments = 16
+	var part := MeshInstance3D.new()
+	part.mesh = ring
+	part.material_override = _ultra_material(paint,kind)
+	parent.add_child(part)
+	part.position = at
+	part.scale.z = scale_z
+	part.scale.y = .45
+
+func _ultra_house_details() -> void:
+	var root := _rental_root(interior,Vector3.ZERO)
+	root.name = "HouseUltraVisualOnly"
+	var wood := Color("#77563e")
+	var steel := Color("#a9b5b5")
+	var ceramic := Color("#efeee6")
+	# Kitchen backsplash behind the existing counter: tiled, with grout.
+	var backsplash := _rental_part(rental_kitchen,Vector3(.25,1.30,-.365),Vector3(2.55,.65,.025),Color("#d5ddd7"))
+	backsplash.material_override = _ultra_material(Color("#d5ddd7"),"tile")
+	# Stainless rolled sink rim stays below the faucet and interaction target.
+	for z in [-.19,.19]:
+		_rental_part(rental_kitchen,Vector3(-.54,.99,float(z)),Vector3(.57,.022,.027),steel)
+	for x in [-.81,-.27]:
+		_rental_part(rental_kitchen,Vector3(float(x),.99,0),Vector3(.026,.022,.38),steel)
+	_rental_cylinder(rental_kitchen,Vector3(-.54,.997,.035),.033,.006,steel)
+	# CRT vent slots and a small non-interactive remote on the stand.
+	for i in range(8):
+		_rental_part(television,Vector3(-.22+float(i)*.052,1.23,-.035),Vector3(.025,.007,.16),Color("#272b29"))
+	var remote := _rental_root(television,Vector3(.43,.735,.09),.15)
+	_rental_part(remote,Vector3.ZERO,Vector3(.075,.023,.18),Color("#454947"))
+	for i in range(6):
+		for x in [-.019,.019]:
+			_rental_round(remote,Vector3(float(x),.016,-.056+float(i)*.021),Vector3(.013,.008,.013),Color("#b4b0a0"))
+	# Toilet seat and basin lips: curved ceramic, not additional collision.
+	_ultra_ring(bath_toilet,Vector3(0,.55,.09),.182,.258,1.24,ceramic,"ceramic")
+	_ultra_ring(bath_sink,Vector3(0,.965,.065),.240,.325,.73,ceramic,"ceramic")
+	_rental_cylinder(bath_sink,Vector3(0,.989,.065),.024,.006,steel)
+	# Glazed tiles on the fixed bathroom partition and towel hem.
+	var tiles := _rental_part(root,Vector3(5.45,.83,-3.425),Vector3(2.55,1.55,.018),Color("#d5ddd7"))
+	tiles.material_override = _ultra_material(Color("#d5ddd7"),"tile")
+	for y in [.94,1.00]:
+		_rental_part(root,Vector3(5.35,float(y),-3.48),Vector3(.46,.017,.009),Color("#788477"))
+	# Period-appropriate wall sockets and switch screws, flush with walls.
+	for p in [Vector3(-6.76,.40,2.0),Vector3(-6.76,.40,-4.9)]:
+		var outlet := _rental_root(root,p,PI*.5)
+		_rental_part(outlet,Vector3.ZERO,Vector3(.105,.12,.025),Color("#d5c3a6"))
+		for x in [-.022,.022]:
+			_rental_part(outlet,Vector3(float(x),0,.016),Vector3(.012,.036,.008),Color("#454947"))
+	# Garage pegboard with tools above the existing work area.
+	var board := _rental_root(root,Vector3(6.71,1.52,-2.2),-PI*.5)
+	_rental_part(board,Vector3.ZERO,Vector3(.82,.63,.035),wood)
+	for y in range(3):
+		for x in range(5):
+			_rental_cylinder(board,Vector3(-.31+float(x)*.15,-.20+float(y)*.19,.022),.009,.007,Color("#454947")).rotation.x = PI*.5
+	_rental_part(board,Vector3(-.20,-.02,.055),Vector3(.055,.36,.04),steel).rotation.z = -.22
+	_rental_part(board,Vector3(.14,-.03,.060),Vector3(.038,.31,.05),Color("#a14e37")).rotation.z = .16
+	# Softened edges and visible joinery on the entry door.
+	for y in [.23,1.96]:
+		_rental_part(guest_door,Vector3(.035,float(y),-.07),Vector3(.055,.12,.035),steel)
+	for x in [.12,1.08]:
+		_rental_part(guest_door,Vector3(float(x),1.1,-.073),Vector3(.025,1.82,.012),wood.darkened(.13))
+
+# The existing bed collision, saved position and bed_unmade state stay intact.
+func _model_natural_bed(root: Node3D,wood: Color,dark: Color) -> void:
+	for x in [-.66,.66]:
+		for z in [-.89,.89]:
+			_rental_part(root,Vector3(float(x),.14,float(z)),Vector3(.095,.28,.095),dark)
+	for x in [-.705,.705]:
+		_rental_part(root,Vector3(float(x),.23,0),Vector3(.085,.19,1.90),wood)
+	for z in [-.94,.94]:
+		_rental_part(root,Vector3(0,.23,float(z)),Vector3(1.42,.18,.09),wood)
+	_rental_part(root,Vector3(0,.30,0),Vector3(1.38,.06,1.83),dark)
+	var mattress := _natural_bed_material(Color("#e0d9c9"),true)
+	var sheet := _natural_bed_material(Color("#f1e9d7"),true)
+	var cover := _natural_bed_material(Color("#799596"),true)
+	var seam := _natural_bed_material(Color("#a9b7ae"),true)
+	_natural_bed_soft(root,Vector3(0,.405,0),Vector3(1.44,.23,1.91),.075,0.006,mattress)
+	_natural_bed_soft(root,Vector3(0,.522,0),Vector3(1.45,.035,1.92),.016,.008,sheet)
+	var unmade := bool(business.life.state.get("bed_unmade",false))
+	if unmade:
+		var blanket := _natural_bed_soft(root,Vector3(.16,.555,.43),Vector3(1.10,.09,1.02),.036,.050,cover)
+		blanket.rotation.y = .12
+		_natural_bed_soft(root,Vector3(.18,.59,.12),Vector3(.88,.055,.23),.023,.029,seam).rotation.y = -.12
+	else:
+		_natural_bed_soft(root,Vector3(0,.551,.30),Vector3(1.46,.065,1.27),.026,.013,cover)
+		_natural_bed_soft(root,Vector3(0,.566,-.30),Vector3(1.44,.052,.15),.022,.010,seam)
+		# Draped edges descend naturally instead of forming a thick flat block.
+		for side in [-1.0,1.0]:
+			var drape := _natural_bed_soft(root,Vector3(float(side)*.715,.478,.30),Vector3(.045,.18,1.23),.018,.014,cover)
+			drape.rotation.z = float(side)*.07
+		_natural_bed_soft(root,Vector3(0,.466,.925),Vector3(1.42,.20,.052),.022,.014,cover)
+	for x in [-.35,.35]:
+		var pillow := _natural_bed_soft(root,Vector3(float(x),.60,-.66),Vector3(.61,.16,.39),.072,.016,sheet)
+		pillow.rotation.y = float(x)*.12
+	_rental_part(root,Vector3(0,.66,-.96),Vector3(1.48,.70,.075),wood)
+	for x in [-.69,.69]:
+		_rental_part(root,Vector3(float(x),.58,-.96),Vector3(.09,.96,.12),dark)
+	for x in [-.49,-.16,.16,.49]:
+		_rental_part(root,Vector3(float(x),.70,-.916),Vector3(.025,.55,.014),dark)
+
+var natural_bed_fabric: ImageTexture
+func _natural_bed_material(color: Color,cloth: bool) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = .97
+	if cloth:
+		if natural_bed_fabric==null:
+			var img := Image.create(128,128,false,Image.FORMAT_RGB8)
+			for y in range(128):
+				for x in range(128):
+					var v := .91+.045*sin(float(x)*PI*.5)*sin(float(y)*PI*.5)+.018*sin(float(x+y)*.43)
+					img.set_pixel(x,y,Color(v,v,v))
+			img.generate_mipmaps()
+			natural_bed_fabric = ImageTexture.create_from_image(img)
+		mat.albedo_texture = natural_bed_fabric
+		mat.uv1_scale = Vector3(4,4,1)
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return mat
+
+func _natural_bed_soft(parent: Node3D,at: Vector3,size: Vector3,radius: float,wrinkle: float,mat: Material) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size
+	box.subdivide_width = 24
+	box.subdivide_height = 8
+	box.subdivide_depth = 24
+	var arrays := box.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var r := minf(radius,minf(size.x,minf(size.y,size.z))*.48)
+	var half := size*.5
+	var core := half-Vector3.ONE*r
+	for i in range(vertices.size()):
+		var p := vertices[i]
+		var center := Vector3(clampf(p.x,-core.x,core.x),clampf(p.y,-core.y,core.y),clampf(p.z,-core.z,core.z))
+		var n := (p-center).normalized()
+		p = center+n*r
+		var u := p.x/maxf(half.x,.001)
+		var v := p.z/maxf(half.z,.001)
+		var fold := sin(u*18.0+sin(v*4.0)*1.8)+.35*sin(v*24.0+u*3.0)
+		p.y += wrinkle*fold*.5*(.35+.65*absf(u))*maxf(0.0,n.y)
+		vertices[i] = p
+		normals[i] = n
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.material_override = mat
+	parent.add_child(part)
+	part.position = at
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	return part

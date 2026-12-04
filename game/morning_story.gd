@@ -107,7 +107,12 @@ func _make_marker() -> void:
 	marker.no_depth_test = true
 	marker.hide()
 
-func _mark(at: Vector3,delta: float) -> void:
+func _mark(at: Vector3,delta: float,interaction_radius: float=0.0) -> void:
+	# The prompt takes over once the player can use the target. A world-space
+	# billboard becomes very large at this distance and can cover the object.
+	if interaction_radius>0.0 and _near(at,interaction_radius):
+		marker.hide()
+		return
 	ambience_clock += delta
 	marker.global_position = at+Vector3.UP*(1.08+sin(ambience_clock*3.0)*.12)
 	marker.show()
@@ -473,15 +478,16 @@ func tick(delta: float) -> void:
 	else: game.player.velocity = Vector3.ZERO
 	match phase:
 		"return":
-			_mark(Vector3(story.home.door)+Vector3.UP*1.5,delta)
-			story.subtitle.text = "[E] Entrar en casa" if story._house_near() else "Regresa a la casa."
+			var house_near: bool = story._house_near()
+			if not house_near: _mark(Vector3(story.home.door)+Vector3.UP*1.5,delta)
+			story.subtitle.text = "[E] Entrar en casa" if house_near else "Regresa a la casa."
 		"rest":
 			if speech_left<=0.0:
 				phase = "bed"
 				_checkpoint("bed")
 				_task("Acércate a la cama y descansa.")
 		"bed":
-			_mark(_bed_stand(),delta)
+			_mark(_bed_stand(),delta,1.5)
 			story.subtitle.text = "[E] Acostarte" if _near(_bed_stand(),1.5) else "Ve al dormitorio."
 		"sleep":
 			if clock<1.0:
@@ -506,7 +512,7 @@ func tick(delta: float) -> void:
 				_checkpoint("brush")
 				_task("Ve al baño y cepíllate los dientes.")
 		"brush","wash":
-			_mark(SINK,delta)
+			_mark(SINK,delta,1.1)
 			story.subtitle.text = ("[E] Cepillarte los dientes" if phase=="brush" else "[E] Lavarte la cara") if _near(SINK,1.1) else "Acércate al lavabo del baño."
 		"brushing","washing":
 			if phase=="brushing": _pose_brushing()
@@ -534,7 +540,7 @@ func tick(delta: float) -> void:
 				phase = "door"
 				_task("Abre la puerta.")
 		"door":
-			_mark(ENTRY,delta)
+			_mark(ENTRY,delta,1.45)
 			story.subtitle.text = "[E] Abrir la puerta" if _near(ENTRY,1.45) else "Alguien está tocando la puerta."
 		"visitor_enter":
 			if is_instance_valid(visitor_visual) and not bool(visitor_visual.get("initialized")): return

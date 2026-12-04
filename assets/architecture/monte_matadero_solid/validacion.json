@@ -1,0 +1,42 @@
+{
+  "source": "C:\\Users\\valdy\\Downloads\\glbscene_All_camFalse_meshTrue_blackTrue_whiteFalse.glb",
+  "source_sha256": "7bbd13a4bca5b5bb2a27c8bcaf0311598f349fecc55f1dd7a6e4033daca369bf",
+  "scope": "approximate_architectural_study_not_registered_to_map",
+  "design": [
+    {
+      "name": "Edificio_Azul",
+      "length_m": 27.3,
+      "height_m": 11.2,
+      "portal_depth_m": 2.5999999999999996,
+      "upper_levels": 2
+    },
+    {
+      "name": "Edificio_Claro",
+      "length_m": 23.4,
+      "height_m": 8.2,
+      "portal_depth_m": 2.5999999999999996,
+      "upper_levels": 1
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Edificio_Azul",
+      "triangles": 8604,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    {
+      "name": "Edificio_Claro",
+      "triangles": 4620,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    {
+      "name": "Calle_Aceras",
+      "triangles": 36,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    }
+  ],
+  "source_reference_hidden_in_blend": true
+}

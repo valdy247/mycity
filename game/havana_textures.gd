@@ -9,7 +9,7 @@ var prepared_surfaces: Dictionary = {}
 # Produce only Image data on the worker; ImageTexture creation stays on
 # the main thread, preserving the original resolution and material quality.
 func prepare_images(with_detail: bool) -> void:
-	for kind in ["plaster","asphalt","stone","tile","wood","cardboard"]:
+	for kind in ["plaster","historic_plaster","asphalt","stone","tile","wood","cardboard","brick","tejas_green","tejas_gray"]:
 		prepared_albedo[kind] = _albedo_image(kind)
 		if with_detail: prepared_surfaces[kind] = _surface_images(kind)
 var normal_textures: Dictionary = {}
@@ -48,6 +48,9 @@ func _surface_images(kind: String) -> Array:
 			var h := .40+.15*f+.08*c
 			var r := .81+.14*f
 			match kind:
+				"historic_plaster","tejas_green","tejas_gray":
+					h = .50+.018*f+.028*c-.035*smoothstep(.67,.82,c+s*.11)
+					r = .85+.09*s
 				"plaster":
 					h -= .16*smoothstep(.60,.72,c+s*.20)
 					r = .76+.20*s
@@ -58,6 +61,10 @@ func _surface_images(kind: String) -> Array:
 				"tile":
 					if posmod(x,64)<2 or posmod(y,64)<2: h -= .22
 					r = .54+.22*s
+				"brick":
+					var row := floori(float(y)/32)
+					if posmod(y,32)<2 or posmod(x+(32 if row%2 else 0),64)<2: h -= .16
+					r = .89+.08*f
 				"wood":
 					h += .035*sin(float(x)*.73+s*4.0)
 					if posmod(x,64)<2: h -= .16
@@ -71,7 +78,7 @@ func _surface_images(kind: String) -> Array:
 
 func _apply_surface_detail(m: StandardMaterial3D,kind: String) -> void:
 	m.normal_enabled = quality>0
-	m.normal_scale = .58 if quality==2 else .34
+	m.normal_scale = (.24 if quality==2 else .13) if kind in ["historic_plaster","tejas_green","tejas_gray"] else (.58 if quality==2 else .34)
 	if quality>0:
 		_surface_maps(kind)
 		m.normal_texture = normal_textures[kind] as Texture2D
@@ -104,6 +111,7 @@ func _texture(kind: String) -> ImageTexture:
 	return tex
 
 func _albedo_image(kind: String) -> Image:
+	if kind in ["tejas_green","tejas_gray"]: return _tejas_albedo_image(kind)
 	var fine := _noise(71,.21)
 	var coarse := _noise(31,.035)
 	var stains := _noise(92,.075)
@@ -115,7 +123,13 @@ func _albedo_image(kind: String) -> Image:
 			var s: float = stains.get_pixel(x,y).r
 			var tone: float = .82+.14*f+.08*c
 			var pixel := Color(tone,tone,tone)
-			if kind=="plaster":
+			if kind=="historic_plaster":
+				# Faded paint with subdued broad damp marks and occasional chips.
+				var damp := smoothstep(.59,.80,c)*smoothstep(.42,.68,s)
+				var exposed := smoothstep(.77,.89,c+s*.13)
+				var light := .94+.04*f-.12*damp
+				pixel = Color(light,light*.995,light*.98).lerp(Color(.60,.52,.43),exposed*.48)
+			elif kind=="plaster":
 				# Irregular peeling paint and damp patches; neutral tint preserves wall colour.
 				var peeled: float = smoothstep(.60,.72,c+s*.20)
 				var grime: float = smoothstep(.54,.79,s)*.22
@@ -142,6 +156,12 @@ func _albedo_image(kind: String) -> Image:
 				tone = (.94 if checker else .49)*(.87+.12*f)
 				if joint: tone = .45
 				pixel = Color(tone,tone,tone)
+			elif kind=="brick":
+				var row := floori(float(y)/32)
+				var joint := posmod(y,32)<2 or posmod(x+(32 if row%2 else 0),64)<2
+				tone = .91+.07*f
+				if joint: tone = .57+.06*s
+				pixel = Color(tone,tone*.97,tone*.94)
 			elif kind=="cardboard":
 				var fiber := .5+.5*sin(float(y)*1.9+s*4.0)
 				tone = .82+.08*f+.05*c+.025*fiber
@@ -158,6 +178,28 @@ func _albedo_image(kind: String) -> Image:
 			img.set_pixel(x,y,Color(clampf(pixel.r,0,1),clampf(pixel.g,0,1),clampf(pixel.b,0,1)))
 	return img
 
+func _tejas_albedo_image(kind: String) -> Image:
+	# At the facade's broad world scale these become a few soft paint/damp
+	# variations, rather than a tiled field of dark dots on the lime shop.
+	var broad := _noise(183,.008)
+	var stains := _noise(219,.012)
+	var img := Image.create(256,256,false,Image.FORMAT_RGB8)
+	for y in range(256):
+		for x in range(256):
+			var b := broad.get_pixel(x,y).r
+			var s := stains.get_pixel(x,y).r
+			var mark := smoothstep(.57,.79,s)*smoothstep(.42,.72,b)
+			var pixel: Color
+			if kind=="tejas_green":
+				var light := clampf(.94+.06*b-.02*mark,.92,1.0)
+				pixel = Color(light,light,light)
+			else:
+				var damp := smoothstep(.41,.78,b)*smoothstep(.38,.73,s)
+				var light := clampf(.91+.07*b-.13*damp,.78,1.0)
+				pixel = Color(light,light*.993,light*.974)
+			img.set_pixel(x,y,pixel)
+	return img
+
 func material(base: StandardMaterial3D,kind: String) -> StandardMaterial3D:
 	var key := str(base.get_instance_id())+":"+kind
 	if materials.has(key):
@@ -166,7 +208,9 @@ func material(base: StandardMaterial3D,kind: String) -> StandardMaterial3D:
 	m.albedo_texture = _texture(kind)
 	m.uv1_triplanar = true
 	m.uv1_world_triplanar = true
-	var scale_value: float = .5 if kind=="tile" else (.35 if kind=="asphalt" else .65)
+	var scale_value: float = .5 if kind=="tile" else (.35 if kind=="asphalt" else (.24 if kind=="historic_plaster" else .65))
+	if kind=="tejas_green": scale_value = .10
+	elif kind=="tejas_gray": scale_value = .08
 	m.uv1_scale = Vector3.ONE*scale_value
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	materials[key] = m

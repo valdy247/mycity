@@ -17,6 +17,29 @@ var corner_clock := 0.0
 var corner_pending: Array = []
 var corner_unplaced := 0
 const CORNER_BATCH := 2
+const CORNER_DOOR_CELL := 5.0
+var corner_door_cells: Dictionary = {}
+var corner_door_snapshot: Array = []
+var corner_door_index_ready := false
+var corner_door_revision := -1
+var corner_door_world_id := 0
+const CORNER_INDEX_BUDGET_USEC := 1200
+var corner_build_snapshot: Array = []
+var corner_build_cells: Dictionary = {}
+var corner_build_revision := -1
+var corner_build_world_id := 0
+var corner_build_cursor := 0
+var corner_build_started_usec := 0
+var corner_build_work_usec := 0
+var corner_build_max_slice_usec := 0
+var corner_build_slices := 0
+var corner_retired_indexes: Array = []
+var review_corner_perf := OS.get_cmdline_user_args().has("--runtime-diagnostics")
+var review_corner_index_usec := 0
+var review_corner_peak_usec := 0
+var review_corner_total_usec := 0
+var review_corner_batches := 0
+var review_corner_report_at := 0
 var vehicles: Array = []
 var civilian_route: Array = []
 var prioritize_home_traffic := false
@@ -58,6 +81,7 @@ var mesh := BoxMesh.new()
 var bag_mesh := SphereMesh.new()
 var litter_material: StandardMaterial3D
 var wheel_mesh := CylinderMesh.new()
+var free_box_shapes: Dictionary = {}
 
 func setup(city: World,home: Vector3,occupied: Array,actor: CharacterBody3D,view: Camera3D,stops: Array = []) -> void:
 	player = actor
@@ -96,8 +120,13 @@ func _part(root: Node3D,p: Vector3,size_value: Vector3,color: Color,primitive: M
 	return node
 
 func _free_box(p: Vector3,d: Vector3,size_value: Vector3) -> bool:
-	var shape := BoxShape3D.new()
-	shape.size = size_value
+	# These query shapes are immutable; keep the same footprint while avoiding
+	# a new physics-server shape for every placement or spawn candidate.
+	var shape := free_box_shapes.get(size_value) as BoxShape3D
+	if shape==null:
+		shape = BoxShape3D.new()
+		shape.size = size_value
+		free_box_shapes[size_value] = shape
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
 	query.transform = Transform3D(Basis(Vector3.UP,atan2(d.x,d.z)),p+Vector3.UP*(size_value.y*.5+.09))
@@ -323,6 +352,148 @@ func _schedule_corner_cleanup(site: Dictionary) -> void:
 		site.cleanup_at = Time.get_ticks_msec()+170000
 		corner_pending.append(site)
 
+# A versioned world invalidates on every doorway writer, including in-place
+# edits. Older/direct-call worlds return -1 (or expose no getter), so keep
+# their exact deep comparison. No door edits interleave a placement job.
+func _corner_world_revision() -> int:
+	return int(world.call("get_npc_doorways_revision")) if world.has_method("get_npc_doorways_revision") else -1
+
+func _discard_corner_index_build() -> void:
+	corner_build_snapshot = []
+	corner_build_cells = {}
+	corner_build_revision = -1
+	corner_build_world_id = 0
+	corner_build_cursor = 0
+
+func _retire_corner_index(snapshot: Array,cells: Dictionary) -> void:
+	if snapshot.is_empty() and cells.is_empty(): return
+	corner_retired_indexes.append({"snapshot":snapshot,"cells":cells,"keys":cells.keys(),"point":0,"cell":0})
+
+func _release_corner_indexes_slice(started: int) -> void:
+	while not corner_retired_indexes.is_empty():
+		var old: Dictionary = corner_retired_indexes[0]
+		while int(old.point)<old.snapshot.size():
+			old.snapshot[int(old.point)] = null
+			old.point = int(old.point)+1
+			if Time.get_ticks_usec()-started>=CORNER_INDEX_BUDGET_USEC: return
+		while int(old.cell)<old.keys.size():
+			old.cells.erase(old.keys[int(old.cell)])
+			old.cell = int(old.cell)+1
+			if Time.get_ticks_usec()-started>=CORNER_INDEX_BUDGET_USEC: return
+		corner_retired_indexes.pop_front()
+		if Time.get_ticks_usec()-started>=CORNER_INDEX_BUDGET_USEC: return
+
+func invalidate_corner_door_index() -> void:
+	_retire_corner_index(corner_door_snapshot,corner_door_cells)
+	_retire_corner_index(corner_build_snapshot,corner_build_cells)
+	corner_door_snapshot = []
+	corner_door_cells = {}
+	corner_door_index_ready = false
+	_discard_corner_index_build()
+
+func _record_corner_index_slice(started: int) -> void:
+	var work := Time.get_ticks_usec()-started
+	corner_build_work_usec += work
+	corner_build_max_slice_usec = maxi(corner_build_max_slice_usec,work)
+	corner_build_slices += 1
+
+# Prepare only decoration data across ticks. Existing traffic and scheduled
+# bag cleanup keep running while a changed doorway index is being assembled.
+func _prepare_corner_door_index_slice() -> bool:
+	var revision := _corner_world_revision()
+	if revision<0:
+		_release_corner_indexes_slice(Time.get_ticks_usec())
+		return true
+	var world_id := world.get_instance_id()
+	if corner_door_index_ready and corner_door_revision==revision and corner_door_world_id==world_id: return true
+	var started := Time.get_ticks_usec()
+	if corner_build_revision!=revision or corner_build_world_id!=world_id:
+		# Releasing a previous deep snapshot/dictionary can itself take a
+		# whole frame. Retire its contents under the same construction budget.
+		_retire_corner_index(corner_build_snapshot,corner_build_cells)
+		if not corner_door_snapshot.is_empty() or not corner_door_cells.is_empty():
+			_retire_corner_index(corner_door_snapshot,corner_door_cells)
+			corner_door_snapshot = []
+			corner_door_cells = {}
+			corner_door_index_ready = false
+		corner_build_snapshot = world.npc_doorways.duplicate()
+		corner_build_cells = {}
+		corner_build_revision = revision
+		corner_build_world_id = world_id
+		corner_build_cursor = 0
+		corner_build_started_usec = started
+		corner_build_work_usec = 0
+		corner_build_max_slice_usec = 0
+		corner_build_slices = 0
+	_release_corner_indexes_slice(started)
+	if Time.get_ticks_usec()-started>=CORNER_INDEX_BUDGET_USEC:
+		_record_corner_index_slice(started)
+		return false
+	while corner_build_cursor<corner_build_snapshot.size():
+		var p: Vector3 = corner_build_snapshot[corner_build_cursor].threshold
+		var cell := Vector2i(floori(p.x/CORNER_DOOR_CELL),floori(p.z/CORNER_DOOR_CELL))
+		if not corner_build_cells.has(cell): corner_build_cells[cell] = []
+		corner_build_cells[cell].append(corner_build_cursor)
+		corner_build_cursor += 1
+		if Time.get_ticks_usec()-started>=CORNER_INDEX_BUDGET_USEC: break
+	if corner_build_cursor<corner_build_snapshot.size():
+		_record_corner_index_slice(started)
+		return false
+	corner_door_snapshot = corner_build_snapshot
+	corner_door_cells = corner_build_cells
+	corner_door_revision = revision
+	corner_door_world_id = world_id
+	corner_door_index_ready = true
+	_record_corner_index_slice(started)
+	if review_corner_perf:
+		print("Monte BINS INDEX doors=",corner_door_snapshot.size()," work_ms=",corner_build_work_usec/1000.0," wall_ms=",(Time.get_ticks_usec()-corner_build_started_usec)/1000.0," max_slice_ms=",corner_build_max_slice_usec/1000.0," slices=",corner_build_slices)
+	_discard_corner_index_build()
+	return true
+
+func _refresh_corner_door_index() -> void:
+	var started := Time.get_ticks_usec() if review_corner_perf else 0
+	var revision := _corner_world_revision()
+	var world_id := world.get_instance_id()
+	var changed := not corner_door_index_ready or corner_door_world_id!=world_id or corner_door_revision!=revision
+	if not changed and revision<0: changed = corner_door_snapshot!=world.npc_doorways
+	if changed:
+		# A shallow array snapshot is enough under the explicit revision
+		# contract. Unversioned dictionary edits require independent copies.
+		corner_door_snapshot = world.npc_doorways.duplicate(revision<0)
+		corner_door_cells.clear()
+		for i in range(corner_door_snapshot.size()):
+			var p: Vector3 = corner_door_snapshot[i].threshold
+			var cell := Vector2i(floori(p.x/CORNER_DOOR_CELL),floori(p.z/CORNER_DOOR_CELL))
+			if not corner_door_cells.has(cell): corner_door_cells[cell] = []
+			corner_door_cells[cell].append(i)
+		corner_door_index_ready = true
+		corner_door_revision = revision
+		corner_door_world_id = world_id
+		_discard_corner_index_build()
+	if review_corner_perf: review_corner_index_usec += Time.get_ticks_usec()-started
+
+func _corner_door_candidates(p: Vector3) -> Array:
+	var low := Vector2i(floori((p.x-5.0)/CORNER_DOOR_CELL),floori((p.z-5.0)/CORNER_DOOR_CELL))
+	var high := Vector2i(floori((p.x+5.0)/CORNER_DOOR_CELL),floori((p.z+5.0)/CORNER_DOOR_CELL))
+	var indices: Array = []
+	for x in range(low.x,high.x+1):
+		for z in range(low.y,high.y+1):
+			indices.append_array(corner_door_cells.get(Vector2i(x,z),[]))
+	# Preserve the original array's evaluation order across cell boundaries.
+	indices.sort()
+	return indices
+
+func _corner_doors_clear(p: Vector3) -> bool:
+	for i in _corner_door_candidates(p):
+		var entry: Dictionary = corner_door_snapshot[int(i)]
+		var door: Vector3 = entry.threshold
+		if door.distance_squared_to(p)>25.0: continue
+		var normal: Vector3 = entry.normal
+		var flat := Vector3(p.x,door.y,p.z)
+		var closest := Geometry3D.get_closest_point_to_segment(flat,door,door+normal*2.5)
+		if closest.distance_to(flat)<1.15: return false
+	return true
+
 func _corner_footprint(p: Vector3,d: Vector3) -> bool:
 	var side := Vector3(-d.z,0,d.x)
 	for x in [-.31,.31]:
@@ -341,16 +512,10 @@ func _corner_footprint(p: Vector3,d: Vector3) -> bool:
 	for stop in bus_berths:
 		var berth: Vector3 = stop.position
 		if berth.distance_to(p)<7.0: return false
-	for entry in world.npc_doorways:
-		var door: Vector3 = entry.threshold
-		if door.distance_squared_to(p)>25.0: continue
-		var normal: Vector3 = entry.normal
-		var flat := Vector3(p.x,door.y,p.z)
-		var closest := Geometry3D.get_closest_point_to_segment(flat,door,door+normal*2.5)
-		if closest.distance_to(flat)<1.15: return false
-	return true
+	return _corner_doors_clear(p)
 
 func _place_corner_bin(id: String) -> bool:
+	_refresh_corner_door_index()
 	var center: Vector3 = world.geography.points[id]
 	for group in [sites,corner_sites]:
 		for site in group:
@@ -395,14 +560,20 @@ func _prepare_corner_jobs() -> void:
 		if arms.size()>=3: corner_jobs.append(String(id))
 
 func _tick_corner_bins(delta: float) -> void:
+	var doors_ready := true
+	if corner_cursor<corner_jobs.size(): doors_ready = _prepare_corner_door_index_slice()
 	corner_clock += delta
 	if corner_clock<.25: return
 	corner_clock = 0.0
+	var started := Time.get_ticks_usec() if review_corner_perf else 0
+	review_corner_index_usec = 0
 	for i in range(CORNER_BATCH):
+		if not doors_ready: break
 		if corner_cursor>=corner_jobs.size(): break
 		if not _place_corner_bin(String(corner_jobs[corner_cursor])): corner_unplaced += 1
 		corner_cursor += 1
 		if corner_cursor==corner_jobs.size(): print("Basureros: ",corner_sites.size()," adicionales; ",corner_unplaced," cruces sin sitio seguro.")
+	var cleanup_started := Time.get_ticks_usec() if review_corner_perf else 0
 	for i in range(corner_pending.size()-1,-1,-1):
 		var site: Dictionary = corner_pending[i]
 		if Time.get_ticks_msec()<int(site.cleanup_at): continue
@@ -410,6 +581,20 @@ func _tick_corner_bins(delta: float) -> void:
 			if is_instance_valid(bag): _remove_bag(bag)
 		site.bags.clear()
 		corner_pending.remove_at(i)
+	if review_corner_perf:
+		var done := Time.get_ticks_usec()
+		var work := done-started
+		review_corner_peak_usec = maxi(review_corner_peak_usec,work)
+		review_corner_total_usec += work
+		review_corner_batches += 1
+		var now := Time.get_ticks_msec()
+		if now>=review_corner_report_at or work>=5000:
+			print("Monte BINS placement_ms=",(cleanup_started-started)/1000.0," index_ms=",review_corner_index_usec/1000.0," cleanup_ms=",(done-cleanup_started)/1000.0," peak_ms=",review_corner_peak_usec/1000.0," work_ms=",review_corner_total_usec/1000.0," batches=",review_corner_batches," jobs=",corner_cursor,"/",corner_jobs.size()," doors=",corner_door_snapshot.size())
+			if now>=review_corner_report_at:
+				review_corner_report_at = now+5000
+				review_corner_peak_usec = 0
+				review_corner_total_usec = 0
+				review_corner_batches = 0
 
 func _remove_bag(bag: Node3D) -> void:
 	if bag is StaticBody3D:

@@ -81,6 +81,13 @@ var daily_progress_anchor := Vector3.INF
 var daily_anim := 0.0
 var daily_lift_from: Transform3D
 var daily_save_clock := 0.0
+const HUD_REFRESH_MSEC := 180
+var hud_last_refresh_msec := -180
+var hud_last_cash := -1
+var hud_last_carry := ""
+var hud_last_unread := -1
+var hud_last_expanded := false
+var hud_update_count := 0
 var daily_folded_awning: Node3D
 const DAILY_OPEN_PREP := 405.0
 const DAILY_CLOSE := 1080.0
@@ -152,6 +159,12 @@ func setup(city: World,taxi_service: Taxi,actor: CharacterBody3D,vehicle: Charac
 	if adaptation_mode:
 		ledger.save_path = "user://mycity_adaptation_v1.json"
 		ledger.cash = 0
+		if OS.get_cmdline_user_args().has("--replay-home-arrival"):
+			# Replay is a fresh in-memory narrative, before any scene, HUD,
+			# garage or mission reads the ledger. Keep adaptation pricing.
+			ledger.persistence_enabled = false
+			ledger.life_data = {"adaptation":{"step":0,"dropped":[false,false]},"garage":{"bathroom":{"door":PI*.5,"need":18.0,"rate":.35,"hands_dirty":false,"flush":false}}}
+			print("MyCity llegada: partida de prueba en memoria; guardado real protegido.")
 	ledger.load_game()
 	box_mesh.size = Vector3.ONE
 	_make_ui()
@@ -1754,6 +1767,13 @@ func _sync_visuals() -> void:
 	if adaptation_mode and ledger.stage==4 and not daily_phase.is_empty():
 		albertico.visible = daily_phase!="rest"
 		stand.visible = daily_phase!="rest"
+	# A saved commercial stage alone cannot authorize a future story prop.
+	if adaptation_mode:
+		var chapter: Dictionary = ledger.life_data.get("adaptation",{})
+		if int(chapter.get("step",0))<2 or not bool(chapter.get("morning_complete",false)) or not bool(chapter.get("investment_complete",false)):
+			albertico.hide()
+			stand.hide()
+			arrow.hide()
 	var tier := stall_tier(ledger.sold) if ledger.stage==4 else 0
 	for i in range(stall_growth.size()): stall_growth[i].visible = tier>=i+1
 	if adaptation_mode and ledger.stage==4 and not daily_phase.is_empty(): _daily_apply_packing()
@@ -1833,7 +1853,20 @@ func _objective() -> String:
 		4: return "Negocio activo · Repón mercancía cuando Albertico avise."
 	return ""
 
+func refresh_hud_if_due(force: bool = false) -> void:
+	# Both the player HUD and business tick request this panel. Share a
+	# cadence, while wallet/inventory changes and control toggles stay immediate.
+	var changed := ledger.cash!=hud_last_cash or ledger.carry!=hud_last_carry or ledger.unread!=hud_last_unread or hud_expanded!=hud_last_expanded
+	if not force and not changed and Time.get_ticks_msec()-hud_last_refresh_msec<HUD_REFRESH_MSEC: return
+	_update_hud()
+
 func _update_hud() -> void:
+	hud_last_refresh_msec = Time.get_ticks_msec()
+	hud_last_cash = ledger.cash
+	hud_last_carry = ledger.carry
+	hud_last_unread = ledger.unread
+	hud_last_expanded = hud_expanded
+	hud_update_count += 1
 	var carrying := " | Caja: "+_product_name(ledger.carry) if not ledger.carry.is_empty() else ""
 	var phone := "P: teléfono"
 	if ledger.unread>0: phone += " (%d nuevos)" % ledger.unread
@@ -1850,12 +1883,13 @@ static func trading_hour(minutes: float) -> bool:
 func is_trading_hour() -> bool:
 	return life!=null and trading_hour(float(life.state.get("minutes",480.0)))
 
-func _daily_save() -> void:
+func _daily_save(immediate: bool = true) -> void:
 	# Store JSON-compatible phase and locations, not nodes or graph objects.
 	if not adaptation_mode or daily_phase.is_empty(): return
 	var p := albertico.global_position
 	ledger.life_data["albertico_daily"] = {"phase":daily_phase,"position":[p.x,p.y,p.z]}
-	ledger.save_game()
+	if immediate: ledger.save_game()
+	else: ledger.request_autosave()
 
 func _daily_change(value: String) -> void:
 	daily_phase = value
@@ -2078,7 +2112,7 @@ func _tick_albertico_daily(delta: float) -> void:
 	daily_save_clock += delta
 	if daily_save_clock>=12.0 and daily_phase not in ["open","rest"]:
 		daily_save_clock = 0.0
-		_daily_save()
+		_daily_save(false)
 	match daily_phase:
 		"open":
 			if working: return
@@ -2266,7 +2300,7 @@ func tick(delta: float,in_vehicle: bool,editor: bool) -> void:
 	refresh += delta
 	if refresh>=.18:
 		refresh = 0.0
-		_update_hud()
+		refresh_hud_if_due()
 		_update_phone_status()
 
 # The first handover authorizes only the vehicle the player just unloaded.

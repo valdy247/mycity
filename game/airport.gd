@@ -1,4 +1,5 @@
 extends Node3D
+const StaticBatch = preload("res://airport_static_batch.gd")
 # Airport arrivals inspired by the supplied exterior/interior/baggage references.
 # Geometry is procedural, not a measured terminal survey; the city is not loaded.
 const Progress = preload("res://airport_progress.gd")
@@ -74,6 +75,9 @@ var lid: Node3D
 var door: Node3D
 var opposite_door: Node3D
 var driver: Person
+var driver_personal_space: StaticBody3D
+var driver_blocked_notice := 0.0
+var driver_blocked_time := 0.0
 var bags: Array[Node3D] = []
 var walkers: Array = []
 var objective: Label
@@ -206,6 +210,7 @@ func _ready() -> void:
 		progress.checkpoint = Vector3(7.5,.91,11.5)
 	_make_environment()
 	_make_terminal()
+	_batch_airport_architecture()
 	_make_taxi()
 	if airport_taxi_test:
 		progress.checkpoint = taxi.to_global(Vector3(-1.65,.91,-3.5))
@@ -630,7 +635,8 @@ func _tick_actor_faces(delta: float) -> void:
 		var head: Node3D = face["head"]
 		var mouth: MeshInstance3D = face["mouth"]
 		var talking := speaking and ((actor==officer and active_speaker=="Agente") or (actor==driver and active_speaker=="Chofer"))
-		if is_instance_valid(mouth):
+		var proxy_suppressed := actor.has_method("set_motion_proxy_suppressed") and bool(actor.get("motion_proxy_suppressed"))
+		if not proxy_suppressed and is_instance_valid(mouth):
 			mouth.scale.y = lerpf(mouth.scale.y,.012+(.034*strength if talking else 0.0),minf(delta*20.0,1.0))
 		var focus := (actor==officer and progress.stage in [0,1,2,3]) or (actor==driver and progress.stage==10 and driver_exchange in [1,2])
 		var target_yaw := 0.0
@@ -646,6 +652,9 @@ func _tick_actor_faces(delta: float) -> void:
 		if is_instance_valid(adapter):
 			adapter.set_airport_face(head.rotation.y,head.rotation.x,strength if talking else 0.0)
 			if actor==officer: adapter.set_officer_document(progress.stage==2,spoken_welcome)
+		# Head pivots still drive the real avatar's gaze and speech. Its own
+		# facial animation owns blinking while the original mesh is suppressed.
+		if proxy_suppressed: continue
 		face["blink"] = float(face["blink"])-delta
 		if float(face["blink"])<=0.0:
 			face["blink"] = 3.4+sin(speech_clock)*.7
@@ -835,6 +844,17 @@ func _make_environment() -> void:
 	sun.light_color = Color("#fff2dc")
 	sun.shadow_enabled = false
 	add_child(sun)
+	# Small soft fill at the service window: readable skin/eyes below the
+	# booth canopy without adding shadow maps or brightening the terminal.
+	var migration_fill := OmniLight3D.new()
+	migration_fill.name = "MigrationFaceFill"
+	migration_fill.position = Vector3(-3.05,1.82,-24.10)
+	migration_fill.light_color = Color("#fff1df")
+	migration_fill.light_energy = .32
+	migration_fill.light_specular = .18
+	migration_fill.omni_range = 2.4
+	migration_fill.shadow_enabled = false
+	add_child(migration_fill)
 
 func _make_terminal() -> void:
 	var concrete := Color("#c8c5b8")
@@ -981,6 +1001,21 @@ func _make_terminal() -> void:
 	_box(self,Vector3(42,1,24.5),Vector3(.3,2,3),concrete,true)
 	_make_departure_landscape()
 	_make_outdoor_gardens(concrete)
+
+func _batch_airport_architecture() -> void:
+	if OS.get_cmdline_user_args().has("--no-airport-batching"): return
+	var excluded: Array = [gate_light]
+	excluded.append_array(baggage_slats)
+	var scopes: Array[Node3D] = [self]
+	for child in get_children():
+		if child is Node3D and child.name in [&"AirportTropicalForecourt",&"AirportDepartureRoad"]: scopes.append(child)
+	var boxes := 0
+	var batches := 0
+	for scope in scopes:
+		var result := StaticBatch.pack_boxes(scope,unit_box,excluded)
+		boxes += int(result.boxes)
+		batches += int(result.batches)
+	print("MyCity aeropuerto arquitectura: ",boxes," cajas estaticas en ",batches," lotes; colisiones y objetos interactivos conservados")
 
 func _make_baggage_carousel(metal: Color,cream: Color) -> void:
 	# The belt runs through two real openings into a screened service area.
@@ -1544,6 +1579,7 @@ func _make_people() -> void:
 	add_child(driver)
 	driver.setup(414)
 	_airport_human(driver,"driver",true)
+	_make_driver_personal_space()
 	driver.position = taxi.to_global(Vector3(1.65,0,2.15))
 	driver.rotation.y = PI
 	if progress.stage>=11 and progress.stage<16:
@@ -1742,9 +1778,49 @@ func _tick_ambient_people(delta: float) -> void:
 			item.side = -float(item.side)
 			item.pause = 2.2+float(posmod(person.style_id,4))*.7
 
+func _make_driver_personal_space() -> void:
+	if not is_instance_valid(driver) or is_instance_valid(driver_personal_space): return
+	# Gameplay collision belongs to the actor, never the imported visual rig.
+	driver_personal_space = StaticBody3D.new()
+	driver_personal_space.name = "DriverPersonalSpace"
+	driver_personal_space.collision_layer = 1
+	driver_personal_space.collision_mask = 0
+	driver.add_child(driver_personal_space)
+	var collision := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = .28
+	capsule.height = 1.80
+	collision.shape = capsule
+	collision.position.y = .90
+	driver_personal_space.add_child(collision)
+
+func _disable_driver_personal_space() -> void:
+	# The driver is reparented inside the taxi when seated; his outdoor body
+	# must not collide with either the car or the passenger there.
+	if is_instance_valid(driver_personal_space): driver_personal_space.collision_layer = 0
+
 func _driver_walk_route(points: Array[Vector3],index: int,delta: float,speed: float=1.55) -> int:
 	if index>=points.size(): return index
 	var at := taxi.to_global(points[index])
+	driver_blocked_notice = maxf(0.0,driver_blocked_notice-delta)
+	if is_instance_valid(player) and absf(player.global_position.y-driver.global_position.y)<2.0:
+		var from := driver.global_position
+		var next := at if from.distance_to(at)<.12 else from.move_toward(at,speed*delta)
+		var start := Vector2(from.x,from.z)
+		var finish := Vector2(next.x,next.z)
+		var person := Vector2(player.global_position.x,player.global_position.z)
+		var closest := Geometry2D.get_closest_point_to_segment(person,start,finish)
+		# Permit an already-overlapping old checkpoint to separate, but never
+		# walk through the player to reach a trunk/door waypoint.
+		var separating := start.distance_to(person)<.63 and finish.distance_to(person)>start.distance_to(person)
+		if closest.distance_to(person)<.63 and not separating:
+			driver.animate(delta,false)
+			driver_blocked_time += delta
+			if driver_blocked_time>=.65 and driver_blocked_notice<=0.0:
+				if is_instance_valid(message): _notice("Deja espacio al chofer para que pueda pasar.")
+				driver_blocked_notice = 3.0
+			return index
+	driver_blocked_time = 0.0
 	driver.rotation.z = lerpf(driver.rotation.z,0.0,minf(delta*5.0,1.0))
 	if driver.walk_to(at,delta,speed): return index+1
 	return index
@@ -2362,24 +2438,41 @@ func _cart_space_clear(at: Vector3,orientation: Basis) -> bool:
 	query.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
-func _push_cart() -> bool:
+func _cart_push_pose() -> Dictionary:
+	# Query before taking ownership: a parked cart may be beside the belt
+	# while the position in front of the player is obstructed.
 	var forward := -player.global_transform.basis.z
 	var orientation := Basis(Vector3.UP,yaw)
 	for distance in [1.12,1.03,.96]:
 		var desired := player.global_position+forward*float(distance)
 		desired.y = .03
 		if _cart_space_clear(desired,orientation):
-			cart.global_position = desired
-			cart.rotation.y = yaw
-			return true
+			return {"position":desired,"angle":yaw}
+	return {}
+
+func _apply_cart_push_pose(pose: Dictionary) -> void:
+	cart.global_position = pose.position
+	cart.rotation.y = float(pose.angle)
+
+func _push_cart() -> bool:
+	var pose := _cart_push_pose()
+	if not pose.is_empty():
+		_apply_cart_push_pose(pose)
+		return true
 	return false
 
 func _toggle_cart(value: bool) -> void:
+	var pose := _cart_push_pose() if value else {}
+	if value and pose.is_empty():
+		_notice("Gírate hacia un espacio libre antes de recoger el carrito.")
+		return
 	var old := progress.cart_attached
 	var old_pos := progress.checkpoint
 	var old_cart := progress.cart_position
 	var old_angle := progress.cart_angle
+	var old_transform := cart.global_transform
 	if not progress.set_cart_attached(value): return
+	if value: _apply_cart_push_pose(pose)
 	progress.checkpoint = player.global_position
 	progress.cart_position = cart.global_position
 	progress.cart_angle = cart.rotation.y
@@ -2388,6 +2481,7 @@ func _toggle_cart(value: bool) -> void:
 		progress.checkpoint = old_pos
 		progress.cart_position = old_cart
 		progress.cart_angle = old_angle
+		cart.global_transform = old_transform
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return
 	_limit_airport_pitch()
@@ -2398,12 +2492,17 @@ func _toggle_cart(value: bool) -> void:
 	else: _notice("Carrito estacionado. Recoge las maletas.")
 
 func _advance(action: String,bag_id: int=-1) -> bool:
+	var cart_pose := _cart_push_pose() if action=="cart" else {}
+	if action=="cart" and cart_pose.is_empty():
+		_notice("Gírate hacia un espacio libre antes de recoger el carrito.")
+		return false
 	var old := progress.stage
 	var old_pos := progress.checkpoint
 	var old_cart := progress.cart_position
 	var old_attached := progress.cart_attached
 	var old_angle := progress.cart_angle
 	var old_first := progress.first_bag
+	var old_cart_transform := cart.global_transform
 	var moving_prop: Node3D
 	if action in ["passport","return_passport"]: moving_prop = passport
 	elif action in ["pickup_first","pickup_second","cart_first","cart_second","take_first","take_second","load_first","load_second"]:
@@ -2417,6 +2516,7 @@ func _advance(action: String,bag_id: int=-1) -> bool:
 					break
 	var before_prop: Transform3D = moving_prop.global_transform if is_instance_valid(moving_prop) else Transform3D.IDENTITY
 	if not progress.advance(action,player.global_position,bag_id): return false
+	if action=="cart": _apply_cart_push_pose(cart_pose)
 	if action=="board": progress.ride_finished = false
 	progress.cart_position = cart.global_position
 	progress.cart_angle = cart.rotation.y
@@ -2427,6 +2527,7 @@ func _advance(action: String,bag_id: int=-1) -> bool:
 		progress.cart_attached = old_attached
 		progress.cart_angle = old_angle
 		progress.first_bag = old_first
+		cart.global_transform = old_cart_transform
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return false
 	stage_time = 0.0
@@ -2621,6 +2722,7 @@ func _move_departure_taxi(delta: float) -> void:
 	for arm in driver.arms: arm.rotation.x = -1.15
 
 func _seat_player(animate_entry: bool=false) -> void:
+	_disable_driver_personal_space()
 	var side := _boarding_side()
 	var boarding_door := door if side<0.0 else opposite_door
 	player.velocity = Vector3.ZERO
@@ -2800,7 +2902,8 @@ func _button(parent: Control,words: String,action: Callable) -> void:
 	b.pressed.connect(action)
 
 func _toggle_menu() -> void:
-	if progress.stage==Progress.COMPLETE: return
+	# Boarding completes the airport actions, but the taxi cinematic still
+	# belongs to this scene. Keep pause/cursor release available throughout it.
 	menu_open = not menu_open
 	menu.visible = menu_open
 	if progress.stage==Progress.COMPLETE: prompt.visible = false

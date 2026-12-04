@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "scope": "Monte entre Matadero y Pila",
+  "source": "Mapillary",
+  "author": "havana",
+  "captured_on": "2016-09-24",
+  "license": "CC BY-SA 4.0",
+  "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "references": [
+    {
+      "id": "302653008018945",
+      "lat": 23.123007416667,
+      "lon": -82.366605223889,
+      "author": "havana",
+      "date": "2016-09-24",
+      "capture": "RuaU1EfhYF7nvSrtXhm84A",
+      "url": "https://www.mapillary.com/app/?pKey=302653008018945",
+      "local_file": "302653008018945.jpg"
+    },
+    {
+      "id": "816169235980892",
+      "lat": 23.1229158025,
+      "lon": -82.366622239167,
+      "url": "https://www.mapillary.com/app/?pKey=816169235980892",
+      "local_file": "816169235980892.jpg"
+    },
+    {
+      "id": "4507747979252979",
+      "lat": 23.122647665278,
+      "lon": -82.3666731175,
+      "url": "https://www.mapillary.com/app/?pKey=4507747979252979",
+      "local_file": "4507747979252979.jpg"
+    },
+    {
+      "id": "789576675009964",
+      "lat": 23.122378019444,
+      "lon": -82.366824326944,
+      "url": "https://www.mapillary.com/app/?pKey=789576675009964",
+      "local_file": "789576675009964.jpg"
+    },
+    {
+      "id": "291214972713168",
+      "lat": 23.122123880278,
+      "lon": -82.367028929167,
+      "url": "https://www.mapillary.com/app/?pKey=291214972713168",
+      "local_file": "291214972713168.jpg"
+    },
+    {
+      "id": "1107916059691763",
+      "lat": 23.1218870075,
+      "lon": -82.367235794444,
+      "url": "https://www.mapillary.com/app/?pKey=1107916059691763",
+      "local_file": "1107916059691763.jpg"
+    },
+    {
+      "id": "1854137044762969",
+      "lat": 23.121635466667,
+      "lon": -82.367469062778,
+      "url": "https://www.mapillary.com/app/?pKey=1854137044762969",
+      "local_file": "1854137044762969.jpg"
+    },
+    {
+      "id": "283962603392825",
+      "lat": 23.12134034,
+      "lon": -82.367737702778,
+      "url": "https://www.mapillary.com/app/?pKey=283962603392825",
+      "local_file": "283962603392825.jpg"
+    },
+    {
+      "id": "874320239813941",
+      "lat": 23.121160045,
+      "lon": -82.367870891389,
+      "url": "https://www.mapillary.com/app/?pKey=874320239813941",
+      "local_file": "874320239813941.jpg"
+    },
+    {
+      "id": "829531174584861",
+      "lat": 23.121055522778,
+      "lon": -82.367940125833,
+      "url": "https://www.mapillary.com/app/?pKey=829531174584861",
+      "local_file": "829531174584861.jpg"
+    },
+    {
+      "id": "860858264778723",
+      "lat": 23.122521685278,
+      "lon": -82.366731874444,
+      "url": "https://www.mapillary.com/app/?pKey=860858264778723",
+      "local_file": "860858264778723.jpg"
+    },
+    {
+      "id": "467075141245437",
+      "lat": 23.121475288611,
+      "lon": -82.367618596111,
+      "url": "https://www.mapillary.com/app/?pKey=467075141245437",
+      "local_file": "467075141245437.jpg"
+    }
+  ]
+}

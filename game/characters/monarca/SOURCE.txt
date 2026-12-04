@@ -1,0 +1,41 @@
+El Monarca - MyCity lightweight character pilot
+
+Base body/head geometry derived from Microsoft Rocketbox Male Adult 16,
+MIT, Copyright (c) 2020 Microsoft. Original local source:
+../local/airport_male_16.glb
+https://github.com/microsoft/Microsoft-Rocketbox
+VRM conversion provenance: https://shapeweld.com/free-vrm-models/rocketbox-male-adult-16
+The original MIT notice is preserved in LICENSE_ROCKETBOX.txt.
+
+MyCity changes: custom photo-reference appearance for El Monarca, white
+oversized shirt, cutoff denim, exposed lower legs, low-poly cap, bag,
+necklace/cross and watch. Facial albedo edited with the built-in image_gen
+tool using the user's supplied reference photograph. Full prompt:
+../../../tools/monarca_head_prompt.txt
+
+Personal face update, 2026-12-02: the current prototype uses the eight face
+photographs supplied by the user in this chat (attachment folder
+70155C3D-29C7-4498-9780-CD0A5D411BB1) as identity references. Head geometry
+was adjusted without adding triangles or changing UVs, skin weights, bind
+matrices or native animation samples. The clothing, backward cap and body
+remain from the previous pilot. The photos' earbuds were not added.
+
+The new facial albedo was edited with built-in image_gen, using photos
+3, 4, 5 and 8 as identity inputs and the existing UV atlas as edit target.
+Selected authoring texture: textures/head_personal_v2.png
+Active authoring texture: textures/head.png
+Full current prompt: ../../../tools/monarca_personal_head_prompt.txt
+Editable current source: ../../../assets/characters/monarca/monarca_source.blend
+Previous pilot backup: C:/mycity-backups/monarca-before-personal-face
+
+Current runtime: 2,902,464 bytes; 7,889 triangles; 4,876 render vertices;
+52 joints; two opaque materials; two embedded 1024px PNG atlases. The darker
+iris uses vertex colors, adding 36 export vertex splits without extra
+triangles, textures or materials. Body data and native animation samples
+remain identical to the previous pilot. CPU actor checks: 33 passed, zero
+failures. The prior studio benchmark is historical, not a new measurement
+of this personalized head.
+
+The resulting likeness is an artistic interpretation from photographs, not
+an exact facial scan. No original reference photograph is embedded in the
+gameplay scenes; the runtime GLB contains the derived 1024px texture atlases.

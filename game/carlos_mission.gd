@@ -2,6 +2,8 @@ extends Node3D
 # Mission 2. Only two NPCs, one temporary room and four tiny wall textures.
 const Person = preload("res://street_person.gd")
 const PaintVisual = preload("res://paint_visual.gd")
+const Rooftop = preload("res://carlos_rooftop.gd")
+var rooftop: Rooftop
 const HAND_REST := Vector3(.28,-.30,-.72)
 var hand_tween: Tween
 var paint_progress: Label3D
@@ -70,6 +72,9 @@ func setup(controller) -> void:
 	var life: Dictionary = business.ledger.life_data
 	if not life.has("carlos_paint"): life.carlos_paint = {"stage":0,"painted":{},"brush":false,"charge":0}
 	state = life.carlos_paint
+	rooftop = Rooftop.new()
+	add_child(rooftop)
+	rooftop.setup(self)
 	if int(state.get("paint_version",0))<2:
 		var converted: Dictionary = {}
 		for key in state.painted:
@@ -344,6 +349,9 @@ func _prepare_call() -> void:
 	_save()
 
 func open_call() -> void:
+	if _stage()==5 and rooftop!=null:
+		rooftop.open_call()
+		return
 	if not _call_unlocked() and _stage()==0:
 		business._open("Carlos","La llamada estará disponible después de completar la primera inversión con Albertico.")
 		business._button("Cerrar",business.close)
@@ -472,7 +480,7 @@ func objective() -> String:
 			return "Clic izquierdo: paredes azules y puerta amarilla. "+progress
 		5:
 			if String(game.garage.state.part)=="bicicleta:wheel_a": return "Lleva la goma a tu garaje e instálala en la bicicleta."
-			return ""
+			return rooftop.objective() if rooftop!=null else ""
 	return ""
 
 func _aim_node(node: Node3D,center: Vector3,extent: Vector3,reach: float = 3.0) -> bool:
@@ -511,6 +519,9 @@ func _aim_door_at(site: Dictionary) -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 func action_text() -> String:
+	if rooftop!=null and _stage()==5 and not inside:
+		var roof_action := rooftop.action_text()
+		if not roof_action.is_empty(): return roof_action
 	if inside:
 		if _stage()==5: return "[E] Salir de la casa" if _exit_aim() else "Lleva la goma al garaje."
 		if _stage()==4 and _finished() and _aim_node(client,Vector3.UP,Vector3(.45,.95,.35)): return "[E] Cobrar al cliente"
@@ -526,6 +537,7 @@ func action_text() -> String:
 	return ""
 
 func interact() -> bool:
+	if rooftop!=null and _stage()==5 and not inside and rooftop.interact(): return true
 	var action := action_text()
 	if inside:
 		if action.contains("Cobrar"): _payment()
@@ -796,6 +808,9 @@ func _exit() -> void:
 	_save()
 
 func reset() -> void:
+	if rooftop!=null and rooftop.active:
+		rooftop.leave()
+		return
 	if not inside: return
 	inside = false
 	_destroy_room()
@@ -1143,8 +1158,10 @@ func _process(delta: float) -> void:
 		_play_call(CALL_INTRO,0)
 
 func tick(delta: float) -> void:
+	if rooftop!=null: rooftop.tick(delta)
 	if _stage()<=1: return
 	if _stage()==5:
+		if rooftop!=null and rooftop.active: return
 		if farewell: _farewell_tick(delta)
 		return
 	if not inside and not is_instance_valid(carlos):

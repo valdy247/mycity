@@ -1372,7 +1372,7 @@ func tick(delta: float,in_vehicle: bool,editor: bool) -> void:
 	save_clock += delta
 	if save_clock>=15.0:
 		save_clock = 0.0
-		ledger.save_game()
+		ledger.request_autosave()
 	hud_tick_clock += delta
 	if hud_tick_clock>=.20:
 		hud_tick_clock = 0.0

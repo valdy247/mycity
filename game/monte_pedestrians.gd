@@ -5,6 +5,7 @@ const Residents = preload("res://resident_simulation.gd")
 const UrbanBuses = preload("res://urban_buses.gd")
 const CityHuman = preload("res://city_human_visual.gd")
 const MAX_WALKERS := 30
+const WALKER_UPDATE_INTERVAL := .065
 const SIMULATE_AMBIENT_RESIDENTS := false
 const CELL := 4.0
 # A shared route priority: covered portal > sidewalk > curbside roadway.
@@ -16,11 +17,26 @@ var buses: UrbanBuses
 var graph := AStar3D.new()
 var cells: Dictionary = {}
 var destinations: Array = []
+# Destination order is gameplay-significant: keep it before shuffle/priorities.
+# The immutable outdoor graph allows local lookups without scanning the city.
+const DESTINATION_CELL := 16.0
+var destination_cells: Dictionary = {}
+var indexed_destination_count := -1
+var indexed_destination_graph: AStar3D
+var indexed_destination_points := -1
 var walkers: Array = []
 var next_id := 1
 var initialized := false
 var building_graph := false
 const BUILD_BUDGET_USEC := 1200
+var build_phase := ""
+var build_started_usec := 0
+var build_phase_started_usec := 0
+var build_work_started_usec := 0
+var build_phase_work_usec := 0
+var build_phase_max_block_usec := 0
+var build_phase_yields := 0
+var build_phase_stats: Dictionary = {}
 var build_wait := .20
 var elapsed := 0.0
 var population_clock := 0.0
@@ -34,6 +50,12 @@ var home_destinations: Array = []
 var commerce_destinations: Array = []
 var life
 const MAX_PROFILES := 180
+
+const LOCAL_WALKER_LIMIT := 6
+var local_walkers: Array = []
+var local_clock := 0.0
+var local_serial := 40000
+var local_report_clock := 0.0
 
 func setup(city: World,bus_service: UrbanBuses,city_life = null) -> void:
 	life = city_life
@@ -56,6 +78,40 @@ func _near_ids(p: Vector3,radius: float) -> Array:
 			for id in cells.get(Vector2i(x,z),[]):
 				if graph.get_point_position(int(id)).distance_to(p)<=radius:
 					result.append(id)
+	return result
+
+func _invalidate_destination_index() -> void:
+	destination_cells.clear()
+	indexed_destination_count = -1
+	indexed_destination_graph = null
+	indexed_destination_points = -1
+
+func _index_destinations() -> void:
+	destination_cells.clear()
+	for i in range(destinations.size()):
+		var p := graph.get_point_position(int(destinations[i].id))
+		var cell := Vector2i(floori(p.x/DESTINATION_CELL),floori(p.z/DESTINATION_CELL))
+		if not destination_cells.has(cell): destination_cells[cell] = []
+		destination_cells[cell].append(i)
+	indexed_destination_count = destinations.size()
+	indexed_destination_graph = graph
+	indexed_destination_points = graph.get_point_count()
+
+func _destinations_near(p: Vector3,radius: float) -> Array:
+	# Appended/removed destinations and a replaced/rebuilt graph are detected
+	# automatically. In-place edits to existing graph points use invalidation.
+	if indexed_destination_count!=destinations.size() or indexed_destination_graph!=graph or indexed_destination_points!=graph.get_point_count():
+		_index_destinations()
+	var low := Vector2i(floori((p.x-radius)/DESTINATION_CELL),floori((p.z-radius)/DESTINATION_CELL))
+	var high := Vector2i(floori((p.x+radius)/DESTINATION_CELL),floori((p.z+radius)/DESTINATION_CELL))
+	var indices: Array = []
+	for x in range(low.x,high.x+1):
+		for z in range(low.y,high.y+1):
+			indices.append_array(destination_cells.get(Vector2i(x,z),[]))
+	indices.sort()
+	var result: Array = []
+	for i in indices: result.append(destinations[int(i)])
+	# Broad phase only: callers retain the exact original distance checks.
 	return result
 
 func _ground(p: Vector3) -> Dictionary:
@@ -105,13 +161,44 @@ func _run(a: Vector3,b: Vector3,cost: float) -> void:
 		_add(a.lerp(b,float(i)/float(count)),cost)
 
 func _yield_build_slice() -> void:
+	_record_build_work()
+	build_phase_yields += 1
 	await get_tree().physics_frame
 	while world.get_parent().ambient_city_suspended():
 		await get_tree().physics_frame
+	build_work_started_usec = Time.get_ticks_usec()
+
+# Wall time includes yielded frames; work and max block exclude those waits.
+# Keep startup costs separate from the steady-state pedestrian tick metric.
+func _record_build_work() -> void:
+	if build_phase.is_empty(): return
+	var now := Time.get_ticks_usec()
+	var work := now-build_work_started_usec
+	build_phase_work_usec += work
+	build_phase_max_block_usec = maxi(build_phase_max_block_usec,work)
+	build_work_started_usec = now
+
+func _next_build_phase(next_phase: String) -> void:
+	if not build_phase.is_empty():
+		_record_build_work()
+		var now := Time.get_ticks_usec()
+		var stats := {"wall_ms":(now-build_phase_started_usec)/1000.0,"work_ms":build_phase_work_usec/1000.0,"max_block_ms":build_phase_max_block_usec/1000.0,"yields":build_phase_yields}
+		build_phase_stats[build_phase] = stats
+		if preload("res://runtime_log.gd").diagnostics(): print("Monte BUILD ",build_phase," elapsed_ms=",(now-build_started_usec)/1000.0," wall_ms=",stats.wall_ms," work_ms=",stats.work_ms," max_block_ms=",stats.max_block_ms," yields=",stats.yields)
+	build_phase = next_phase
+	build_phase_started_usec = Time.get_ticks_usec()
+	build_work_started_usec = build_phase_started_usec
+	build_phase_work_usec = 0
+	build_phase_max_block_usec = 0
+	build_phase_yields = 0
 
 func _build() -> void:
+	_invalidate_destination_index()
 	var started := Time.get_ticks_msec()
 	var slice_start := Time.get_ticks_usec()
+	build_started_usec = slice_start
+	build_phase_stats.clear()
+	_next_build_phase("portals")
 	# Start from the actual traversable portal strips created by CubaWorld.
 	for strip in world.monte_walkways:
 		_run(strip.a,strip.b,PORTAL_COST)
@@ -120,6 +207,7 @@ func _build() -> void:
 		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
 			await _yield_build_slice()
 			slice_start = Time.get_ticks_usec()
+	_next_build_phase("parks")
 	# Add the actual clear park paths, not an artificial indoor doorway.
 	for strip in world.park_walkways:
 		_run(strip.a,strip.b,SIDEWALK_COST)
@@ -128,16 +216,24 @@ func _build() -> void:
 			slice_start = Time.get_ticks_usec()
 	# Extend the existing Monte network into adjoining streets without
 	# building a city-wide physics graph at startup.
+	_next_build_phase("road_scope")
 	var corridor_nodes: Dictionary = {}
 	for edge in world.geography.roads:
+		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
+			await _yield_build_slice()
+			slice_start = Time.get_ticks_usec()
 		if world._is_monte_edge(edge):
 			corridor_nodes[edge.a_id] = true
 			corridor_nodes[edge.b_id] = true
 	var adjacent := corridor_nodes.duplicate()
 	for edge in world.geography.roads:
+		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
+			await _yield_build_slice()
+			slice_start = Time.get_ticks_usec()
 		if corridor_nodes.has(edge.a_id) or corridor_nodes.has(edge.b_id):
 			adjacent[edge.a_id] = true
 			adjacent[edge.b_id] = true
+	_next_build_phase("street_nodes")
 	for edge in world.geography.roads:
 		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
 			await _yield_build_slice()
@@ -172,6 +268,7 @@ func _build() -> void:
 		var home := world.home_root
 		_run(home.to_global(Vector3(-3.3,0,2.75)),home.to_global(Vector3(3.3,0,2.75)),PORTAL_COST)
 		_add(home.to_global(Vector3(1.25,0,2.65)),PORTAL_COST)
+	_next_build_phase("connections")
 	for id in graph.get_point_ids():
 		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
 			await _yield_build_slice()
@@ -188,6 +285,7 @@ func _build() -> void:
 			# happen to be within the graph search radius.
 			if curb_link and p.distance_to(q)>2.9: continue
 			if _clear(p,q): graph.connect_points(id,int(other),true)
+	_next_build_phase("bridges")
 	# Bridge gaps at small side streets, only along unobstructed routes.
 	for id in graph.get_point_ids():
 		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
@@ -203,8 +301,14 @@ func _build() -> void:
 			if _clear(p,q):
 				graph.connect_points(id,int(other),true)
 				break
+	_next_build_phase("doors")
 	await _register_doors()
+	_next_build_phase("commerce")
+	slice_start = Time.get_ticks_usec()
 	for site in world.commerce_sites:
+		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
+			await _yield_build_slice()
+			slice_start = Time.get_ticks_usec()
 		var entrance: Vector3 = site.entrance
 		if _road_point(entrance): continue
 		var nearest := _nearest(entrance,7.0)
@@ -217,8 +321,12 @@ func _build() -> void:
 		var destination := {"id":id,"kind":"shop","site":String(site.id),"business_kind":String(site.kind)}
 		commerce_destinations.append(destination)
 		destinations.append(destination)
+	_next_build_phase("bus_stops")
 	if buses!=null:
 		for stop in buses.stops:
+			if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
+				await _yield_build_slice()
+				slice_start = Time.get_ticks_usec()
 			var p: Vector3 = stop.wait
 			var nearest := _nearest(p,5.0)
 			if nearest<0: continue
@@ -228,13 +336,19 @@ func _build() -> void:
 			destinations.append({"id":nearest,"kind":"bus","stop":stop})
 		buses.alight_handler = Callable(self,"accept_alighting")
 		buses.resident_release_handler = Callable(self,"release_resident")
-	print("Monte: ",graph.get_point_count()," pedestrian waypoints, ",destinations.size()," destinations; carga distribuida ",Time.get_ticks_msec()-started," ms.")
+	_next_build_phase("destinations")
 	for dest in destinations:
+		if Time.get_ticks_usec()-slice_start>=BUILD_BUDGET_USEC:
+			await _yield_build_slice()
+			slice_start = Time.get_ticks_usec()
 		if String(dest.kind)=="home": home_destinations.append(dest)
 	if SIMULATE_AMBIENT_RESIDENTS: _restore_profiles()
 	initialized = true
 	building_graph = false
+	_next_build_phase("populate")
 	_populate()
+	_next_build_phase("")
+	print("Monte: ",graph.get_point_count()," pedestrian waypoints, ",destinations.size()," destinations; carga distribuida ",Time.get_ticks_msec()-started," ms.")
 
 # Only generated door panels on reachable facades are indoor destinations.
 func _register_doors() -> void:
@@ -314,6 +428,8 @@ func release_street_customer(agent: Dictionary) -> void:
 	var person: Person = agent.node
 	agent.pause = 0.0
 	agent.lod_dt = 0.0
+	agent.erase("update_dt")
+	agent.erase("update_wait")
 	agent.erase("yield_target")
 	agent.erase("preview_index")
 	agent.erase("blocked_time")
@@ -553,7 +669,7 @@ func _choose_route(agent: Dictionary,force_non_bus: bool = false) -> bool:
 	if start<0: return false
 	var nearby: Array = []
 	var origin := graph.get_point_position(start)
-	for dest in destinations:
+	for dest in _destinations_near(origin,45.0):
 		if force_non_bus and String(dest.kind)=="bus": continue
 		var p := graph.get_point_position(int(dest.id))
 		var dist := origin.distance_to(p)
@@ -687,7 +803,7 @@ func _populate() -> void:
 	if walkers.size()>=MAX_WALKERS: return
 	# Spawn at verified door thresholds first. Avoid visible pop-in.
 	var doors: Array = []
-	for dest in destinations:
+	for dest in _destinations_near(at,58.0):
 		if not bool(dest.get("door",false)): continue
 		var p := graph.get_point_position(int(dest.id))
 		var distance := p.distance_to(at)
@@ -805,7 +921,25 @@ func yield_to_runner(runner: Person,target: Vector3) -> void:
 				break
 			if moved: break
 
+func _walker_update_dt(agent: Dictionary,delta: float,common_due: bool,style: int) -> float:
+	# Keep each walker's elapsed time, spreading the same work across frames.
+	# A stable phase does not consume the random stream used to choose routes.
+	var phase := float(posmod(style,16))*WALKER_UPDATE_INTERVAL/16.0
+	agent.update_dt = float(agent.get("update_dt",0.0))+delta
+	agent.update_wait = float(agent.get("update_wait",phase))-delta
+	var urgent := agent.has("yield_target") or bool(agent.get("incident_replan",false))
+	if urgent:
+		if not common_due: return 0.0
+	elif float(agent.update_wait)>0.0: return 0.0
+	var dt := float(agent.update_dt)
+	agent.update_dt = 0.0
+	# Keep the original phase even after a long frame; never schedule a burst
+	# of catch-up movement or synchronize everyone again after a pause.
+	agent.update_wait = WALKER_UPDATE_INTERVAL-fposmod(-float(agent.update_wait),WALKER_UPDATE_INTERVAL)
+	return dt
+
 func tick(delta: float) -> void:
+	_tick_local_population(delta)
 	# Keep monotonic elapsed time, initialized from the saved city clock.
 	if SIMULATE_AMBIENT_RESIDENTS and life!=null and life.state.has("day"):
 		resident_clock = Residents.now(life.state)
@@ -823,18 +957,23 @@ func tick(delta: float) -> void:
 	var active_camera := get_viewport().get_camera_3d()
 	if active_camera!=null and active_camera.global_position.y>70.0: return
 	elapsed += delta
-	if elapsed<.065: return
-	var dt := elapsed
-	elapsed = 0.0
-	population_clock += dt
-	if population_clock>=.5:
-		population_clock = 0.0
-		_populate()
+	var common_due := elapsed>=WALKER_UPDATE_INTERVAL
+	if common_due:
+		population_clock += elapsed
+		elapsed = 0.0
+		if population_clock>=.5:
+			population_clock = 0.0
+			_populate()
 	var camera := get_viewport().get_camera_3d()
 	for i in range(walkers.size()-1,-1,-1):
 		var agent: Dictionary = walkers[i]
 		var person: Person = agent.node
-		if person.has_meta("incident_role"): continue
+		if person.has_meta("incident_role"):
+			agent.erase("update_dt")
+			agent.erase("update_wait")
+			continue
+		var dt := _walker_update_dt(agent,delta,common_due,person.style_id)
+		if dt<=0.0: continue
 		if bool(agent.get("incident_replan",false)):
 			agent.erase("incident_replan")
 			agent.erase("yield_target")
@@ -990,3 +1129,117 @@ func tick(delta: float) -> void:
 		agent["blocked_time"] = 0.0
 		if person.walk_to(p,actor_dt,crossing_speed):
 			agent.index = index+1
+
+# Small, independently checked local sidewalk paths keep streets populated
+# during the distributed city graph build. Never create fake human meshes,
+# move narrative actors, or use the carriageway as a spawn point.
+func _local_has_model(person: Node3D) -> bool:
+	for child in person.get_children():
+		if child.is_in_group("mycity_humanoid_visuals") and bool(child.get("initialized")): return true
+	return false
+
+func _tick_local_population(delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera==null or camera.global_position.y>70.0 or world.get_parent().ambient_city_suspended(): return
+	var focus := camera.global_position
+	local_clock += delta
+	if local_clock<.16: return
+	var dt := minf(local_clock,.30)
+	local_clock = 0.0
+	var normal_near := 0
+	for agent in walkers:
+		var actor: Node3D = agent.node
+		if is_instance_valid(actor) and actor.is_visible_in_tree() and actor.global_position.distance_to(focus)<38.0 and _local_has_model(actor):
+			normal_near += 1
+	for i in range(local_walkers.size()-1,-1,-1):
+		var entry: Dictionary = local_walkers[i]
+		var person: Person = entry.node
+		if not is_instance_valid(person):
+			local_walkers.remove_at(i)
+			continue
+		var distance := person.global_position.distance_to(focus)
+		if distance>62.0 or (distance>27.0 and normal_near+local_walkers.size()>LOCAL_WALKER_LIMIT):
+			person.queue_free()
+			local_walkers.remove_at(i)
+			continue
+		if person.conversation_active(dt): continue
+		if float(entry.pause)>0.0:
+			entry.pause = maxf(0.0,float(entry.pause)-dt)
+			person.animate(dt,false)
+			continue
+		var target: Vector3 = entry.b if bool(entry.forward) else entry.a
+		var next := person.global_position.move_toward(target,1.10*dt)
+		if _road_point(next) or not world.pedestrian_space_clear(person,next) or not world.pedestrian_segment_clear(person.global_position,next):
+			person.animate(dt,false)
+			entry.pause = 1.0
+			entry.forward = not bool(entry.forward)
+			continue
+		if person.walk_to(target,dt,1.10):
+			entry.forward = not bool(entry.forward)
+			entry.pause = 2.0+float(posmod(person.style_id,4))
+	local_report_clock += dt
+	if local_report_clock>=5.0 and preload("res://runtime_log.gd").diagnostics():
+		local_report_clock = 0.0
+		var real_count := 0
+		for entry in local_walkers:
+			if is_instance_valid(entry.node) and _local_has_model(entry.node): real_count += 1
+		print("MyCity PEATONES | red=",initialized," | normales=",walkers.size()," | locales=",local_walkers.size()," | modelos locales=",real_count," | normales visibles cerca=",normal_near)
+	if normal_near+local_walkers.size()>=LOCAL_WALKER_LIMIT: return
+	_spawn_local_walker(focus)
+
+func _spawn_local_walker(focus: Vector3) -> void:
+	var candidates: Array = []
+	for edge in world.geography.roads_near(focus,44.0):
+		if not bool(edge.driveable): continue
+		var a: Vector3 = edge.a
+		var b: Vector3 = edge.b
+		var length := a.distance_to(b)
+		if length<3.4: continue
+		var direction := (b-a).normalized()
+		var right := Vector3(-direction.z,0,direction.x)
+		var along := clampf((focus-a).dot(direction),1.7,length-1.7)
+		for side in [-1.0,1.0]:
+			for shift in [0.0,-5.0,5.0,-10.0,10.0]:
+				var at := clampf(along+float(shift),1.7,length-1.7)
+				for offset in [1.05,1.65,.70,2.15]:
+					var p := a+direction*at+right*float(side)*(float(edge.width)*.5+float(offset))
+					var distance := p.distance_to(focus)
+					if distance<7.0 or distance>36.0: continue
+					candidates.append({"p":p,"direction":direction,"distance":distance,"run":minf(3.2,minf(at,length-at))})
+	candidates.sort_custom(func(a,b): return float(a.distance)<float(b.distance))
+	var scanned := 0
+	var checked: Dictionary = {}
+	for candidate in candidates:
+		var p: Vector3 = candidate.p
+		var crowded := false
+		for entry in local_walkers:
+			if is_instance_valid(entry.node) and entry.node.global_position.distance_to(p)<5.0:
+				crowded = true
+				break
+		if crowded or not world.pedestrian_space_clear(null,p,1.2,false) or _road_point(p): continue
+		var cell := Vector2i(roundi(p.x*2.0),roundi(p.z*2.0))
+		if checked.has(cell): continue
+		checked[cell] = true
+		scanned += 1
+		if scanned>48: break
+		var direction: Vector3 = candidate.direction
+		var run: float = candidate.run
+		var ga := _ground(p-direction*run)
+		var gb := _ground(p+direction*run)
+		var gp := _ground(p)
+		if ga.is_empty() or gb.is_empty() or gp.is_empty(): continue
+		var a: Vector3 = ga.p
+		var b: Vector3 = gb.p
+		var center: Vector3 = gp.p
+		if _road_point(a) or _road_point(b) or _road_point(a.lerp(b,.5)): continue
+		if not _clear(a,b) or not world.pedestrian_segment_clear(a,b): continue
+		local_serial += 1
+		var person := Person.new()
+		add_child(person)
+		person.setup(local_serial,false,true)
+		person.global_position = center
+		person.rotation.y = atan2(direction.x,direction.z)
+		local_walkers.append({"node":person,"a":a,"b":b,"forward":true,"pause":0.0})
+		var loader: Variant = load("res://city_human_visual.gd")
+		if loader!=null: loader.watch(person)
+		return

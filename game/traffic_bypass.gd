@@ -3,6 +3,17 @@ extends RefCounted
 # the swept footprint. The separate watchdog may reposition stranded
 # vehicles only onto a verified free asphalt pose as a last resort.
 const Streets = preload("res://street_geometry.gd")
+static var clearance_shapes: Dictionary = {}
+
+static func _clearance_shape(size: Vector3) -> BoxShape3D:
+	# Vehicle dimensions are fixed. Reuse only immutable shape resources;
+	# transforms, exclusions and every live collision query remain per call.
+	var shape := clearance_shapes.get(size) as BoxShape3D
+	if shape==null:
+		shape = BoxShape3D.new()
+		shape.size = size
+		clearance_shapes[size] = shape
+	return shape
 
 static func _on_road(streets: Streets,p: Vector3,d: Vector3,w: float,l: float) -> bool:
 	var side := Vector3(-d.z,0,d.x)
@@ -570,10 +581,8 @@ static func stalled(state: Dictionary,body: CharacterBody3D,delta: float) -> flo
 
 # Full-width lookahead shared by all autonomous street vehicles.
 static func clear_distance(body: CharacterBody3D,d: Vector3,reach: float,width: float,length: float,height: float = 1.8) -> float:
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(width+.10,height,length+.10)
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = shape
+	query.shape = _clearance_shape(Vector3(width+.10,height,length+.10))
 	query.transform = Transform3D(body.global_transform.basis.orthonormalized(),body.global_position+Vector3.UP*(height*.5+.10))
 	query.collision_mask = 1|4|8|32
 	query.exclude = [body.get_rid()]
@@ -811,15 +820,15 @@ static func _junction_samples(origin: Vector3,route: Array,index: int,loop: bool
 	var samples: Array = [{"p":origin,"distance":0.0,"d":Vector3.ZERO}]
 	var previous := origin
 	var traveled := 0.0
-	var points: Array = []
-	for offset in range(mini(80,route.size())):
-		var at := index+offset
-		if at>=route.size() and not loop: break
-		points.append(route[at%route.size()])
-	if not continuation.is_empty():
-		for offset in range(mini(45,continuation.size())):
-			points.append(continuation[(resume+offset)%continuation.size()])
-	for item in points:
+	var route_count := mini(80,route.size())
+	if not loop: route_count = mini(route_count,maxi(0,route.size()-index))
+	var continuation_count := mini(45,continuation.size())
+	# Read the same bounded sequence lazily; the 48 m horizon often ends
+	# before most route entries, so do not copy their unused tail first.
+	for offset in range(route_count+continuation_count):
+		var item: Variant
+		if offset<route_count: item = route[(index+offset)%route.size()]
+		else: item = continuation[(resume+offset-route_count)%continuation.size()]
 		var target: Vector3 = item.p if item is Dictionary else item
 		target.y = origin.y
 		var diff := target-previous
@@ -938,7 +947,8 @@ static func junction_gate(state: Dictionary,body: CharacterBody3D,streets: Stree
 		# for the intersection it has just left.
 		if first==0 and samples.size()>1:
 			var next_sample: Vector3 = samples[1].p
-			if _flat_distance(origin,center)>=float(junction.radius)+extent-.05 and _flat_distance(next_sample,center)>_flat_distance(origin,center)+.02:
+			var origin_distance := _flat_distance(origin,center)
+			if origin_distance>=float(junction.radius)+extent-.05 and _flat_distance(next_sample,center)>origin_distance+.02:
 				continue
 		var limit := 0.0 if first==0 else float(samples[first-1].distance)
 		if limit>=stop_distance: continue
@@ -946,6 +956,9 @@ static func junction_gate(state: Dictionary,body: CharacterBody3D,streets: Stree
 		entry = first
 		exit = last
 		stop_distance = limit
+		# Distances are nonnegative; later candidates cannot beat zero.
+		# Equal distances already retain the first junction above.
+		if stop_distance==0.0: break
 	if selected.is_empty():
 		state.erase("junction_signal_id")
 		return -1.0

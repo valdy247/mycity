@@ -4,6 +4,8 @@ extends Node3D
 # fallback pose. During play the renderer deforms the original skinned mesh.
 const MODEL_PATH := "res://characters/local/daniel.glb"
 const PLAYER_PATH := "res://characters/local/human_realistic.glb"
+const HumanSceneCache = preload("res://human_scene_cache.gd")
+const AIRPORT_TEXTURE_CAP := 1024
 const NEAR_DISTANCE := 16.0
 const FAR_DISTANCE := 21.0
 const SAMPLE_INTERVAL := 1.0/30.0
@@ -64,6 +66,11 @@ var blink_clock := 0.0
 var last_angles: Array[float] = []
 var blink_meshes: Array[MeshInstance3D] = []
 var blink_indices: Array[Vector2i] = []
+var pool_rest_positions: Array[Vector3] = []
+var pool_rest_rotations: Array[Quaternion] = []
+var pool_rest_scales: Array[Vector3] = []
+var pool_rest_blends: Array[PackedFloat32Array] = []
+var pooled := false
 
 static func available(path: String = MODEL_PATH) -> bool:
 	return not OS.get_cmdline_user_args().has("--classic-people") and FileAccess.file_exists(ProjectSettings.globalize_path(path))
@@ -83,25 +90,106 @@ func attach_airport(actor: Node3D,path: String,priority: bool,delay_frames: int)
 
 func _attach(actor: Node3D,path: String,leg_pivots: Array,knee_pivots: Array,arm_pivots: Array,is_player: bool) -> bool:
 	if not available(path): return false
-	person = actor
 	source_path = path
 	player_role = is_player
 	base_offset = -.80 if player_role else 0.0
+	dedicated_albertico = path.ends_with("/albertico.glb")
+	suppress_initial_proxy = dedicated_albertico or has_meta("city_visual") or name==&"MissionHumanoid"
+	_bind_motion_proxy(actor,leg_pivots,knee_pivots,arm_pivots)
+	actor.add_child(self)
+	add_to_group("mycity_humanoid_visuals")
+	render_mode = _requested_render_mode(actor)
+	if not airport_role or airport_delay>=0: _initialize_model.call_deferred()
+	return true
+
+func _requested_render_mode(actor: Node3D) -> int:
+	var tree := actor.get_tree()
+	if tree!=null and tree.has_meta("mycity_human_render_mode"):
+		return clampi(int(tree.get_meta("mycity_human_render_mode")),0,2)
+	return 1 if OS.get_cmdline_user_args().has("--static-humans") else 0
+
+func _bind_motion_proxy(actor: Node3D,leg_pivots: Array,knee_pivots: Array,arm_pivots: Array) -> void:
+	person = actor
 	legs.assign(leg_pivots)
 	knees.assign(knee_pivots)
 	arms.assign(arm_pivots)
+	old_meshes.clear()
+	old_visibility.clear()
 	for item in actor.find_children("*","MeshInstance3D",true,false):
 		var mesh := item as MeshInstance3D
 		old_meshes.append(mesh)
 		old_visibility.append(mesh.visible)
-	dedicated_albertico = path.ends_with("/albertico.glb")
-	suppress_initial_proxy = dedicated_albertico or has_meta("city_visual") or name==&"MissionHumanoid"
 	if suppress_initial_proxy:
+		_set_proxy_suppressed(true)
 		for mesh in old_meshes: mesh.hide()
-	actor.add_child(self)
+
+# Capture after standing calibration, before any actor's activity changes it.
+# Pooling is restricted to ambient city adapters; story/airport rigs stay owned.
+func _capture_pool_rest() -> void:
+	if not has_meta("city_visual") or not airport_role or airport_priority or dedicated_albertico or officer_pose: return
+	for i in range(rig.get_bone_count()):
+		pool_rest_positions.append(rig.get_bone_pose_position(i))
+		pool_rest_rotations.append(rig.get_bone_pose_rotation(i))
+		pool_rest_scales.append(rig.get_bone_pose_scale(i))
+	for mesh in sources:
+		var values := PackedFloat32Array()
+		var geometry := mesh.mesh as ArrayMesh
+		if geometry!=null:
+			for i in range(geometry.get_blend_shape_count()): values.append(mesh.get_blend_shape_value(i))
+		pool_rest_blends.append(values)
+
+func prepare_for_pool() -> bool:
+	if not initialized or pooled or not airport_role or airport_priority or player_role or dedicated_albertico or officer_pose or not has_meta("city_visual"): return false
+	if not is_instance_valid(person) or person.has_meta("incident_role") or bool(person.get("story_character")): return false
+	if pool_rest_rotations.size()!=rig.get_bone_count(): return false
+	set_process(false)
+	process_mode = Node.PROCESS_MODE_DISABLED
+	hide()
+	remove_from_group("mycity_humanoid_visuals")
+	if is_instance_valid(activity_prop): activity_prop.free()
+	activity_prop = null
+	ambient_activity = ""
+	activity_partner = null
+	activity_clock = 0.0
+	activity_offset = 0.0
+	face_yaw = 0.0
+	face_pitch = 0.0
+	speech_strength = 0.0
+	motion_time = 0.0
+	sample_clock = 0.0
+	blink_clock = 0.0
+	last_angles.clear()
+	for i in range(pool_rest_rotations.size()):
+		rig.set_bone_pose_position(i,pool_rest_positions[i])
+		rig.set_bone_pose_rotation(i,pool_rest_rotations[i])
+		rig.set_bone_pose_scale(i,pool_rest_scales[i])
+	for i in range(sources.size()):
+		for blend in range(pool_rest_blends[i].size()): sources[i].set_blend_shape_value(blend,pool_rest_blends[i][blend])
+	model_mount.position = mount_rest
+	person = null
+	legs.clear()
+	knees.clear()
+	arms.clear()
+	old_meshes.clear()
+	old_visibility.clear()
+	pooled = true
+	return true
+
+func reuse_airport(actor: Node3D,path: String) -> bool:
+	if not pooled or path!=source_path or bool(actor.get("story_character")) or actor.has_meta("incident_role"): return false
+	if not is_instance_valid(rig) or pool_rest_rotations.size()!=rig.get_bone_count(): return false
+	_bind_motion_proxy(actor,actor.get("limbs"),actor.get("knees"),actor.get("arms"))
+	reparent(actor,false)
+	transform = Transform3D.IDENTITY
+	pooled = false
+	process_mode = Node.PROCESS_MODE_INHERIT
+	render_mode = _requested_render_mode(actor)
+	_sample_pose()
+	rig.force_update_all_bone_transforms()
+	_set_detail(true)
+	show()
 	add_to_group("mycity_humanoid_visuals")
-	if OS.get_cmdline_user_args().has("--static-humans"): render_mode = 1
-	if not airport_role or airport_delay>=0: _initialize_model.call_deferred()
+	set_process(true)
 	return true
 
 func begin_airport_load() -> void:
@@ -166,11 +254,11 @@ func _optimize_airport_textures(scene_root: Node3D) -> void:
 				if resized.has(id):
 					material.set(property,resized[id])
 					continue
-				if maxi(texture.get_width(),texture.get_height())<=1024: continue
+				if maxi(texture.get_width(),texture.get_height())<=AIRPORT_TEXTURE_CAP: continue
 				var img := texture.get_image()
 				if img==null or img.is_empty(): continue
 				if img.is_compressed() and img.decompress()!=OK: continue
-				var factor := 1024.0/float(maxi(img.get_width(),img.get_height()))
+				var factor := float(AIRPORT_TEXTURE_CAP)/float(maxi(img.get_width(),img.get_height()))
 				img.resize(maxi(1,roundi(img.get_width()*factor)),maxi(1,roundi(img.get_height()*factor)),Image.INTERPOLATE_LANCZOS)
 				img.generate_mipmaps()
 				var smaller := ImageTexture.create_from_image(img)
@@ -188,24 +276,63 @@ func _initialize_model() -> void:
 		model = packed.instantiate() as Node3D
 		human_names = airport_bone_maps[source_path]
 	else:
-		var doc := GLTFDocument.new()
-		var gltf := GLTFState.new()
-		var error := doc.append_from_file(ProjectSettings.globalize_path(source_path),gltf)
-		if error!=OK:
-			_abort("GLB error "+str(error))
-			return
-		_read_humanoid(gltf.json)
-		model = doc.generate_scene(gltf) as Node3D
-		if model!=null and airport_role:
-			_optimize_airport_textures(model)
-			_own_children(model,model)
-			var packed := PackedScene.new()
-			if packed.pack(model)==OK:
+		var preparation_started := Time.get_ticks_msec()
+		var cache_key := HumanSceneCache.key_for(source_path,AIRPORT_TEXTURE_CAP) if airport_role and HumanSceneCache.enabled() else ""
+		var cached := HumanSceneCache.read(cache_key) if not cache_key.is_empty() else {}
+		if not cached.is_empty():
+			var packed: PackedScene = cached.scene
+			model = packed.instantiate() as Node3D
+			if _prepared_model_usable(model):
+				human_names = cached.human_names
 				airport_scenes[source_path] = packed
 				airport_bone_maps[source_path] = human_names.duplicate()
+				print("MyCity humanos cache: HIT | ",source_path," | ms=",Time.get_ticks_msec()-preparation_started)
+			elif model!=null:
+				model.free()
+				model = null
+		if model==null:
+			if not _prepare_source_model(cache_key,preparation_started): return
 	if model==null:
 		_abort("no se generó escena")
 		return
+	_finish_model_setup()
+
+func _prepared_model_usable(candidate: Node3D) -> bool:
+	if candidate==null: return false
+	var rigs := candidate.find_children("*","Skeleton3D",true,false)
+	if candidate is Skeleton3D: rigs.push_front(candidate)
+	var has_rig := false
+	for skeleton in rigs:
+		if skeleton.get_bone_count()>0:
+			has_rig = true
+			break
+	if not has_rig: return false
+	for child in candidate.find_children("*","MeshInstance3D",true,false):
+		if child.mesh!=null and child.mesh.get_surface_count()>0: return true
+	return false
+
+func _prepare_source_model(cache_key: String,preparation_started: int) -> bool:
+	var doc := GLTFDocument.new()
+	var gltf := GLTFState.new()
+	var error := doc.append_from_file(ProjectSettings.globalize_path(source_path),gltf)
+	if error!=OK:
+		_abort("GLB error "+str(error))
+		return false
+	_read_humanoid(gltf.json)
+	model = doc.generate_scene(gltf) as Node3D
+	if model!=null and airport_role:
+		_optimize_airport_textures(model)
+		_own_children(model,model)
+		var packed := PackedScene.new()
+		if packed.pack(model)==OK:
+			airport_scenes[source_path] = packed
+			airport_bone_maps[source_path] = human_names.duplicate()
+			var preparation_ms := Time.get_ticks_msec()-preparation_started
+			var written := HumanSceneCache.write(cache_key,packed,human_names) if not cache_key.is_empty() else false
+			print("MyCity humanos cache: MISS | ",source_path," | preparar ms=",preparation_ms," | disco=",written," | total ms=",Time.get_ticks_msec()-preparation_started)
+	return true
+
+func _finish_model_setup() -> void:
 	model_mount = Node3D.new()
 	add_child(model_mount)
 	model_mount.add_child(model)
@@ -312,7 +439,7 @@ func _initialize_model() -> void:
 				anchor = Vector3(hip_pos.x,foot_pos.y-height*.045,hip_pos.z)
 	var factor := 1.78/height
 	if airport_role:
-		print("MyCity aeropuerto suelo: ",source_path," | malla real=",measured_skin," | mínimo=",bounds.position.y," | altura=",height," | escala=",factor)
+		if preload("res://runtime_log.gd").diagnostics(): print("MyCity aeropuerto suelo: ",source_path," | malla real=",measured_skin," | mínimo=",bounds.position.y," | altura=",height," | escala=",factor)
 	var orientation := Basis(Vector3.UP,facing).scaled(Vector3.ONE*factor)
 	model_mount.transform = Transform3D(orientation,Vector3.UP*base_offset-orientation*anchor)
 	mount_rest = model_mount.position
@@ -345,7 +472,7 @@ func _initialize_model() -> void:
 	face_head = _bone("Head")
 	if face_head>=0: face_rest = rig.get_bone_pose_rotation(face_head)
 	if player_role or airport_role:
-		print("MyCity humano: mapa articulaciones=",bone_ids)
+		if preload("res://runtime_log.gd").diagnostics(): print("MyCity humano: mapa articulaciones=",bone_ids)
 		# Let the render skeleton receive the calibrated rest pose before
 		# baking. Keep the original proxy visible until then.
 		await get_tree().process_frame
@@ -357,6 +484,7 @@ func _initialize_model() -> void:
 		officer_grip = Node3D.new()
 		officer_grip.name = "RealPassportGrip"
 		add_child(officer_grip)
+	_capture_pool_rest()
 	# Apply current seated/standing proxy pose before showing the human.
 	_sample_pose()
 	if officer_pose: _pose_officer_arms(1.0)
@@ -364,7 +492,7 @@ func _initialize_model() -> void:
 	initialized = true
 	model_mount.show()
 	_set_detail(true)
-	print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
+	if preload("res://runtime_log.gd").diagnostics(): print("MyCity humano: ",source_path," | huesos=",rig.get_bone_count()," | articulaciones=",bone_ids.size(),"/8 | mallas=",copies.size()," | altura=",bounds.size.y," | escala=",factor)
 
 func _relax_arm(side: int) -> void:
 	var upper: int = bone_ids.get(str(side)+"Arm",-1)
@@ -387,19 +515,27 @@ func _relax_arm(side: int) -> void:
 	rig.set_bone_pose_rotation(upper,(rig.get_bone_pose_rotation(upper)*correction).normalized())
 	rig.force_update_all_bone_transforms()
 	var relaxed := (to_local(rig.to_global(rig.get_bone_global_pose(elbow).origin))-start).normalized()
-	print("MyCity humano: brazo ",side," antes=",direction," después=",relaxed)
+	if preload("res://runtime_log.gd").diagnostics(): print("MyCity humano: brazo ",side," antes=",direction," después=",relaxed)
 
 func _abort(reason: String) -> void:
 	print("MyCity humano: respaldo procedural ",source_path," | ",reason)
 	if is_instance_valid(model_mount): model_mount.hide()
 	if suppress_initial_proxy:
+		_set_proxy_suppressed(false)
 		for i in range(old_meshes.size()):
 			if is_instance_valid(old_meshes[i]): old_meshes[i].visible = old_visibility[i]
 	queue_free()
 
+func _set_proxy_suppressed(value: bool) -> void:
+	# The procedural pivots still drive locomotion. Only their hidden facial
+	# visibility work is disabled; classic/fallback modes restore it explicitly.
+	if is_instance_valid(person) and person.has_method("set_motion_proxy_suppressed"):
+		person.call("set_motion_proxy_suppressed",value)
+
 func _set_detail(value: bool) -> void:
 	detail_visible = value
 	var use_human := value and render_mode!=2
+	_set_proxy_suppressed(use_human)
 	model.visible = use_human and (render_mode==0 or airport_role)
 	snapshot.visible = use_human and render_mode==1 and not airport_role
 	if is_instance_valid(activity_prop): activity_prop.visible = use_human
@@ -700,6 +836,9 @@ func _pose_albertico_motion(delta: float) -> void:
 	motion_time += delta
 	var seated := bool(person.get_meta("mycity_seated",false))
 	if seated:
+		var seated_spine := _bone("Spine")
+		if seated_spine>=0 and baseline.has(seated_spine):
+			rig.set_bone_pose_rotation(seated_spine,baseline[seated_spine])
 		var hips := _bone("Hips")
 		if hips>=0:
 			rig.force_update_all_bone_transforms()
@@ -713,23 +852,37 @@ func _pose_albertico_motion(delta: float) -> void:
 	var stride := float(person.get("stride_weight"))
 	var walk_phase := float(person.get("phase"))
 	model_mount.position = mount_rest+Vector3(sin(walk_phase)*.012*stride,absf(sin(walk_phase))*.021*stride,0)
+	var grip: Node3D
+	if person.has_meta("mycity_grip_prop"): grip = person.get_meta("mycity_grip_prop") as Node3D
+	if not is_instance_valid(grip): grip = person.get("carried") as Node3D
+	var table_mode := is_instance_valid(grip) and bool(person.get_meta("mycity_table_grip",false))
 	var spine := _bone("Spine")
 	if spine>=0:
 		if not baseline.has(spine): baseline[spine] = rig.get_bone_pose_rotation(spine)
 		var rest: Quaternion = baseline[spine]
-		rig.set_bone_pose_rotation(spine,rest*Quaternion(Vector3.FORWARD,sin(walk_phase)*.035*stride+sin(motion_time*1.7)*.009)*Quaternion(Vector3.RIGHT,sin(motion_time*1.5)*.012))
-	var grip: Node3D
-	if person.has_meta("mycity_grip_prop"): grip = person.get_meta("mycity_grip_prop") as Node3D
-	if not is_instance_valid(grip): grip = person.get("carried") as Node3D
+		# Lean from the waist to reach the low tabletop with the real arm lengths.
+		# Keep the feet and the original standing pose when carrying ends.
+		var carry_bend := -.95 if table_mode else 0.0
+		rig.set_bone_pose_rotation(spine,rest*Quaternion(Vector3.FORWARD,sin(walk_phase)*.035*stride+sin(motion_time*1.7)*.009)*Quaternion(Vector3.RIGHT,carry_bend+sin(motion_time*1.5)*.012))
 	if is_instance_valid(grip):
-		var table_mode := bool(person.get_meta("mycity_table_grip",false))
-		for side in range(2):
-			var lateral := -1.0 if side==0 else 1.0
-			var target := grip.to_global(Vector3(lateral*.27,0,-.07))
-			if table_mode:
-				var near_edge := grip.to_local(person.global_position)
-				target = grip.to_global(Vector3(signf(near_edge.x)*.63,-.055,lateral*.22))
-			_activity_arm(side,to_local(target))
+		if table_mode:
+			var near_edge := grip.to_local(person.global_position)
+			var edge_side := 1.0 if near_edge.x>=0.0 else -1.0
+			var first := to_local(grip.to_global(Vector3(edge_side*.63,-.055,-.22)))
+			var second := to_local(grip.to_global(Vector3(edge_side*.63,-.055,.22)))
+			# Arm 0 is on the actor's negative X side. Pair in actor space
+			# so carrying from either end of a rotated table cannot cross arms.
+			if first.x>second.x:
+				var swap := first
+				first = second
+				second = swap
+			_activity_arm(0,first)
+			_activity_arm(1,second)
+		else:
+			for side in range(2):
+				var lateral := -1.0 if side==0 else 1.0
+				var target := grip.to_global(Vector3(lateral*.27,0,-.07))
+				_activity_arm(side,to_local(target))
 		last_angles.clear()
 	elif stride<.12 and speech_strength<.05:
 		face_yaw = sin(motion_time*.44)*.09
@@ -737,11 +890,7 @@ func _pose_albertico_motion(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(person): return
-	if not initialized:
-		if suppress_initial_proxy:
-			for mesh in old_meshes:
-				if is_instance_valid(mesh) and mesh.visible: mesh.hide()
-		return
+	if not initialized: return
 	if not person.is_visible_in_tree(): return
 	var camera := get_viewport().get_camera_3d()
 	var distance := 0.0
@@ -751,9 +900,6 @@ func _process(delta: float) -> void:
 			var near := distance<FAR_DISTANCE if detail_visible else distance<NEAR_DISTANCE
 			if near!=detail_visible: _set_detail(near)
 	if not detail_visible or render_mode==2: return
-	# Original facial blink code can re-enable a proxy eye. Keep proxy hidden.
-	for mesh in old_meshes:
-		if is_instance_valid(mesh) and mesh.visible: mesh.hide()
 	if render_mode==1: return
 	sample_clock += delta
 	var interval := SAMPLE_INTERVAL

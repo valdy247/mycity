@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reconstrucción propia · Laboratorio</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div><span class="eyebrow">MOTOR PROPIO · PRIMERA PRUEBA</span><h1>De la fotografía al volumen</h1><p>Una fachada, dos vistas y una construcción que conserva su imagen.</p></div><span class="badge">Local · Sin modelos preentrenados</span></header>
+<main>
+ <section class="photos card">
+  <div class="section-heading"><div><h2>1. Encuentra la misma fachada</h2><p>Marca el mismo plano en ambas fotos: inferior izquierda, inferior derecha, superior derecha y superior izquierda.</p></div><button id="sample" class="secondary">Restaurar ejemplo</button></div>
+  <div class="photo-grid">
+   <article><label for="photoA">Foto A · textura del modelo</label><select id="photoA"></select><canvas id="canvasA" aria-label="Foto A: marcar esquinas de la fachada"></canvas><div id="hintA" class="hint"></div></article>
+   <article><label for="photoB">Foto B · comprobar coincidencias</label><select id="photoB"></select><canvas id="canvasB" aria-label="Foto B: marcar esquinas correspondientes"></canvas><div id="hintB" class="hint"></div></article>
+  </div>
+  <div class="tools"><button id="cornerMode" class="selected">Ajustar esquinas</button><button id="checkMode" class="secondary">Añadir comprobación independiente</button><button id="undo" class="quiet">Deshacer marca</button><button id="clearChecks" class="quiet">Borrar comprobaciones</button></div>
+  <p id="markHint" class="hint">Arrastra una esquina para corregirla. Puedes pulsar sobre una marca para elegirla.</p>
+  <div id="alignment" class="notice">Cargando referencias locales…</div>
+  <div id="checks" class="check-list"></div>
+ </section>
+ <section class="construction">
+  <aside class="card settings"><h2>2. Construye el volumen</h2><p>Estas medidas las introduces tú. Todavía no se recuperan metros ni profundidad de las fotos.</p>
+   <div class="dimensions"><label>Ancho (m)<input id="width" type="number" value="4" min=".5" max="100" step=".1"></label><label>Alto (m)<input id="height" type="number" value="3.5" min=".5" max="60" step=".1"></label><label>Profundidad (m)<input id="depth" type="number" value="2" min=".05" max="30" step=".1"></label></div>
+   <button id="build" class="primary">Actualizar volumen</button>
+   <hr><label class="toggle"><input id="column" type="checkbox"> Probar una columna incompleta</label>
+   <div id="columnFields" hidden><p class="hint">Prueba de una regla geométrica. Indica el tramo observado; el naranja muestra lo que completamos.</p><div class="dimensions"><label>Radio (m)<input id="radius" type="number" value=".16" min=".03" max="1" step=".01"></label><label>Visible desde (m)<input id="observedBottom" type="number" value="1" min="0" step=".1"></label><label>Visible hasta (m)<input id="observedTop" type="number" value="2.3" min="0" step=".1"></label></div><p id="columnStatus" class="hint"></p></div>
+   <hr><button id="export" class="primary">Guardar GLB + informe</button><div id="exportResult" role="status"></div>
+  </aside>
+  <article class="card preview"><div class="section-heading"><div><h2>3. Revisa fotografía y solidez</h2><p>Arrastra para rodear el modelo · rueda para acercar · doble clic para volver al frente.</p></div><button id="resetCamera" class="secondary">Vista inicial</button></div><canvas id="viewer" aria-label="Vista 3D interactiva de la fachada"></canvas><div class="legend"><span><i class="photo-dot"></i>Fotografía observada</span><span><i class="neutral-dot"></i>Volumen supuesto</span><span><i class="inferred-dot"></i>Columna completada</span></div><div id="geometryStatus" class="hint"></div><div id="error" class="error" role="alert" hidden></div></article>
+ </section>
+ <section class="card explanation"><h2>Qué estamos probando</h2><p>La alineación actual es de un <strong>plano de fachada</strong>. No resuelve todavía la posición 3D de las cámaras, la curvatura de lente ni la profundidad real. Las comprobaciones adicionales comparan un punto de A con su posición en B y no intervienen en el ajuste.</p><p>La columna se completa usando sección circular y continuidad entre suelo y techo. Es una hipótesis geométrica editable; aún no hay detección automática ni una red neuronal entrenada.</p><p id="attribution"></p></section>
+</main><footer>Código y cálculos propios. Esta prueba no modifica la ciudad de MyCity.</footer>
+<script type="module" src="/app.mjs"></script>
+</body></html>

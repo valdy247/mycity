@@ -19,13 +19,17 @@ var leisure_prop: Node3D
 var phone_idle := false
 var knees: Array[Node3D] = []
 # Story detail is limited to the main cast, not every city pedestrian.
-const STORY_STYLES := [414,806,807,810,813,933,945]
+const STORY_STYLES := [414,806,807,810,813,933,945,946]
 var story_character := false
 var idle_phase := 0.0
 var stride_weight := 0.0
 var facial_eyes: Array[MeshInstance3D] = []
 var facial_blink := 0.0
 var blink_clock := 0.0
+var motion_proxy_suppressed := false
+
+func set_motion_proxy_suppressed(value: bool) -> void:
+	motion_proxy_suppressed = value
 
 func _material(color: Color) -> StandardMaterial3D:
 	var key := color.to_html()
@@ -74,7 +78,7 @@ func _part(root: Node3D,kind: String,p: Vector3,dims: Vector3,color: Color,detai
 func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 	style_id = style
 	story_character = not worker and not ambient and style in STORY_STYLES
-	female = not worker and posmod(style,3)==1 and not story_character
+	female = style==946 or (not worker and posmod(style,3)==1 and not story_character)
 	blink_clock = 2.2+float(posmod(style,7))*.23
 	add_to_group("social_people")
 	add_to_group("pedestrian_spacing")
@@ -129,6 +133,9 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 			945:
 				shirt = Color("#a3a59a")
 				pants = Color("#685e4e")
+			946: # Authored nurse; independent of recurring street characters.
+				shirt = Color("#e4eeea")
+				pants = Color("#77a19b")
 	var build := posmod(variant,4)
 	var torso_width: float = .43 if worker else .37+float(build)*.04
 	var hip_width := .35 if worker else (.36+float(build)*.025 if female else .32+float(build)*.018)
@@ -278,31 +285,33 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		_part(self,"box",Vector3(0,1.14,.14),Vector3(.38,.075,.018),Color("#eee0a0"))
 		_part(self,"box",Vector3(0,1.14,-.14),Vector3(.38,.075,.018),Color("#eee0a0"))
 
-	# Pilot only: keep the old anatomy available if no verified model is installed.
-	if style==915 and not worker and not ambient:
-		print("MyCity Daniel HD: personaje creado | modelo disponible=",DanielHumanoid.available())
-		if DanielHumanoid.available(): _attach_daniel_humanoid.call_deferred()
-
-for item in find_children("*","MeshInstance3D",true,false):
-var part := item as MeshInstance3D
-part.layers = 0
-part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-part.set_meta("motion_proxy_only",true)
-for item in find_children("AlberticoJerseyNumber*","Label3D",true,false):
-(item as Label3D).layers = 0
-_request_real_visual.call_deferred()
-
-func _request_real_visual() -> void:
-if not is_inside_tree() or is_queued_for_deletion(): return
-if not ResourceLoader.exists("res://city_human_visual.gd"): return
-var service: Variant = load("res://city_human_visual.gd")
-if service!=null: service.watch(self)
+	# The original primitive body is now a motion rig only. Rendering layer
+	# zero prevents all cameras from drawing it even if old animation code
+	# toggles visibility. Future carried goods are not part of this capture.
+	for item in find_children("*","MeshInstance3D",true,false):
+		var part := item as MeshInstance3D
+		part.layers = 0
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.set_meta("motion_proxy_only",true)
+	for item in find_children("AlberticoJerseyNumber*","Label3D",true,false):
+		(item as Label3D).layers = 0
+	# Explicit story and airport attachments run before the deferred watcher.
+	# Daniel keeps his dedicated story rig before generic streaming begins.
+	if style==915 and not worker and not ambient and DanielHumanoid.available():
+		_attach_daniel_humanoid.call_deferred()
+	_request_real_visual.call_deferred()
 
 func _attach_daniel_humanoid() -> void:
 	if not is_inside_tree() or is_queued_for_deletion() or has_node("DanielHumanoid"): return
 	var adapter := DanielHumanoid.new()
 	adapter.name = "DanielHumanoid"
 	if not adapter.attach_to(self) and adapter.get_parent()==null: adapter.free()
+
+func _request_real_visual() -> void:
+	if not is_inside_tree() or is_queued_for_deletion(): return
+	if not ResourceLoader.exists("res://city_human_visual.gd"): return
+	var service: Variant = load("res://city_human_visual.gd")
+	if service!=null: service.watch(self)
 
 # Ambient pedestrians only. Keep story characters and municipal uniforms intact.
 # Hair silhouettes use the existing shared sphere; tiny decorations use the
@@ -361,7 +370,7 @@ func animate(delta: float,moving: bool,run_speed: float = 0.0) -> void:
 	if moving: phase = fposmod(phase+delta*cadence*gait,TAU)
 	stride_weight = move_toward(stride_weight,1.0 if moving else 0.0,delta*6.0)
 	idle_phase = fposmod(idle_phase+delta*2.0,TAU)
-	if story_character and not facial_eyes.is_empty():
+	if story_character and not motion_proxy_suppressed and not facial_eyes.is_empty():
 		blink_clock -= delta
 		if blink_clock<=0.0:
 			blink_clock = 3.4+float(posmod(style_id,5))*.27
