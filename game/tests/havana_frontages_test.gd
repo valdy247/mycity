@@ -39,9 +39,16 @@ func _run() -> void:
 		counts[profile] += 1
 		if not examples.has(profile): examples[profile] = id
 		_check(profile==world._district_profile(id),"stable profile by OSM identifier")
-	var expected := {"special":.10,"columns":.75,"ruin":.10,"open":.05}
+	var expected := {"special":.10,"columns":.8167,"ruin":.0333,"open":.05}
 	for profile in counts:
 		_check(absf(float(counts[profile])/10000.0-float(expected[profile]))<.03,"target distribution "+String(profile))
+	var side_counts := {3.35:0,6.55:0,9.75:0}
+	for i in range(10000):
+		var side_height: float = world._district_estimated_side_height(str(i*1327+127))
+		side_counts[side_height] += 1
+	_check(absf(float(side_counts[3.35])/10000.0-.35)<.04,"one storey side streets")
+	_check(absf(float(side_counts[6.55])/10000.0-.40)<.04,"two storey side streets")
+	_check(absf(float(side_counts[9.75])/10000.0-.25)<.04,"three storey side streets")
 	var shell_surfaces := world.map_surfaces.size()
 	var shell_batches := world.box_groups.size()
 	world._district_ruin_shell(poly,9.8,27)
