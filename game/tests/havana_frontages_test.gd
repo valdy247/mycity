@@ -42,6 +42,11 @@ func _run() -> void:
 	var expected := {"special":.10,"columns":.75,"ruin":.10,"open":.05}
 	for profile in counts:
 		_check(absf(float(counts[profile])/10000.0-float(expected[profile]))<.03,"target distribution "+String(profile))
+	var shell_surfaces := world.map_surfaces.size()
+	var shell_batches := world.box_groups.size()
+	world._district_ruin_shell(poly,9.8,27)
+	_check(world.map_surfaces.size()==shell_surfaces,"ruin shell does not extrude a solid wall or roof")
+	_check(world.box_groups.size()>shell_batches,"ruin shell creates separate masonry pieces")
 	# Run the actual mapped-building generation for each feasible style.
 	for profile in examples:
 		var id := String(examples[profile])
@@ -52,6 +57,8 @@ func _run() -> void:
 		_check(record.get("poly",PackedVector2Array())==poly,"preserve canonical footprint "+String(profile))
 		if profile!="ruin":
 			_check(float(record.height)>=4.0,"estimated calzada height no longer defaults to 3.25m")
+		else:
+			_check(float(record.height)>=6.7,"ruin retains multi-storey standing masonry")
 	_check(world._district_calzada({"name":"Calzada del Cerro","aliases":[],"driveable":true}),"Cerro remains a calzada")
 	_check(world._district_calzada({"name":"Máximo Gómez","aliases":[],"driveable":true}),"Maximo Gomez remains a calzada")
 	var side_face: Dictionary = face.duplicate(true)
