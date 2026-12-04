@@ -3056,6 +3056,12 @@ func _compiled_track_visual(tile: Vector2i,node: GeometryInstance3D) -> void:
 	compiled_visual_chunks[tile].append({"node":node,"margin":margin})
 
 func _compiled_update_visuals(focus: Vector3) -> void:
+	# Extend structural visibility for aerial inspection without loading every
+	# small decorative prop. Horizontal distances keep high-altitude tiles visible.
+	var controller = get_parent()
+	var flying := controller!=null and bool(controller.get("free_flight"))
+	var show_radius := 1450.0 if flying else COMPILED_VISUAL_RADIUS
+	var hide_radius := 1600.0 if flying else COMPILED_VISUAL_HIDE_RADIUS
 	for tile in compiled_visual_chunks:
 		var center := Vector3(float(tile.x)*96.0+48.0,0,float(tile.y)*96.0+48.0)
 		var distance := Vector2(center.x-focus.x,center.z-focus.z).length()
@@ -3064,8 +3070,8 @@ func _compiled_update_visuals(focus: Vector3) -> void:
 			var node: GeometryInstance3D = entry.node
 			if not is_instance_valid(node): continue
 			var margin: float = entry.margin
-			if distance>COMPILED_VISUAL_HIDE_RADIUS+margin and node.visible: node.hide()
-			elif distance<COMPILED_VISUAL_RADIUS+margin and not node.visible: node.show()
+			if distance>hide_radius+margin and node.visible: node.hide()
+			elif distance<show_radius+margin and not node.visible: node.show()
 
 func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 	var key := _compiled_key()
