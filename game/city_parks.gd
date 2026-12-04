@@ -196,15 +196,12 @@ func _path(a: Vector2,b: Vector2,poly: PackedVector2Array,mat: StandardMaterial3
 	for piece in Geometry2D.intersect_polygons(strip,poly): _paint(piece,.064,mat,"park_path")
 	walkways.append({"a":_v(a,.065),"b":_v(b,.065)})
 
-func _tree(p: Vector2,rng: RandomNumberGenerator,transforms: Array[Transform3D],colors: Array[Color]) -> void:
-	var h := rng.randf_range(3.0,5.2)
+func _tree(p: Vector2,rng: RandomNumberGenerator) -> void:
+	var h := rng.randf_range(3.8,6.5)
 	var radius := rng.randf_range(1.25,2.25)
-	world._cube(_v(p,h*.5),Vector3(.26,h,.26),_mat("trunk",Color("#685441")),rng.randf_range(0.0,TAU),true)
-	for j in range(2):
-		var at := _v(p,h+float(j)*.65)+Vector3(rng.randf_range(-.45,.45),0,rng.randf_range(-.45,.45))
-		var dims := Vector3(radius*1.9,radius*1.25,radius*1.8)*(1.0 if j==0 else .78)
-		transforms.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0.0,TAU)).scaled_local(dims),at))
-		colors.append(Color("#41683b").lerp(Color("#81904b"),rng.randf()))
+	# Use the same validated trunk, crown and planting-bed pipeline as
+	# satellite and OSM trees. No unvalidated park-only spheres remain.
+	world.pilar_vegetation.queue_park_tree(_v(p),h,radius,rng.randi())
 
 func _bench(p: Vector2,heading: Vector2) -> void:
 	var angle := atan2(heading.x,heading.y)
@@ -605,8 +602,6 @@ func build() -> void:
 						seats += 1
 			var lamp_at: Vector2 = route.a.lerp(route.b,.82)+side*1.7
 			if not neglected and _free(lamp_at,poly,.65): _lamp(lamp_at)
-		var transforms: Array[Transform3D] = []
-		var colors: Array[Color] = []
 		var planted: Array[Vector2] = []
 		var rect: Rect2 = world.street_geometry.bounds(poly)
 		var target := clampi(roundi(area(poly)/(240.0 if neglected else (85.0 if normal else 110.0))),2,MAX_TREES)
@@ -625,22 +620,7 @@ func build() -> void:
 				if seat_point.distance_to(point)<1.35: safe = false
 			if not safe: continue
 			planted.append(point)
-			_tree(point,rng,transforms,colors)
-		if not transforms.is_empty():
-			var multi := MultiMesh.new()
-			multi.transform_format = MultiMesh.TRANSFORM_3D
-			multi.use_colors = true
-			multi.mesh = leaf_mesh
-			multi.instance_count = transforms.size()
-			for i in range(transforms.size()):
-				multi.set_instance_transform(i,transforms[i])
-				multi.set_instance_color(i,colors[i])
-			var visual := MultiMeshInstance3D.new()
-			visual.multimesh = multi
-			visual.material_override = leaf_mat
-			visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			visual.visibility_range_end = 220.0
-			add_child(visual)
+			_tree(point,rng)
 		if neglected: _debris(poly,routes,hub,rng)
 		# Names remain in the GPS. No floating world-space park labels.
 	print("MyCity: ",sites.size()," parques públicos del OSM local, ",walkways.size()," caminos peatonales.")
