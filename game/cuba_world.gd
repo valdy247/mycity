@@ -3069,10 +3069,7 @@ func _district_calzada(road: Dictionary) -> bool:
 		if geography.is_calzada(String(name_value)): return true
 	return false
 
-func _district_home_reserved(poly: PackedVector2Array,original: Vector3) -> bool:
-	var points: Array = [original]
-	for saved in [_private_home_pin(),_saved_home_anchor()]:
-		if saved.has("point"): points.append(saved.point)
+func _district_home_reserved(poly: PackedVector2Array,points: Array) -> bool:
 	for point in points:
 		var p := Vector2(point.x,point.z)
 		if Geometry2D.is_point_in_polygon(p,poly): return true
@@ -3110,7 +3107,7 @@ func _district_inside(poly: PackedVector2Array,p: Vector3,t: Vector3,n: Vector3,
 			if not Geometry2D.is_point_in_polygon(Vector2(q.x,q.z),poly): return false
 	return true
 
-func _district_step(q: Vector3,t: Vector3,n: Vector3,width: float,angle: float,steps: int,id: String) -> float:
+func _district_step(q: Vector3,n: Vector3,width: float,angle: float,steps: int,id: String) -> float:
 	if steps<=0: return 0.0
 	var reach := .27*float(steps)
 	var first := q+n*.04
@@ -3123,6 +3120,8 @@ func _district_step(q: Vector3,t: Vector3,n: Vector3,width: float,angle: float,s
 	for other in geography.footprints_near(q,3.0):
 		if String(other.id)!=id and not Geometry2D.intersect_polygons(shape,other.poly).is_empty(): return 0.0
 	if _market_reserved(shape) or real_facades.reserved(shape): return 0.0
+	for lot in _lots_near(q):
+		if not Geometry2D.intersect_polygons(shape,_lot_polygon(lot)).is_empty(): return 0.0
 	var concrete := _mat("old_stone",Color("#a5a095"))
 	# Visual threshold steps; do not obstruct existing pedestrian physics.
 	_cube(first+n*reach*.5+Vector3.UP*.075,Vector3(width+.12,.15,reach),concrete,angle)
@@ -3162,9 +3161,13 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 				_cube(q+n*.09+Vector3.UP*1.04,Vector3(w+.16,.12,.18),stone,angle)
 			else:
 				var garage := not covered and step>3.2 and posmod(s,6)==0
+				# Garages have wider steel shutters, but only where the bay fits.
+				if garage:
+					var wider := minf(step*.72,2.45)
+					if _wall_has_opening(ground,q-t*wider*.5,n) and _wall_has_opening(ground,q+t*wider*.5,n): w = wider
 				var lift := 0.0
 				if not covered and not garage and posmod(s,5)<3:
-					lift = _district_step(q,t,n,w,angle,1+posmod(s,2),id)
+					lift = _district_step(q,n,w,angle,1+posmod(s,2),id)
 				door_h = minf(door_h,ceiling-.20-lift)
 				_cube(q+Vector3.UP*(lift+door_h*.5),Vector3(w,door_h,.075),join,angle)
 				_register_npc_door(q+n*.07,n,"home",w)
@@ -3286,6 +3289,18 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 					_monte_column(p,ceiling,column,angle)
 			# Open arcade remains clear, with a continuous roof rather than floating pieces.
 			_cube(main.mid-n*.43+Vector3.UP*(ceiling-.09),Vector3(length-1.0,.18,.48),trim,angle)
+			if style=="special" and ceiling>=2.80:
+				# Stepped segmental arches, attached to the roof beam. Nothing
+				# crosses the pavement below the minimum pedestrian clearance.
+				var spacing := (length-1.1)/float(count)
+				var arch_width := spacing-.45
+				if arch_width>=.8:
+					for j in range(count):
+						var center := a+t*(.55+(float(j)+.5)*spacing)-n*.43
+						for k in range(9):
+							var u := (float(k)+.5)/9.0*2.0-1.0
+							var thickness := .13+.43*u*u
+							_cube(center+t*(u*arch_width*.5)+Vector3.UP*(ceiling-thickness*.5),Vector3(arch_width/9.0+.018,thickness,.46),column,angle)
 		if style!="ruin":
 			for j in range(count):
 				var p := a+t*(float(j)+.5)*length/float(count)
@@ -3325,6 +3340,9 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 	var market_pos: Vector3 = geography.project(23.1234716,-82.3659728)
 	var market_poly_id := ""
 	var home_pin := geography.project(23.1223007,-82.3668138)
+	var district_home_points: Array = [home_pin]
+	for saved in [_private_home_pin(),_saved_home_anchor()]:
+		if saved.has("point"): district_home_points.append(saved.point)
 	var corrected := _corrected_alborada_pair(home_pin)
 	var house_id := String(corrected.get("home",{}).get("id",""))
 	var alborada_poly_id := String(corrected.get("shop",{}).get("id",""))
@@ -3389,7 +3407,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var residential_kind := String(tags.get("building","yes"))
 		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
 		var ordinary := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","commercial","retail"]
-		if ordinary and not _district_home_reserved(poly,home_pin):
+		if ordinary and not _district_home_reserved(poly,district_home_points):
 			var district_faces: Array = faces if not faces.is_empty() else _street_facing_walls(poly)
 			if _district_build(fp,tile,h,height_source,district_faces):
 				continue
@@ -3497,6 +3515,12 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				var n: Vector3 = front.normal
 				var z: float = -portal_depth+.07 if portal else .08
 				_label(name_value.to_upper(),m+n*z+Vector3.UP*2.85,.010,atan2(n.x,n.z),Color("#f5ead0"))
+	var district_counts: Dictionary = {}
+	for record in editable_buildings.values():
+		if record.has("district_profile"):
+			var key := String(record.district_profile)
+			district_counts[key] = int(district_counts.get(key,0))+1
+	print("MyCity fachadas V2 (incluye alternativas seguras): ",district_counts)
 	if not market_drawn:
 		print("Cuatro Caminos: no verified market footprint or four safe corners in this OSM extract.")
 	if not geographic_rendered.has("5233654525"):
