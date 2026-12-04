@@ -36,6 +36,19 @@ func _run() -> void:
 	_check(world._district_tower_levels({"building:levels":"20"},65.0,"levels")==20,"retain twenty storeys")
 	_check(world._district_tower_levels({},65.0,"height")==20,"derive tower storeys from mapped height")
 	_check(world._district_tower_levels({},65.0,"estimated")==0,"do not invent towers from estimated height")
+	var recesses: Array = []
+	var recess_at: Vector3 = world._district_recess(poly,Vector3(5,0,-.045),Vector3.RIGHT,Vector3.FORWARD,1.2,.8,2.2,.2,recesses)
+	_check(recesses.size()==1,"valid window creates one real visual cavity")
+	_check(absf(recess_at.z-.155)<.001,"window inset is behind the original wall")
+	world._district_recess(poly,Vector3(.15,0,-.045),Vector3.RIGHT,Vector3.FORWARD,1.2,.8,2.2,.2,recesses)
+	_check(recesses.size()==1,"corner-crossing cavity is rejected")
+	var condition_counts: Dictionary = {}
+	for i in range(1000):
+		var id := str(i*197+13)
+		var condition: int = world._district_condition(id)
+		_check(condition==world._district_condition(id),"condition remains stable")
+		condition_counts[condition] = true
+	_check(condition_counts.size()==4,"four occupied-building condition levels; ruin is separate")
 	var family_counts: Dictionary = {}
 	for i in range(1000):
 		var id := str(i*137+41)
