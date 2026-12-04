@@ -36,6 +36,22 @@ func _run() -> void:
 	_check(world._district_tower_levels({"building:levels":"20"},65.0,"levels")==20,"retain twenty storeys")
 	_check(world._district_tower_levels({},65.0,"height")==20,"derive tower storeys from mapped height")
 	_check(world._district_tower_levels({},65.0,"estimated")==0,"do not invent towers from estimated height")
+	var family_counts: Dictionary = {}
+	for i in range(1000):
+		var id := str(i*137+41)
+		var avenue_family: String = world._district_family(id,true)
+		var side_family: String = world._district_family(id,false)
+		_check(avenue_family==world._district_family(id,true),"stable avenue family")
+		_check(avenue_family!="popular" and side_family!="commercial","family respects street type")
+		family_counts[avenue_family] = true
+		family_counts[side_family] = true
+	_check(family_counts.size()==6,"all six architecture families are represented")
+	var split_front := PackedVector2Array([Vector2(0,0),Vector2(6,0),Vector2(10,0),Vector2(10,8),Vector2(0,8)])
+	var first_face := face.duplicate(true)
+	first_face.b = Vector3(6,0,0)
+	first_face.mid = Vector3(3,0,0)
+	var complete: Array = world._district_complete_faces(split_front,[first_face])
+	_check(complete.size()==2,"aligned second street-facing segment is included")
 	var counts := {"special":0,"columns":0,"ruin":0,"open":0}
 	var examples: Dictionary = {}
 	for i in range(10000):
