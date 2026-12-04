@@ -738,12 +738,14 @@ func _update_visual_lighting(force: bool = false) -> void:
 		visual_sky.sky_horizon_color = horizon
 		visual_sky.ground_horizon_color = horizon
 		visual_sky.ground_bottom_color = Color("#353a43").lerp(Color("#96968d"),day)
-	visual_environment.ambient_light_color = Color("#93a6d0").lerp(Color("#d5e5fa"),day)
-	visual_environment.ambient_light_energy = lerpf(.37,.63,day)
-	visual_sun.light_color = Color("#fff1d9").lerp(Color("#ffc091"),dusk*.8)
+	visual_environment.ambient_light_color = Color("#8b9dbd").lerp(Color("#e2e0d5"),day)
+	# Modest ambient reduction lets the arcades retain shaded depth.
+	visual_environment.ambient_light_energy = lerpf(.29,.54,day) if not low_graphics else lerpf(.36,.63,day)
+	visual_sun.light_color = Color("#fff1de").lerp(Color("#ffc493"),dusk*.74)
+	if cuba_world!=null: cuba_world.update_district_windows(minute)
 	var arc := clampf((minute-360.0)/780.0,0.0,1.0)
 	visual_sun.rotation_degrees = Vector3(-maxf(9.0,sin(arc*PI)*67.0),lerpf(-105.0,105.0,arc),0.0)
-	visual_sun.light_energy = day*1.15+dusk*.16
+	visual_sun.light_energy = day*1.20+dusk*.16
 	visual_sun.visible = not indoors and visual_sun.light_energy>.025
 	visual_sun.shadow_enabled = not low_graphics and not indoors and day>.22
 	if indoors:
