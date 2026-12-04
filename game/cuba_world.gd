@@ -3233,6 +3233,10 @@ func _district_round_band(p: Vector3,mat: StandardMaterial3D) -> void:
 		monte_columns[key] = {"origin":origin,"material":mat,"transforms":[]}
 	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.356,.94,.356)),p+Vector3.UP*.80-origin))
 
+func _district_estimated_calzada_height(id: String) -> float:
+	var bucket := posmod(("calzada-levels:"+id).hash(),100)
+	return 4.05 if bucket<7 else (7.35 if bucket<58 else (10.55 if bucket<96 else 13.75))
+
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array) -> bool:
 	var id := String(fp.id)
 	var poly: PackedVector2Array = fp.poly
@@ -3250,8 +3254,7 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 	# Keep measured heights/levels; estimated Calzada buildings follow its
 	# historic 2–3 floor rhythm, including tall ground-floor arcades.
 	if not main.is_empty() and height_source=="estimated":
-		var level_bucket := posmod(("calzada-levels:"+id).hash(),100)
-		h = 4.05 if level_bucket<7 else (7.35 if level_bucket<58 else (10.55 if level_bucket<96 else 13.75))
+		h = _district_estimated_calzada_height(id)
 	var lower := poly
 	var upper := poly
 	var depth := 0.0
@@ -3259,10 +3262,15 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 	var covered := false
 	if not main.is_empty():
 		var front_length := Vector3(main.a).distance_to(Vector3(main.b))
+		var safe_open := PackedVector2Array()
+		var safe_open_depth := 0.0
 		if front_length>=2.8 and h>=2.8:
 			for candidate_depth in [2.75,2.35,1.95,1.65,1.40]:
 				var candidate := _district_cut(poly,main,float(candidate_depth))
 				if candidate.is_empty(): continue
+				if safe_open.is_empty():
+					safe_open = candidate
+					safe_open_depth = float(candidate_depth)
 				var feasible := true
 				if style in ["special","columns"]:
 					var t := (Vector3(main.b)-Vector3(main.a)).normalized()
@@ -3272,13 +3280,19 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 					for j in range(count+1):
 						var p := Vector3(main.a)+t*(.55+(front_length-1.1)*float(j)/float(count))-n*.43
 						if _district_inside(poly,p,t,n,.32,.32): supports += 1
-					feasible = supports>=1
+					feasible = supports>=2 or (supports==1 and front_length<4.0)
+				feasible = feasible and float(supports)/float(count+1)>=.67
 				if not feasible: continue
 				lower = candidate
 				depth = float(candidate_depth)
 				break
+		if depth==0.0 and not safe_open.is_empty():
+			# Prefer an open portal over an unbuildable covered arcade.
+			lower = safe_open
+			depth = safe_open_depth
+			style = "open"
 		if depth==0.0:
-			# Narrow/concave parcels retain their true, solid outline. No fake blocks.
+			# Only an impossible setback retains the actual solid outline.
 			style = "direct"
 		elif style in ["special","columns"]:
 			covered = true
@@ -3458,7 +3472,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
 		var ordinary := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","detached","semidetached_house","commercial","retail"]
 		if ordinary and not _district_home_reserved(poly,district_home_points):
-			var district_faces: Array = _street_facing_walls(poly)
+			var district_faces: Array = faces if not faces.is_empty() else _street_facing_walls(poly)
 			if not monte_front.is_empty():
 				var already_found := false
 				for face in district_faces:
@@ -3478,6 +3492,10 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 					district_faces.append(fallback)
 			if _district_build(fp,tile,h,height_source,district_faces):
 				continue
+		# Ordinary mapped shops retain their signs and service logic, but
+		# unknown heights on the main avenue follow the same rhythm.
+		if not market and not preserve_home and edit.is_empty() and not _district_home_reserved(poly,district_home_points) and not real_facades.selected.has(String(fp.id)) and height_source=="estimated" and not front.is_empty() and _district_calzada(front.road) and residential_kind in ["yes","house","residential","apartments","terrace","commercial","retail"]:
+			h = _district_estimated_calzada_height(String(fp.id))
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
 		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
