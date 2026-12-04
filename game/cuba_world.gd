@@ -69,6 +69,7 @@ var home_edge: Dictionary = {}
 var food_factory: Dictionary = {}
 var commerce_sites: Array = []
 var integrated_shops: Dictionary = {}
+var photo_home_plan: Dictionary = {}
 var garage_home_site: Dictionary = {}
 var parts_sites: Array = []
 # Walkable portal centre lines and frontage destinations for Monte life.
@@ -1570,6 +1571,17 @@ func _make_frontages() -> void:
 	home_gps_status = "Vivienda personalizada retirada · Monte en reconstrucción"
 	_prepare_geographic_places()
 	real_facades.bind_geographic_places()
+	# One authoritative photo-based frontage for rendering, entry and spawn.
+	photo_home_plan = _photo_home_target(_photo_reference_pin())
+	if not photo_home_plan.is_empty():
+		var selected_front: Dictionary = photo_home_plan.front
+		var selected_door: Vector3 = photo_home_plan.door
+		var selected_normal: Vector3 = selected_front.normal
+		home_edge = selected_front.road
+		home_spawn = selected_door+selected_normal*1.1+Vector3.UP*.96
+		print("MyCity V10 fachada vivienda seleccionada: OSM ",photo_home_plan.id)
+	else:
+		push_warning("MyCity V10: fachada fotográfica no localizada; no se crea una vivienda ficticia.")
 	# Unmatched geographic POIs remain unrendered rather than inventing a building.
 	# All fictional gameplay premises now rent a room in a mapped footprint.
 	_plan_integrated_shops()
@@ -1655,9 +1667,28 @@ func _monte_infill(lot: Dictionary,index: int) -> void:
 # The original GPS fixes the frontage. Link an existing residential
 # threshold only; do not reserve a lot, create a facade or move a wall.
 func _link_original_house() -> void:
-	var pin := geography.project(23.1223007,-82.3668138)
-	var saved := _private_home_pin()
-	if saved.has("point") and pin.distance_to(saved.point)<1.5: pin = saved.point
+	var pin := _photo_reference_pin()
+	# The photo facade explicitly registers its own residential threshold.
+	if not photo_home_plan.is_empty():
+		var expected: Vector3 = photo_home_plan.door
+		var photo_edge: Dictionary = photo_home_plan.front.road
+		var best_entry: Dictionary = {}
+		var closest := 1.5
+		for entry in npc_doorways:
+			if String(entry.kind)!="home" or not bool(entry.get("photo_home",false)): continue
+			var distance := expected.distance_to(Vector3(entry.threshold))
+			if distance<closest:
+				closest = distance
+				best_entry = entry
+		if not best_entry.is_empty():
+			var entrance: Vector3 = best_entry.threshold
+			var normal: Vector3 = best_entry.normal
+			var road_at := Geometry3D.get_closest_point_to_segment(entrance,photo_edge.a,photo_edge.b)
+			garage_home_site = {"id":"original_home","name":"Mi casa","building_id":photo_home_plan.id,"center":entrance-normal*2.0,"door":entrance,"basis":Basis(Vector3.UP,atan2(normal.x,normal.z)),"road":road_at,"edge":photo_edge,"door_width":float(best_entry.width)}
+			home_gps_status = "Mi casa: fachada fotográfica OSM "+String(photo_home_plan.id)
+			print(home_gps_status)
+			return
+		push_warning("MyCity: no se encontró la puerta de la fachada seleccionada; usando búsqueda anterior.")
 	var edge := _nearest_monte_street(pin,Vector3(sin(deg_to_rad(34.0)),0,-cos(deg_to_rad(34.0))))
 	if edge.is_empty(): edge = _nearest_street(pin)
 	# _nearest_monte_street returns a road dictionary; reject missing road.
@@ -1826,7 +1857,7 @@ func _plan_integrated_shops() -> void:
 	if not home_edge.is_empty():
 		reachable = _reachable_food_nodes(String(home_edge.a_id))
 		return_reachable = _reachable_food_nodes(String(home_edge.a_id),true)
-	var photo := _photo_home_target(home_pin)
+	var photo := photo_home_plan
 	var neighbors := _photo_neighbor_targets(photo,String(photo.get("id","")))
 	var candidates: Array = []
 	for fp in geography.footprints_near(home_spawn,900.0):
@@ -2983,9 +3014,10 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-integrated-commerce-v9",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-natural-storefronts-v10",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	inputs.append(integrated_shops)
+	inputs.append(photo_home_plan)
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
 		if digest.is_empty(): return ""
@@ -4642,14 +4674,14 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 	var palette: Array[Color] = [Color("#d8d3c5"),Color("#b9b5ab"),Color("#82a8c7"),Color("#a4bba5"),Color("#d1b77d"),Color("#c49c91"),Color("#c8c6bc")]
 	var market_pos: Vector3 = geography.project(23.1234716,-82.3659728)
 	var market_poly_id := ""
-	var home_pin := geography.project(23.1223007,-82.3668138)
+	var home_pin := _photo_reference_pin()
 	var district_home_points: Array = [home_pin]
 	for saved in [_private_home_pin(),_saved_home_anchor()]:
 		if saved.has("point"): district_home_points.append(saved.point)
 	var corrected := _corrected_alborada_pair(home_pin)
 	var house_id := String(corrected.get("home",{}).get("id",""))
 	var alborada_poly_id := String(corrected.get("shop",{}).get("id",""))
-	var photo_target := _photo_home_target(home_pin)
+	var photo_target := photo_home_plan
 	if not photo_target.is_empty(): house_id = String(photo_target.id)
 	var photo_neighbors := _photo_neighbor_targets(photo_target,house_id)
 	for neighbor_id in photo_neighbors:
@@ -4784,7 +4816,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		elif not photo_neighbor.is_empty(): portal_ceiling = 4.35
 		var lower := poly
 		var extra: Array = []
-		if not front.is_empty() and (photo_special or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
+		if not front.is_empty() and (not photo_home or portal_depth>0.0) and (photo_special or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
 			var clipped := _arcade_cut(poly,front,portal_depth) if photo_special else (_clip_inward(poly,front,portal_depth) if preserve_home or avenue_faces.is_empty() else _arcade_cut(poly,front,portal_depth))
 			# Narrow historic lots can still support a shallower walkable arcade.
 			if monte and not preserve_home and not avenue_faces.is_empty() and clipped.is_empty():
@@ -4797,7 +4829,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if clipped.size()>=3 and not Geometry2D.triangulate_polygon(clipped).is_empty():
 				lower = clipped
 				portal = true
-		if photo_special and not portal:
+		if photo_special and not portal and (not photo_home or portal_depth>0.0):
 			for candidate_depth in [2.25,1.95,1.65]:
 				var candidate := _arcade_cut(poly,front,float(candidate_depth))
 				if candidate.is_empty(): continue
@@ -4849,8 +4881,9 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if local_dressing and h>=3.0 and h<=15.0 and posmod(String(fp.id).hash(),5)==0:
 			_havana_roof_cistern(poly,center,h)
 		if not front.is_empty():
-			if photo_home and portal:
-				_photo_home_front(front,h,portal_ceiling,portal_depth,lower,home_pin)
+			if photo_home:
+				_photo_home_front(front,h,minf(portal_ceiling,h-.26),portal_depth if portal else 0.0,lower,Vector3(photo_target.door))
+				print("MyCity V10 fachada fotográfica dibujada: OSM ",fp.id," | portal ",portal)
 			elif not photo_neighbor.is_empty():
 				_photo_neighbor_front(front,h,portal_ceiling,portal_depth,lower,portal,int(photo_neighbor.kind))
 			else:
@@ -4894,7 +4927,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if geography.normalized(name_value).contains("alborada"): name_value = ""
 			if String(fp.id)==house_id:
 				var gate := _landmark_bay(front,portal,portal_depth,lower,home_pin)
-				if not gate.is_empty() and not (photo_home and portal): _residential_gate(gate.p,front.normal,float(gate.width))
+				if not gate.is_empty() and not photo_home: _residential_gate(gate.p,front.normal,float(gate.width))
 			if String(fp.id)==alborada_poly_id:
 				var shop := _landmark_bay(front,portal,portal_depth,lower,front.mid)
 				if not shop.is_empty():
@@ -6362,7 +6395,7 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	var iron := _mat("photo_home_iron",Color("#303633"))
 	var white := _mat("photo_home_gate",Color("#aeb1a4"))
 	var exposed := _mat("photo_home_exposed",Color("#6d6558"))
-	var gate := _landmark_bay(front,true,depth,lower,pin)
+	var gate := _landmark_bay(front,depth>0.0,depth,lower,pin)
 	var gate_x := 0.0
 	if not gate.is_empty(): gate_x = (Vector3(gate.p)-mid).dot(right)
 	var rng := RandomNumberGenerator.new()
@@ -6370,7 +6403,7 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	# Tall round columns: grey/rose at the left; ochre at the shop.
 	# Both endpoints stay inside the original facade span.
 	var columns := maxi(2,count+1)
-	for i in range(columns):
+	for i in range(columns if depth>0.0 else 0):
 		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
 		var p := mid+right*x-n*.36
 		var material := yellow if x>gate_x else gray
@@ -6393,11 +6426,12 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	# Recessed wall: blue residential bay and yellow grilled shop bay.
 	for i in range(count):
 		var x := -length*.5+(float(i)+.5)*step
-		var q := mid+right*x-n*(depth-.07)
+		var q := mid+right*x+n*(-depth+.07 if depth>0.0 else .045)
 		if not _wall_has_opening(lower,q,n): continue
 		var w := minf(step*.58,1.5)
-		_register_npc_door(q+n*.04,n,"home",w)
 		var is_gate := absf(x-gate_x)<step*.48
+		_register_npc_door(q+n*.04,n,"home",w)
+		if is_gate and w>=.72: npc_doorways[-1]["photo_home"] = true
 		var is_shop := x>gate_x+step*.48 and x<gate_x+step*1.55
 		var paint := yellow if is_shop else (blue if is_gate else gray)
 		_cube(q+n*.011+Vector3.UP*1.76,Vector3(step-.055,3.55,.035),paint,angle)
@@ -6442,7 +6476,7 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 	# Heavy layered entablature, rounded upper opening corners.
 	for band in [[ceiling-.06,.18,.32],[ceiling+.10,.16,.38],[ceiling+.29,.20,.27],[ceiling+.51,.17,.44],[ceiling+.67,.14,.26]]:
 		_cube(mid-n*.07+Vector3.UP*float(band[0]),Vector3(length,float(band[1]),float(band[2])),gray if float(band[0])<ceiling+.3 else stone,angle)
-	for i in range(columns-1):
+	for i in range(columns-1 if depth>0.0 else 0):
 		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
 		var next_x := lerpf(-length*.5+.32,length*.5-.32,float(i+1)/float(columns-1))
 		var arch_center := mid+right*(x+next_x)*.5-n*.09
@@ -6486,6 +6520,12 @@ func _photo_home_shaft(p: Vector3,bottom: float,top: float,width: float,mat: Sta
 # Choose the photo building using the same threshold scoring as the
 # arrival entrance, not just the distance to an arbitrary facade edge.
 
+func _photo_reference_pin() -> Vector3:
+	var pin := geography.project(23.1223007,-82.3668138)
+	var saved := _private_home_pin()
+	if saved.has("point") and pin.distance_to(Vector3(saved.point))<1.5: pin = saved.point
+	return pin
+
 func _photo_home_target(pin: Vector3) -> Dictionary:
 	var edge := _nearest_monte_street(pin,Vector3(sin(deg_to_rad(34.0)),0,-cos(deg_to_rad(34.0))))
 	if edge.is_empty(): edge = _nearest_street(pin)
@@ -6522,16 +6562,18 @@ func _photo_home_target(pin: Vector3) -> Dictionary:
 			if not lower.is_empty():
 				depth = d
 				break
-		if depth<=0.0: continue
+		if depth<=0.0:
+			# A shallow parcel still receives the photo facade, without inventing a portal.
+			lower = poly
 		for i in range(count):
-			var q := a.lerp(b,(float(i)+.5)/float(count))-n*(depth-.07)
+			var q := a.lerp(b,(float(i)+.5)/float(count))+n*(-depth+.07 if depth>0.0 else .045)
 			if not _wall_has_opening(lower,q,n): continue
 			var door := q+n*.04
 			if (door-road).dot(toward)<0.0: continue
 			var along := absf((door-pin).dot(axis))
 			var across := absf((door-pin).dot(toward))
 			if along>6.0 or across>14.0: continue
-			var score := along*3.0+across
+			var score := along*3.0+across+(1.2 if depth<=0.0 else 0.0)
 			if score<best:
 				best = score
 				chosen = {"id":String(fp.id),"front":front,"depth":depth,"door":door}
