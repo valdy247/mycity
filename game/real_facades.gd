@@ -10,14 +10,15 @@ const MeshBatch = preload("res://facade_mesh_batch.gd")
 const MonteBlock = preload("res://monte_pila_matadero_facades.gd")
 var monte_block := MonteBlock.new()
 const SCHOOLS := ["van_troi","pedagogica"]
-const NAMES := {"pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas","cuarta":"4ta Estación PNR Infanta","van_troi":"Escuela Primaria Nguyen Van Troi","pedagogica":"Escuela Pedagógica Fulgencio Oroz Gómez"}
+const NAMES := {"mimbre":"Casa del Mimbre","pilar":"Iglesia del Pilar","abel":"Policlínico Abel Santamaría","cristina":"Estación Cristina · Museo del Ferrocarril","dependiente":"Hospital La Dependiente","tejas":"Torres de Tejas","cafe_tejas":"Cafetería Esquina de Tejas","cuarta":"4ta Estación PNR Infanta","van_troi":"Escuela Primaria Nguyen Van Troi","pedagogica":"Escuela Pedagógica Fulgencio Oroz Gómez"}
 
 static func profile(id: String,label: String,kind: String) -> String:
-	if MonteBlock.is_enabled(id) and not MonteBlock.uses_legacy(id): return "monte_pila_matadero"
+	if OS.get_cmdline_user_args().has("--monte-pila-pilot") and MonteBlock.is_enabled(id) and not MonteBlock.uses_legacy(id): return "monte_pila_matadero"
 	if id in OppositeTejas.IDS: return "opposite_tejas"
 	if id=="362658318": return "cuarta"
 	if id=="1408396834" or label.contains("nguyen van troi"): return "van_troi"
 	if id=="413030705" or label.contains("fulgencio oroz"): return "pedagogica"
+	if label.contains("casa mimbre") or label.contains("casa del mimbre") or label.contains("casa de mimbre"): return "mimbre"
 	if id=="437450994" or label.contains("iglesia del pilar") or label.contains("senora del pilar"): return "pilar"
 	if id=="194910494" or label.contains("museo del ferrocarril") or label.contains("estacion cristina"): return "cristina"
 	if id=="290017021" or label.contains("la dependiente"): return "dependiente"
@@ -84,7 +85,23 @@ func prepare(world) -> void:
 			push_warning("Abel Santamaría: GPS sin huella inequívoca; no se sustituye un edificio vecino.")
 	_prepare_schools(candidates)
 	for key in NAMES:
-		if not candidates.has(key): push_warning("Fachada real pendiente: "+String(NAMES[key])+" (sin huella identificada en OSM local)")
+		if key!="mimbre" and not candidates.has(key): push_warning("Fachada real pendiente: "+String(NAMES[key])+" (sin huella identificada en OSM local)")
+
+# Use the same verified local geographic association that already places
+# the Casa Mimbre sign. Do not select an unrelated neighbouring footprint.
+func bind_geographic_places() -> void:
+	if selected.values().has("mimbre"): return
+	var matches: Array[String] = []
+	for id in city.geographic_by_building:
+		if selected.has(String(id)): continue
+		for place in city.geographic_by_building[id]:
+			if profile("",city.geography.normalized(String(place.name)),String(place.kind))!="mimbre": continue
+			if not matches.has(String(id)): matches.append(String(id))
+	if matches.size()==1:
+		selected[matches[0]] = "mimbre"
+		print("Casa Mimbre: huella asociada al comercio existente ",matches[0])
+	else:
+		push_warning("Casa Mimbre: identificación no inequívoca; se conserva el mapa existente.")
 
 func reserved(poly: PackedVector2Array) -> bool:
 	if city==null: return false
@@ -346,6 +363,16 @@ func _box(p: Vector3,n: Vector3,w: float,h: float,depth: float,material: Standar
 func _front(fp: Dictionary,key: String) -> Dictionary:
 	var poly: PackedVector2Array = fp.poly
 	var fallback: Dictionary = city._front_edge(poly)
+	if key=="mimbre":
+		var best: Dictionary = {}
+		var longest_front := 0.0
+		for face in city._street_facing_walls(poly):
+			if not city._district_calzada(face.road): continue
+			var length := Vector3(face.a).distance_to(Vector3(face.b))
+			if length>longest_front:
+				longest_front = length
+				best = face
+		if not best.is_empty(): return best
 	var wanted := "estevez" if key=="pilar" else ("monte" if key=="abel" else ("cristina" if key=="cristina" else ""))
 	if key in SCHOOLS: wanted = "amenidad" if key=="van_troi" else "san joaquin"
 	if key=="cuarta":
@@ -989,6 +1016,9 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 		"cuarta":
 			h = 9.2
 			material = _mat("cuarta_pale","#a9d0df")
+		"mimbre":
+			h = 8.05
+			material = _mat("mimbre_cement","#b2aea1")
 		"cafe_tejas":
 			h = 9.4
 			material = _mat("cafe_tejas_cream","#d1cbbb")
@@ -1006,6 +1036,8 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 		if not _tejas_cafe(fp,face,tile,h,plan): return false
 		poly = plan.poly
 		if not plan.faces.is_empty(): face = plan.faces[0]
+	elif key=="mimbre":
+		if not _mimbre(fp,face,tile,h): return false
 	else:
 		if not _standard_landmark(fp,face,tile,h,material,key): return false
 	var name_value := String(NAMES[key])
@@ -1017,7 +1049,7 @@ func build(fp: Dictionary,tile: Vector2i) -> bool:
 		var entrance_plan := _cuarta_plan(fp,face)
 		var candidate := mid+n*(float(entrance_plan.stair)+.75)
 		if city._street_clear(candidate,.25): at = candidate
-	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta","van_troi","pedagogica"] else "landmark"}
+	city.editable_buildings[String(fp.id)] = {"poly":poly,"center":fp.center,"height":h,"name":name_value,"protected":true,"front":face,"height_source":"photo_estimate" if key in ["cafe_tejas","cuarta","van_troi","pedagogica","mimbre"] else "landmark"}
 	city.real_facade_sites.append({"name":name_value,"p":at})
 	for place in city.geographic_by_building.get(String(fp.id),[]): city._geo_mark(place,at)
 	if key=="cuarta": city.incident_services["police"] = at
@@ -1058,3 +1090,127 @@ func _standard_landmark(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float,
 			_roof(poly,fp.center,h,1.35,tile,_mat("hospital_tile","#90725c"))
 		"tejas": _tower(fp,h)
 	return true
+
+func _mimbre(fp: Dictionary,face: Dictionary,tile: Vector2i,h: float) -> bool:
+	var poly: PackedVector2Array = fp.poly
+	var a: Vector3 = face.a
+	var b: Vector3 = face.b
+	var n: Vector3 = face.normal
+	var t := (b-a).normalized()
+	var mid := (a+b)*.5
+	var width := a.distance_to(b)
+	if width<3.0: return false
+	var cement := _mat("mimbre_cement","#b2aea1")
+	var weathered := _mat("mimbre_weathered","#85847b")
+	var blue := _mat("mimbre_frames","#315b80")
+	var glass := _mat("mimbre_glass","#435b70")
+	var dark := _mat("mimbre_dark_glass","#283438")
+	var shutter := _mat("mimbre_shutter","#738581")
+	var grille := _mat("mimbre_grille","#514f49")
+	var ground := 3.85
+	# OSM can split a long street frontage into several polygon edges.
+	# Select all visible street walls, plus aligned pieces of the same front.
+	var faces: Array = [face]
+	for candidate in city._street_facing_walls(poly):
+		if not city._same_wall(candidate,face): faces.append(candidate)
+	for edge_index in range(poly.size()):
+		var ea := Vector3(poly[edge_index].x,0,poly[edge_index].y)
+		var eb := Vector3(poly[(edge_index+1)%poly.size()].x,0,poly[(edge_index+1)%poly.size()].y)
+		if ea.distance_to(eb)<1.25: continue
+		var et := (eb-ea).normalized()
+		var em := (ea+eb)*.5
+		var en := Vector3(-et.z,0,et.x)
+		var probe := em+en*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): en = -en
+		if en.dot(n)<.96 or absf((em-mid).dot(n))>3.2: continue
+		var candidate := {"a":ea,"b":eb,"mid":em,"normal":en}
+		var duplicate := false
+		for existing in faces:
+			if city._same_wall(existing,candidate): duplicate = true
+		if not duplicate: faces.append(candidate)
+	var lower := poly
+	var recessed: Array = []
+	for candidate in faces:
+		var cn: Vector3 = candidate.normal
+		# Only Monte-facing edges get an arcade. Side street walls receive
+		# glazing but no fictional portal wrapping around the block.
+		if cn.dot(n)<.90 and not (candidate.has("road") and city._district_calzada(candidate.road)): continue
+		for d in [2.55,2.2,1.8,1.4]:
+			var cut: PackedVector2Array = city._district_cut(lower,candidate,float(d))
+			if cut.is_empty(): continue
+			lower = cut
+			recessed.append({"face":candidate,"depth":float(d)})
+			break
+	if not recessed.is_empty():
+		if not city._extrude(lower,0.0,ground,cement,tile): return false
+	if not city._extrude(poly,ground if not recessed.is_empty() else 0.0,h,cement,tile): return false
+	for candidate in faces:
+		var depth := 0.0
+		for rec in recessed:
+			if city._same_wall(rec.face,candidate): depth = float(rec.depth)
+		# A collinear segment may already have been clipped by another cut.
+		if depth==0.0:
+			var cm: Vector3 = candidate.mid
+			var cn: Vector3 = candidate.normal
+			var ct := (Vector3(candidate.b)-Vector3(candidate.a)).normalized()
+			var found: Dictionary = city._district_wall_point(lower,cm,ct,cn,.20,0.0)
+			if not found.is_empty():
+				var point: Vector3 = found.p
+				depth = clampf((cm-point).dot(cn)+.045,0.0,3.0)
+		_mimbre_wall(poly,lower,candidate,depth,h,ground,cement,weathered,blue,glass,dark,shutter,grille)
+	return true
+
+
+func _mimbre_wall(poly: PackedVector2Array,lower: PackedVector2Array,face: Dictionary,depth: float,h: float,ground: float,cement: StandardMaterial3D,weathered: StandardMaterial3D,blue: StandardMaterial3D,glass: StandardMaterial3D,dark: StandardMaterial3D,shutter: StandardMaterial3D,grille: StandardMaterial3D) -> void:
+	var a: Vector3 = face.a
+	var b: Vector3 = face.b
+	var n: Vector3 = face.normal
+	var t := (b-a).normalized()
+	var mid := (a+b)*.5
+	var width := a.distance_to(b)
+	if width<1.25: return
+	var covered := depth>=1.0
+	var bays := maxi(1,roundi(width/3.5))
+	var bay := width/float(bays)
+	var upper_height := h-ground-.80
+	for i in range(bays):
+		var p := a+t*(float(i)+.5)*bay
+		var w := bay*.82
+		var q := p+n*.045
+		if city._wall_has_opening(poly,q,n) and city._wall_has_opening(poly,q-t*w*.42,n) and city._wall_has_opening(poly,q+t*w*.42,n):
+			# Full-height blue metal frame, with three tall glass panes.
+			_box(q+Vector3.UP*(ground+.30+upper_height*.5),n,w,upper_height,.11,blue)
+			for j in range(3):
+				var glass_at := q+t*(float(j)-1.0)*w/3.0+n*.065
+				var pane := dark if posmod(i*3+j,5)==0 else glass
+				_box(glass_at+Vector3.UP*(ground+.30+upper_height*.5),n,w/3.0-.09,upper_height-.16,.05,pane)
+				_box(glass_at+n*.035+Vector3.UP*(ground+.30+upper_height*.32),n,w/3.0-.09,.045,.05,blue)
+			_box(p+t*bay*.46+n*.09+Vector3.UP*(ground+upper_height*.5+.30),n,.18,upper_height+.35,.21,cement)
+		var wall: Dictionary = city._district_wall_point(lower,p,t,n,w*.40,-depth)
+		if not wall.is_empty():
+			var back: Vector3 = wall.p
+			_box(back+Vector3.UP*1.90,n,w,3.12,.08,dark)
+			_box(back+n*.055+Vector3.UP*.63,n,w*.92,1.12,.055,shutter)
+			for j in range(3):
+				_box(back+t*(float(j)-1.0)*w*.30+n*.085+Vector3.UP*1.83,n,.065,2.98,.065,grille)
+			_box(back+n*.09+Vector3.UP*2.18,n,w*.96,.07,.07,grille)
+			if i%3==1: city._register_npc_door(back+n*.08,n,"shop",minf(w*.40,1.4))
+	for i in range(bays+1):
+		var p := a+t*clampf(float(i)*bay,.36,width-.36)-n*.40
+		if not covered or not city._district_inside(poly,p,t,n,.27,.27): continue
+		city._monte_column(p,ground,cement,atan2(n.x,n.z))
+		_box(p+Vector3.UP*.15,n,.50,.30,.50,weathered)
+		_box(p+Vector3.UP*(ground-.12),n,.52,.24,.52,cement)
+		if i%2==0: _box(p+n*.18+Vector3.UP*.90,n,.11,.55,.025,weathered)
+	for y in [ground+.06,h-.18]:
+		_box(mid+n*.075+Vector3.UP*float(y),n,width-.08,.28,.23,cement)
+		_box(mid+n*.19+Vector3.UP*(float(y)-.12),n,width-.08,.075,.10,weathered)
+	if covered:
+		var strip: PackedVector2Array = city.street_geometry.rect(a-n*depth*.5,b-n*depth*.5,depth-.06)
+		for piece in Geometry2D.intersect_polygons(strip,poly):
+			city._draw_street_polygon(piece,.072,cement,"mimbre_portal")
+		for i in range(bays):
+			var p := a+t*(float(i)+.5)*bay-n*depth*.52
+			if not city._district_inside(poly,p,t,n,.25,.25): continue
+			city.monte_walkways.append({"a":p-t*bay*.25,"b":p+t*bay*.25,"door":p-n*depth*.43,"kind":"shop"})
+

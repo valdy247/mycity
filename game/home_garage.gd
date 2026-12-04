@@ -65,8 +65,8 @@ var world
 var business
 var state: Dictionary
 var interior: Node3D
-# Optional desktop benchmark: only the protagonist's rented interior.
-var house_ultra := OS.get_cmdline_user_args().has("--house-ultra")
+# Latest photo-based rented interior; retain an explicit low-cost opt-out.
+var house_ultra := not OS.get_cmdline_user_args().has("--no-house-ultra")
 var ultra_maps: Dictionary = {}
 var ultra_materials: Dictionary = {}
 var ultra_cushions: Dictionary = {}
@@ -196,7 +196,10 @@ var rider: Node3D
 var waypoint_point := Vector3.ZERO
 var waypoint_label := ""
 var waypoint_active := false
-var inside := false
+var inside := false:
+	set(value):
+		inside = value
+		_sync_interior_visibility()
 var previous_first := true
 var riding := false
 var market_buyer: Node3D
@@ -707,6 +710,12 @@ func _solid(root: Node3D,p: Vector3,size: Vector3,color: Color,layer: int = 1) -
 	body.add_child(col)
 	return body
 
+func _sync_interior_visibility() -> void:
+	if not is_instance_valid(interior): return
+	interior.visible = inside
+	# Remove the elevated room's collision objects while outdoors too.
+	interior.set_deferred("process_mode",Node.PROCESS_MODE_INHERIT if inside else Node.PROCESS_MODE_DISABLED)
+
 func _build_interior() -> void:
 	interior = Node3D.new()
 	add_child(interior)
@@ -782,10 +791,11 @@ func _build_interior() -> void:
 		_build_rental_bathroom()
 		if house_ultra:
 			_ultra_house_details()
-			print("MyCity: HOUSE ULTRA visual benchmark enabled (Compatibility)")
-	if game.adaptation_mode and OS.get_cmdline_user_args().has("--house-ultra-plus"):
+			preload("res://house_ultra_plus.gd").install(self)
+	if game.adaptation_mode and not house_ultra and OS.get_cmdline_user_args().has("--house-ultra-plus"):
 		preload("res://house_ultra_plus.gd").install(self)
 	_refresh_preview()
+	_sync_interior_visibility()
 
 # The city and interior are separate rooms; the door remains a logical
 # threshold. Opening the visible leaf never removes the room collision.
@@ -1051,10 +1061,10 @@ func _build_rental_fridge() -> void:
 	# appliance faces into the room and is present before any story starts.
 	rental_fridge = _rental_root(interior,RENTAL_FRIDGE_LOCAL,PI*.5)
 	rental_fridge.name = "RefrigeradorCocina"
-	var ivory := Color("#e8e9e5")
-	var shell := Color("#c3cbc7")
+	var ivory := Color("#e8e5dc")
+	var shell := Color("#d1d0c8")
 	var lining := Color("#e1e7e3")
-	var edge := Color("#8c9894")
+	var edge := Color("#777b74")
 	var body := StaticBody3D.new()
 	home_food_fridge_body = body
 	rental_fridge.add_child(body)
@@ -1081,11 +1091,71 @@ func _build_rental_fridge() -> void:
 		var height := .57 if top else 1.14
 		_rental_part(hinge,Vector3(.412,height*.5,0),Vector3(.815,height,.08),edge)
 		_rental_part(hinge,Vector3(.412,height*.5,.037),Vector3(.79,height-.018,.062),ivory)
-		_rental_part(hinge,Vector3(.70,height*.72,.085),Vector3(.045,.22,.058),Color("#626b68"))
+		# Recessed horizontal grip and ivory trim, instead of protruding handles.
+		var grip_y := .032 if top else height-.032
+		_rental_part(hinge,Vector3(.412,grip_y,.070),Vector3(.785,.049,.025),Color("#c9c5b8"))
+		_rental_part(hinge,Vector3(.412,.013 if top else height-.013,.083),Vector3(.76,.013,.012),Color("#555950"))
+		_fridge_photo_decoration(hinge,height,top)
 		rental_fridge_doors[key] = hinge
 		_register_storage_door(hinge,Vector3(.412,height*.5,.05),Vector3(.82,height,.13),"congelador" if top else "refrigerador")
 	_build_home_food_fridge()
 	print("MyCity: refrigerador de cocina creado en ",rental_fridge.global_position)
+
+# Flat vector decals keep the appliance inexpensive and stay attached to
+# the animated doors. The artwork is drawn locally from the photo reference.
+func _fridge_decal(parent: Node3D,svg: String,at: Vector3,size: Vector2) -> void:
+	var img := Image.new()
+	if img.load_svg_from_string(svg)!=OK: return
+	img.generate_mipmaps()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = .84
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var quad := QuadMesh.new()
+	quad.size = size
+	var decal := MeshInstance3D.new()
+	decal.mesh = quad
+	decal.material_override = mat
+	decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(decal)
+	decal.position = at
+
+func _fridge_lettering(parent: Node3D,words: String,at: Vector3,pixels: float,paint: Color,outline: int = 0) -> void:
+	var label := Label3D.new()
+	label.text = words
+	label.font_size = 64
+	label.pixel_size = pixels
+	label.modulate = paint
+	label.outline_size = outline
+	label.outline_modulate = Color("#31251b")
+	label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	label.no_depth_test = false
+	label.shaded = true
+	parent.add_child(label)
+	label.position = at
+
+func _fridge_photo_decoration(hinge: Node3D,h: float,top: bool) -> void:
+	if top:
+		var artwork := """<svg xmlns="http://www.w3.org/2000/svg" width="800" height="570" viewBox="0 0 800 570">
+<circle cx="401" cy="270" r="135" fill="#b42d28" stroke="#9d7a42" stroke-width="4"/>
+<g fill="#302b22"><circle cx="400" cy="74" r="13"/><path d="M390 89 Q407 83 415 101 L423 146 L412 174 L412 196 L400 196 L398 154 L391 195 L379 195 L381 142 L373 115 L353 139 L345 131 L372 95 Z"/><path d="M409 102 L435 125 L448 95 L455 99 L442 143 L414 127 Z"/><path d="M440 178 L461 83 L466 84 L446 179 Z"/><circle cx="464" cy="83" r="7"/></g>
+<g transform="translate(93 125) rotate(-24)"><path d="M-34-24 Q-39-49-9-49 L9-49 Q39-49 34-24 L30 34 Q0 44-30 34 Z" fill="#64412b" stroke="#3c2c21" stroke-width="4"/><path d="M-25-20 Q-31-39 0-39 Q31-39 25-20 L23 28 Q0 35-23 28 Z" fill="#e2b579"/><circle cx="-9" cy="0" r="4" fill="#342820"/><circle cx="10" cy="0" r="4" fill="#342820"/><path d="M-6 12 Q0 20 7 12" fill="none" stroke="#6f402b" stroke-width="3"/><circle cx="-17" cy="9" r="5" fill="#d98269"/><circle cx="18" cy="9" r="5" fill="#d98269"/></g>
+<g transform="translate(688 83) rotate(12)"><path d="M-32-23 Q-34-45 0-45 Q34-45 32-23 L28 33 Q0 40-28 33 Z" fill="#5f402a" stroke="#3b2d20" stroke-width="4"/><path d="M-23-21 Q-26-35 0-35 Q26-35 23-21 L21 25 Q0 31-21 25 Z" fill="#ddb27a"/><g fill="#493322"><circle cx="-10" cy="-18" r="4"/><circle cx="12" cy="-8" r="4"/><circle cx="-8" cy="4" r="4"/><circle cx="8" cy="16" r="4"/></g></g>
+<g transform="translate(682 243) rotate(12)"><path d="M0 0 Q-61-74-62-17 Q-52 18-7 22 Q-47 17-45 49 Q-28 74 0 26 Q28 74 45 49 Q47 17 7 22 Q52 18 62-17 Q61-74 0 0" fill="#779654" stroke="#4b6d45" stroke-width="4"/><path d="M0 6 Q-45-45-41-12 Q-38 8-4 17 Q-32 24-29 42 Q-16 54 0 24 Q16 54 29 42 Q32 24 4 17 Q38 8 41-12 Q45-45 0 6" fill="#38a5b1"/><ellipse cx="0" cy="12" rx="5" ry="28" fill="#3e5140"/><path d="M-3-11 L-15-31 M3-11 L15-31" stroke="#465b3c" stroke-width="3" fill="none"/><g fill="#dce0a7"><circle cx="-49" cy="-15" r="4"/><circle cx="49" cy="-15" r="4"/><circle cx="-32" cy="48" r="4"/><circle cx="32" cy="48" r="4"/></g></g>
+<g transform="translate(690 420) rotate(-13)"><path d="M-27-20 Q-29-35 0-35 Q29-35 27-20 L24 28 Q0 35-24 28 Z" fill="#69472e" stroke="#3f3023" stroke-width="3"/><path d="M-20-19 Q-22-27 0-27 Q22-27 20-19 L18 22 Q0 27-18 22 Z" fill="#e9bd80"/><circle cx="-7" cy="0" r="3" fill="#342820"/><circle cx="8" cy="0" r="3" fill="#342820"/><path d="M-5 10 Q0 16 6 10" fill="none" stroke="#75442c" stroke-width="3"/><g fill="#3892ad"><circle cx="24" cy="-26" r="8"/><circle cx="14" cy="-20" r="8"/><circle cx="28" cy="-15" r="8"/></g><circle cx="23" cy="-21" r="4" fill="#e2c45d"/></g>
+</svg>"""
+		_fridge_decal(hinge,artwork,Vector3(.412,h*.5,.071),Vector2(.79,h))
+		_fridge_lettering(hinge,"Havana",Vector3(.412,.335,.075),.00172,Color("#fff0d0"),9)
+		_fridge_lettering(hinge,"Club",Vector3(.412,.239,.075),.00176,Color("#fff0d0"),9)
+		_fridge_lettering(hinge,"EL RON DE CUBA",Vector3(.412,.102,.075),.00054,Color("#332d25"))
+		_fridge_lettering(hinge,"Haier",Vector3(.412,.035,.089),.00044,Color("#3c3b35"))
+	else:
+		var artwork := """<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1140" viewBox="0 0 800 1140">
+<g transform="translate(395 211) rotate(-3)"><rect x="-74" y="-76" width="148" height="152" rx="5" fill="#b7b0a5"/><rect x="-69" y="-71" width="138" height="142" rx="4" fill="#ede5d6" stroke="#bdb4a4" stroke-width="2"/><path d="M-39-29 L-46-43-28-44-27-59-11-49 1-63 13-49 30-55 31-40 47-36 38-20 45-8 31 0-33 0 Z" fill="#e4b85d" stroke="#74563b" stroke-width="3"/><ellipse cx="0" cy="-10" rx="34" ry="31" fill="#f4c58e" stroke="#795b41" stroke-width="2"/><circle cx="-13" cy="-12" r="4" fill="#342920"/><circle cx="13" cy="-12" r="4" fill="#342920"/><circle cx="-22" cy="0" r="6" fill="#d68a72"/><circle cx="22" cy="0" r="6" fill="#d68a72"/><path d="M-7 5 Q0 14 7 5" fill="none" stroke="#71452c" stroke-width="3"/><path d="M-25 21 Q0 13 25 21 L36 59-36 59 Z" fill="#eee9db" stroke="#51473b" stroke-width="2"/><path d="M-8 29 Q-17 18-19 29 Q-18 37 0 46 Q18 37 19 29 Q17 18 8 29 L0 32 Z" fill="#b94540" transform="scale(.55) translate(0 22)"/></g>
+<g transform="translate(694 80)"><rect x="-35" y="-22" width="70" height="44" rx="2" fill="#438ea8" stroke="#3b7184" stroke-width="2"/><path d="M0 15 Q-15 6-17-9 Q-3-9 0 15 M0 15 Q14 0 21 5 Q15 18 0 15" fill="#8da458"/><g fill="#f3e8cd"><circle cx="5" cy="-13" r="8"/><circle cx="17" cy="-7" r="8"/><circle cx="13" cy="5" r="8"/><circle cx="-3" cy="4" r="8"/><circle cx="-6" cy="-7" r="8"/></g><circle cx="5" cy="-4" r="6" fill="#dfb33d"/></g>
+</svg>"""
+		_fridge_decal(hinge,artwork,Vector3(.412,h*.5,.071),Vector2(.79,h))
 
 func _register_storage_door(hinge: Node3D,center: Vector3,size: Vector3,label_text: String) -> void:
 	rental_storage_doors.append({"hinge":hinge,"center":center,"size":size,"label":label_text,"tween":null})

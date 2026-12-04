@@ -26,6 +26,7 @@ func _run() -> void:
 	game.add_child(game.player)
 	game.player.position = Vector3(-3,111,1)
 	var home := Home.new()
+	home.house_ultra = false
 	game.add_child(home)
 	home.game = game
 	home.state = {"home_lights":{}}
@@ -88,6 +89,9 @@ func _run() -> void:
 		_check(not entry.daylight_source.visible and not entry.daylight_source.shadow_enabled,"night disables daylight sources")
 	home.update_home_lighting(0.0,false)
 	_check(_shadowed(home).is_empty(),"leaving home releases all shadow maps")
+	home.house_ultra = true
+	_check(is_equal_approx(home.update_home_lighting(1.0,true),.12),"Ultra ambient is retained")
+	_check(is_equal_approx(home.home_windows[1].daylight_source.light_energy,2.25),"Ultra daylight is retained")
 	game.free()
 	print("Home lighting policy: ","PASS" if failures==0 else "FAIL"," | failures=",failures)
 	quit(0 if failures==0 else 1)

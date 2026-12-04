@@ -5,10 +5,14 @@ city_export_tmp.glb
 *.tmp.glb
 exports/
 
-pilar_atares.osm
 pilar_atares.osm.tmp
 *.gd.uid
 
-pilar_atares_v2.osm
 pilar_atares_v2.osm.tmp
 pilar_atares_v2.osm.part
+
+# Godot regenerates these from the embedded Monarca GLB images.
+characters/monarca/*.glb.import
+characters/monarca/*_runtime.png
+characters/monarca/*_runtime.png.import
+*.gdshader.uid

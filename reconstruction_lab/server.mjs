@@ -158,7 +158,7 @@ async function saveExport(labRoot, payload) {
     throw httpError(500, 'The outputs directory must be a real directory inside the lab.');
   }
   const createdAt = new Date().toISOString();
-  const basename = `${name}-${createdAt.replace(/[-:.]/g, '')}-${randomUUID().slice(0, 8)}`;
+  const basename = `${name}-${createdAt.replace(/[-:.]/g, '').toLowerCase()}-${randomUUID().slice(0, 8)}`;
   const glbName = `${basename}.glb`;
   const metadataName = `${basename}.json`;
   const glbPath = path.join(outputReal, glbName);
@@ -228,6 +228,12 @@ export function createLabServer({ labRoot = DEFAULT_LAB_ROOT,
       return await sendFile(request, response, labRoot, name);
     } catch (error) {
       if (response.headersSent) { response.destroy(); return; }
+      // A rejected POST may still advertise unread bytes. Do not reuse that
+      // socket for another request, which would be parsed as its body.
+      if (request.method === 'POST' && !request.complete) {
+        response.setHeader('Connection', 'close');
+        request.resume();
+      }
       const status = error.status ?? 500;
       if (status === 500) console.error('[reconstruction-lab]', error.message);
       jsonResponse(response, status, { ok: false, error: status === 500 ? 'Local server error. See the server log.' : error.message }, request.method === 'HEAD');

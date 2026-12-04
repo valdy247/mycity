@@ -14,7 +14,7 @@ class LegacyService extends Services:
 		return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
 func _initialize() -> void:
-	if not OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/AirportCapture"):
+	if not (OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/AirportCapture") or OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/RecoveryIntegration")):
 		printerr("REFUSED: use isolated AirportCapture")
 		quit(1)
 		return

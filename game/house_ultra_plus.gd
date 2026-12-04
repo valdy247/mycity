@@ -50,13 +50,7 @@ static func install(home) -> void:
 	_sphere(rail,Vector3(-.11,-.205,.028),Vector3(.065,.085,.025),mats["chrome"])
 	_cylinder(rail,Vector3(.11,-.095,.025),.012,.16,mats["wood"])
 	_box(rail,Vector3(.11,-.20,.025),Vector3(.065,.085,.014),mats["wood"])
-	# Fridge logo and a small worn enamel badge, attached to the moving leaf.
-	var doors: Dictionary = home.rental_fridge_doors
-	if doors.has("pollo"):
-		var leaf: Node3D = doors["pollo"]
-		_box(leaf,Vector3(.24,.45,.071),Vector3(.15,.038,.008),mats["chrome"])
-		for i in range(4):
-			_box(leaf,Vector3(.199+float(i)*.025,.45,.077),Vector3(.012,.015,.003),mats["rubber"])
+	# The refrigerator now owns photo-based decals on its animated doors.
 	# Bathroom: rounded porcelain basin with true recessed geometry.
 	var sink: Node3D = home.bath_sink
 	var toilet: Node3D = home.bath_toilet

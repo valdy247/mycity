@@ -12,7 +12,7 @@ class ActiveStory extends Arrival:
 	func active() -> bool: return true
 
 func _initialize() -> void:
-	if not OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/AirportCapture"):
+	if not (OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/AirportCapture") or OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/RecoveryIntegration")):
 		printerr("REFUSED: requires isolated AirportCapture profile")
 		quit(1)
 		return

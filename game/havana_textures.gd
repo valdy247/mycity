@@ -9,7 +9,7 @@ var prepared_surfaces: Dictionary = {}
 # Produce only Image data on the worker; ImageTexture creation stays on
 # the main thread, preserving the original resolution and material quality.
 func prepare_images(with_detail: bool) -> void:
-	for kind in ["plaster","historic_plaster","asphalt","stone","tile","wood","cardboard","brick","tejas_green","tejas_gray"]:
+	for kind in ["courtyard_concrete","plaster","historic_plaster","asphalt","stone","tile","wood","cardboard","brick","tejas_green","tejas_gray"]:
 		prepared_albedo[kind] = _albedo_image(kind)
 		if with_detail: prepared_surfaces[kind] = _surface_images(kind)
 var normal_textures: Dictionary = {}
@@ -54,7 +54,7 @@ func _surface_images(kind: String) -> Array:
 				"plaster":
 					h -= .16*smoothstep(.60,.72,c+s*.20)
 					r = .76+.20*s
-				"asphalt","stone":
+				"asphalt","stone","courtyard_concrete":
 					var seam := 1.0-smoothstep(.008,.028,absf(c-.53))
 					h -= seam*smoothstep(.48,.68,s)*.13
 					r = .87+.10*f
@@ -77,8 +77,24 @@ func _surface_images(kind: String) -> Array:
 	return [height,rough]
 
 func _apply_surface_detail(m: StandardMaterial3D,kind: String) -> void:
+	# Painted plaster is matte, not mottled stone or glossy plastic.
+	if kind=="plaster":
+		m.normal_enabled = false
+		m.normal_texture = null
+		m.roughness_texture = null
+		m.roughness = .96
+		m.metallic = 0.0
+		return
+	# Painted plaster is matte, not mottled stone or glossy plastic.
+	if kind=="plaster":
+		m.normal_enabled = false
+		m.normal_texture = null
+		m.roughness_texture = null
+		m.roughness = .96
+		m.metallic = 0.0
+		return
 	m.normal_enabled = quality>0
-	m.normal_scale = (.24 if quality==2 else .13) if kind in ["historic_plaster","tejas_green","tejas_gray"] else (.58 if quality==2 else .34)
+	m.normal_scale = (.24 if quality==2 else .13) if kind in ["historic_plaster","tejas_green","tejas_gray"] else (.30 if quality==2 else .16)
 	if quality>0:
 		_surface_maps(kind)
 		m.normal_texture = normal_textures[kind] as Texture2D
@@ -130,13 +146,10 @@ func _albedo_image(kind: String) -> Image:
 				var light := .94+.04*f-.12*damp
 				pixel = Color(light,light*.995,light*.98).lerp(Color(.60,.52,.43),exposed*.48)
 			elif kind=="plaster":
-				# Irregular peeling paint and damp patches; neutral tint preserves wall colour.
-				var peeled: float = smoothstep(.60,.72,c+s*.20)
-				var grime: float = smoothstep(.54,.79,s)*.22
-				var exposed: float = smoothstep(.76,.86,c+s*.20)
-				pixel = Color(.96,.95,.92).lerp(Color(.61,.57,.50),peeled)
-				pixel = pixel.lerp(Color(.57,.43,.34),exposed*.7)
-				pixel *= .93+.13*f-grime
+				# Neutral almost-uniform paint. Architectural wear is placed
+				# around openings and at the base, not repeated as camouflage.
+				tone = .97+.025*f-.025*s
+				pixel = Color(tone,tone,tone)
 			elif kind=="asphalt":
 				var seam: float = 1.0-smoothstep(.006,.022,absf(c-.53))
 				var crack: float = seam*smoothstep(.50,.68,s)
@@ -146,8 +159,14 @@ func _albedo_image(kind: String) -> Image:
 			elif kind=="stone":
 				var crack: float = (1.0-smoothstep(.008,.028,absf(c-.51)))*smoothstep(.45,.68,s)
 				var stain: float = smoothstep(.60,.78,s)
-				tone = .88+.12*f-crack*.24-stain*.16
+				tone = .95+.035*f-crack*.05-stain*.035
 				pixel = Color(tone,tone*.99,tone*.96)
+			elif kind=="courtyard_concrete":
+				var crack: float = (1.0-smoothstep(.004,.017,absf(c-.52)))*smoothstep(.40,.66,s)
+				var stain: float = smoothstep(.53,.77,s)
+				var worn: float = smoothstep(.63,.77,c)
+				tone = .80+.12*f+.10*c-crack*.32-stain*.18-worn*.08
+				pixel = Color(tone,tone*.995,tone*.96)
 			elif kind=="tile":
 				var xx: int = posmod(x,64)
 				var yy: int = posmod(y,64)
@@ -169,8 +188,8 @@ func _albedo_image(kind: String) -> Image:
 			elif kind=="wood":
 				var plank: int = posmod(x,64)
 				var grain: float = .5+.5*sin(float(x)*.73+s*4.0)
-				tone = .72+.17*grain+.11*f
-				if plank<2: tone *= .58
+				tone = .88+.07*grain+.035*f
+				if plank<2: tone *= .88
 				pixel = Color(tone,tone,tone)
 			else:
 				tone = .79+.18*f+.10*c
@@ -213,6 +232,7 @@ func material(base: StandardMaterial3D,kind: String) -> StandardMaterial3D:
 	elif kind=="tejas_gray": scale_value = .08
 	m.uv1_scale = Vector3.ONE*scale_value
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	m.set_meta("mycity_texture_kind",kind)
 	materials[key] = m
 	material_kinds[key] = kind
 	_apply_surface_detail(m,kind)

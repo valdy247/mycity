@@ -69,6 +69,19 @@ var context_requested := false
 var cuba_world: CubaWorld
 var first_person := false
 var human_render_mode := 0
+var free_flight := false
+var building_reports_enabled := true
+var capture_reports: Node
+var building_report_notice := ""
+var building_report_timer := 0.0
+var flight_exit_requested := false
+var flight_return_requested := false
+var flight_origin := Vector3.ZERO
+var flight_previous_first := false
+var flight_previous_layer := 0
+var flight_previous_mask := 0
+const FLIGHT_SPEED := 15.0
+const FLIGHT_BOOST_SPEED := 55.0
 var reticle: Label
 var performance_label: Label
 var diagnostics_panel: PanelContainer
@@ -158,6 +171,7 @@ func _notification(what: int) -> void:
 	business.ledger.save_game()
 
 func _ready() -> void:
+	_setup_building_reporter.call_deferred()
 	var args := OS.get_cmdline_user_args()
 	var fresh := args.has("--new-story")
 	if fresh and not bool(get_tree().get_meta("mycity_new_story_initialized",false)):
@@ -372,6 +386,10 @@ func open_game_menu() -> void:
 	if is_instance_valid(game_menu) and not touch_blocked(): game_menu.open_menu(false)
 
 func recover_checkpoint() -> void:
+	if free_flight:
+		flight_return_requested = true
+		flight_exit_requested = true
+		return
 	if taxi_riding: taxi_reset_requested = true
 	elif bus_riding: bus_reset_requested = true
 	else: reset_requested = true
@@ -713,6 +731,9 @@ func _setup_visual_environment() -> void:
 # Rooms at y=110 have their own lights and must not inherit the outdoor night.
 func _update_player_draw_distance() -> void:
 	if not is_instance_valid(play_camera): return
+	if free_flight:
+		play_camera.far = maxf(1400.0,absf(player.global_position.y)+1400.0)
+		return
 	# The rental interior is at y=110 and is only 14 x 12 m. Avoid rendering
 	# distant city geometry through its closed walls. Do not change world physics.
 	var in_rental: bool = is_instance_valid(garage) and garage.inside and is_instance_valid(player) and absf(player.global_position.y-110.0)<8.0
@@ -725,7 +746,7 @@ func _update_visual_lighting(force: bool = false) -> void:
 	var minute := 480.0
 	if business!=null and business.life!=null:
 		minute = fposmod(float(business.life.state.get("minutes",480.0)),1440.0)
-	var indoors := is_instance_valid(player) and player.global_position.y>70.0
+	var indoors := not free_flight and is_instance_valid(player) and player.global_position.y>70.0
 	if garage!=null and garage.inside: indoors = true
 	if carlos_mission!=null and carlos_mission.inside: indoors = true
 	var rental_home: bool = adaptation_mode and is_instance_valid(garage) and garage.inside and is_instance_valid(player) and player.global_position.y>70.0
@@ -747,12 +768,14 @@ func _update_visual_lighting(force: bool = false) -> void:
 		visual_sky.sky_horizon_color = horizon
 		visual_sky.ground_horizon_color = horizon
 		visual_sky.ground_bottom_color = Color("#353a43").lerp(Color("#96968d"),day)
-	visual_environment.ambient_light_color = Color("#93a6d0").lerp(Color("#d5e5fa"),day)
-	visual_environment.ambient_light_energy = lerpf(.37,.63,day)
-	visual_sun.light_color = Color("#fff1d9").lerp(Color("#ffc091"),dusk*.8)
+	visual_environment.ambient_light_color = Color("#8b9dbd").lerp(Color("#e2e0d5"),day)
+	# Modest ambient reduction lets the arcades retain shaded depth.
+	visual_environment.ambient_light_energy = lerpf(.29,.54,day) if not low_graphics else lerpf(.36,.63,day)
+	visual_sun.light_color = Color("#fff1de").lerp(Color("#ffc493"),dusk*.74)
+	if cuba_world!=null: cuba_world.update_district_windows(minute)
 	var arc := clampf((minute-360.0)/780.0,0.0,1.0)
 	visual_sun.rotation_degrees = Vector3(-maxf(9.0,sin(arc*PI)*67.0),lerpf(-105.0,105.0,arc),0.0)
-	visual_sun.light_energy = day*1.15+dusk*.16
+	visual_sun.light_energy = day*1.20+dusk*.16
 	visual_sun.visible = not indoors and visual_sun.light_energy>.025
 	visual_sun.shadow_enabled = not low_graphics and not indoors and day>.22
 	if indoors:
@@ -1022,6 +1045,199 @@ func _arrival_window_input(event: InputEvent) -> bool:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			return true
 	return false
+# Developer inspection mode: no collision, gravity or map-boundary reset.
+func _can_start_free_flight() -> bool:
+	if not is_instance_valid(player) or not is_instance_valid(play_camera) or not is_instance_valid(pivot): return false
+	if not gameplay_input() or touch_blocked() or home_exit_loading or driving or taxi_riding or bus_riding: return false
+	if not is_instance_valid(player_shape) or player_shape.disabled: return false
+	if arrival_story!=null and arrival_story.active(): return false
+	if business!=null and business.first_story!=null and business.first_story.handshake_active(): return false
+	if garage!=null and (garage.inside or garage.riding or garage.dining_seated or not garage.bath_mode.is_empty()): return false
+	if carlos_mission!=null and carlos_mission.inside: return false
+	if daniel_mission!=null and (daniel_mission.inside or daniel_mission.night.locked()): return false
+	if yordi_mission!=null and yordi_mission.robbery_active(): return false
+	if is_instance_valid(park_leisure) and park_leisure.active(): return false
+	if pilar_editor!=null and pilar_editor.active: return false
+	if builder!=null and builder.active: return false
+	if city_world!=null and (city_world.seated or city_world.inside_home): return false
+	if city_world!=null and city_world.bakery!=null and city_world.bakery.inside: return false
+	if city_world!=null and city_world.family_home!=null and city_world.family_home.pool_inside: return false
+	if cuba_world!=null and cuba_world.current_room>=0: return false
+	return true
+
+func _start_free_flight() -> void:
+	if not _can_start_free_flight(): return
+	free_flight = true
+	flight_exit_requested = false
+	flight_return_requested = false
+	flight_origin = player.global_position
+	flight_previous_first = first_person
+	flight_previous_layer = player.collision_layer
+	flight_previous_mask = player.collision_mask
+	player.collision_layer = 0
+	player.collision_mask = 0
+	player.velocity = Vector3.ZERO
+	first_person = true
+	_apply_camera_mode()
+	interact_requested = false
+	cargo_requested = false
+	context_requested = false
+	reset_requested = false
+	_update_visual_lighting(true)
+	_update_hud()
+
+# Only restore collision at a clear standing position. The city uses
+# elevated fake interiors, so do not land on those when descending from high.
+func _flight_landing_position() -> Vector3:
+	if flight_return_requested: return flight_origin
+	var at := player.global_position
+	var limit := 1250.0 if cuba_world!=null else (250.0 if native_city else 78.0)
+	if absf(at.x)>limit or absf(at.z)>limit or at.y<0.0: return flight_origin
+	var start := Vector3(at.x,minf(at.y+.30,69.0),at.z)
+	var end := Vector3(at.x,-2.0,at.z)
+	var ray := PhysicsRayQueryParameters3D.create(start,end,1|GROUND_LAYER)
+	ray.exclude = [player.get_rid()]
+	var space := get_world_3d().direct_space_state
+	var hit := space.intersect_ray(ray)
+	if hit.is_empty(): return flight_origin
+	var normal: Vector3 = hit.normal
+	if normal.y<.65: return flight_origin
+	var surface: Vector3 = hit.position
+	var capsule := player_shape.shape as CapsuleShape3D
+	var half_height := capsule.height*.5 if capsule!=null else .80
+	var target := surface+Vector3.UP*(half_height+.08)-player_shape.position
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = player_shape.shape
+	query.transform = Transform3D(player.global_transform.basis,target)*player_shape.transform
+	query.collision_mask = flight_previous_mask
+	query.exclude = [player.get_rid()]
+	if not space.intersect_shape(query,1).is_empty(): return flight_origin
+	return target
+
+func _finish_free_flight() -> void:
+	player.global_position = _flight_landing_position()
+	player.velocity = Vector3.ZERO
+	player.collision_layer = flight_previous_layer
+	player.collision_mask = flight_previous_mask
+	free_flight = false
+	flight_exit_requested = false
+	flight_return_requested = false
+	first_person = flight_previous_first
+	pitch = clampf(pitch,-1.05,.35)
+	pivot.rotation = Vector3(pitch,yaw,0)
+	_apply_camera_mode()
+	_update_visual_lighting(true)
+	_update_hud()
+
+func _tick_free_flight(delta: float) -> void:
+	if flight_exit_requested:
+		_finish_free_flight()
+		return
+	player.velocity = Vector3.ZERO
+	if gameplay_input() and not touch_blocked():
+		var axes := _read_controls()
+		var direction := Vector3(axes.x,0.0,axes.y).rotated(Vector3.UP,yaw)
+		if control_pressed(KEY_SPACE): direction.y += 1.0
+		if control_pressed(KEY_CTRL): direction.y -= 1.0
+		var speed := FLIGHT_BOOST_SPEED if control_pressed(KEY_SHIFT) else FLIGHT_SPEED
+		player.global_position += direction.limit_length(1.0)*speed*delta
+		_update_player_draw_distance()
+	_tick_outdoor_free_play(delta)
+	hud_time += delta
+	if hud_time>=.12:
+		hud_time = 0.0
+		_update_hud()
+
+# Left click inspection reports: the camera ray identifies the selected
+# rendered footprint, not the player's GPS. Reports never edit city geometry.
+func _can_report_building() -> bool:
+	if not building_reports_enabled or cuba_world==null or not is_instance_valid(play_camera): return false
+	if not gameplay_input() or touch_blocked() or driving or taxi_riding or bus_riding: return false
+	if arrival_story!=null and arrival_story.active(): return false
+	if garage!=null and (garage.inside or garage.riding): return false
+	if carlos_mission!=null and carlos_mission.inside: return false
+	if daniel_mission!=null and (daniel_mission.inside or daniel_mission.night.locked()): return false
+	if yordi_mission!=null and yordi_mission.robbery_active(): return false
+	if pilar_editor!=null and pilar_editor.active: return false
+	if builder!=null and builder.active: return false
+	if city_world!=null and city_world.inside_home: return false
+	if cuba_world.current_room>=0: return false
+	return true
+
+func _toggle_building_reports() -> void:
+	building_reports_enabled = not building_reports_enabled
+	building_report_notice = "Reportes: clic izquierdo activado" if building_reports_enabled else "Reportes: desactivados"
+	building_report_timer = 3.0
+	_update_hud()
+
+func _report_footprint_distance(poly: PackedVector2Array,p: Vector2) -> float:
+	if poly.size()<3: return INF
+	if Geometry2D.is_point_in_polygon(p,poly): return 0.0
+	var best := INF
+	for i in range(poly.size()):
+		best = minf(best,p.distance_to(Geometry2D.get_closest_point_to_segment(p,poly[i],poly[(i+1)%poly.size()])))
+	return best
+
+func _selected_building_report() -> Dictionary:
+	if not _can_report_building(): return {}
+	var camera_at := play_camera.global_position
+	var direction := -play_camera.global_transform.basis.z.normalized()
+	var ray := PhysicsRayQueryParameters3D.create(camera_at,camera_at+direction*1800.0,1|GROUND_LAYER)
+	ray.exclude = [player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty(): return {}
+	var at: Vector3 = hit.position
+	var normal: Vector3 = hit.normal
+	var q := Vector2(at.x,at.z)
+	var inside := Vector2(at.x-normal.x*.18,at.z-normal.z*.18)
+	var best := INF
+	var picked_id := ""
+	var picked: Dictionary = {}
+	var candidates: Array = []
+	for fp in cuba_world.geography.footprints_near(at,5.0):
+		candidates.append(String(fp.id))
+	if cuba_world.editable_buildings.has("landmark_cuatro_caminos"):
+		candidates.append("landmark_cuatro_caminos")
+	for id in candidates:
+		if not cuba_world.editable_buildings.has(id): continue
+		var record: Dictionary = cuba_world.editable_buildings[id]
+		var poly: PackedVector2Array = record.poly
+		var distance := _report_footprint_distance(poly,q)
+		if distance>1.25 or at.y>float(record.get("height",0.0))+1.2: continue
+		# Flat pavement is not a building merely because a wall is nearby.
+		if normal.y>.65 and at.y<.25: continue
+		var score := distance+_report_footprint_distance(poly,inside)*.5
+		if Geometry2D.is_point_in_polygon(inside,poly): score -= .2
+		if score<best:
+			best = score
+			picked_id = id
+			picked = record
+	var gps: Dictionary = cuba_world.geography.unproject(at)
+	var report := {"type":"building" if not picked_id.is_empty() else "unidentified_surface","id":picked_id,"name":String(picked.get("name","Sin identificar")),"lat":gps.lat,"lon":gps.lon,"x_m":at.x,"y_m":at.y,"z_m":at.z,"camera":str(camera_at),"face_normal":str(normal),"height_m":picked.get("height",null),"architecture":picked.get("district_profile",""),"time":Time.get_datetime_string_from_system(),"flight":free_flight}
+	report["gps_source"] = "camera_hit_object"
+	report["height_source"] = picked.get("height_source","")
+	report["architecture_family"] = picked.get("architecture_family","")
+	report["condition"] = picked.get("condition",null)
+	report["tower_levels"] = picked.get("tower_levels",null)
+	report["protected_facade"] = picked.get("protected",false)
+	if picked.has("poly"): report["footprint_area_m2"] = cuba_world._district_area(picked.poly)
+	if picked.has("center"): report["building_center_gps"] = cuba_world.geography.unproject(picked.center)
+	report["facade"] = cuba_world.real_facades.profile(picked_id,String(picked.get("name","")),String(picked.get("kind",""))) if not picked_id.is_empty() else {}
+	if picked_id==String(cuba_world.photo_home_plan.get("id","")) and not picked_id.is_empty():
+		report["facade"] = "photo_home"
+		report["name"] = "Mi casa"
+	return report
+
+func _setup_building_reporter() -> void:
+	if is_instance_valid(capture_reports): return
+	capture_reports = preload("res://tests/review_click_capture.gd").new()
+	capture_reports.name = "BuildingReports"
+	capture_reports.setup(Callable(self,"_building_report_observation"),Callable(),true)
+	capture_reports.allowed = Callable(self,"_can_report_building")
+	add_child(capture_reports)
+
+func _building_report_observation() -> Dictionary:
+	return {"scene":String(name),"scene_path":scene_file_path,"selection":_selected_building_report(),"player_position":[player.global_position.x,player.global_position.y,player.global_position.z],"flight":free_flight,"graphics_quality":graphics_quality}
 
 func _input(event: InputEvent) -> void:
 	if _arrival_window_input(event):
@@ -1051,6 +1267,36 @@ func _input(event: InputEvent) -> void:
 	if home_exit_loading:
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_F or event.physical_keycode==KEY_F) and not touch_blocked():
+		if free_flight:
+			flight_exit_requested = true
+			get_viewport().set_input_as_handled()
+			return
+		if _can_start_free_flight():
+			_start_free_flight()
+			get_viewport().set_input_as_handled()
+			return
+	if free_flight and touch_blocked(): return
+	if free_flight:
+		if event is InputEventMouseMotion and gameplay_input():
+			yaw -= event.relative.x*.003
+			pitch = clampf(pitch-event.relative.y*.003,-1.55,1.55)
+			pivot.rotation = Vector3(pitch,yaw,0)
+		elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		elif event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode==KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			elif event.keycode==KEY_F7: _toggle_building_reports()
+			elif event.keycode==KEY_R:
+				flight_return_requested = true
+				flight_exit_requested = true
+			elif event.keycode==KEY_F6 and cuba_world!=null:
+				graphics_quality = (graphics_quality+1)%GRAPHICS_NAMES.size()
+				_apply_performance_mode()
+			elif event.keycode in [KEY_F10,KEY_F11]: pass
+		if not (event is InputEventKey and event.keycode in [KEY_F10,KEY_F11]):
+			get_viewport().set_input_as_handled()
+			return
 	if _home_return_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -1124,6 +1370,7 @@ func _home_return_input(event: InputEvent) -> bool:
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
+	if free_flight: return
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked(): return
 	if is_instance_valid(park_leisure) and park_leisure.active():
 		park_leisure.handle(event)
@@ -1262,6 +1509,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			reset_requested = true
 		elif event.keycode == KEY_E and gameplay_input():
 			interact_requested = true
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7 and cuba_world!=null:
+		_toggle_building_reports()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and yordi_mission!=null and yordi_mission.throw_stone():
 			return
@@ -1757,6 +2007,10 @@ func _drive(delta: float, movement: Vector2) -> void:
 func _update_hud() -> void:
 	if status == null:
 		return
+	if free_flight:
+		status.text = "VUELO LIBRE | Altura %.1f m\nWASD: mover · Mouse: mirar · Espacio: subir · Ctrl: bajar\nShift: turbo · F: aterrizar · R: volver al origen\nClic izq: reporte · F7: activar/desactivar" % player.global_position.y
+		if building_report_timer>0.0: status.text += "\n"+building_report_notice
+		return
 	performance_label.visible = controls_expanded and cuba_world!=null and not building_mode
 	gps_label.visible = controls_expanded and cuba_world!=null and not building_mode
 	if business!=null:
@@ -1765,6 +2019,7 @@ func _update_hud() -> void:
 		business.refresh_hud_if_due(expanded_changed)
 	if not controls_expanded:
 		_update_compact_hud()
+		if building_report_timer>0.0: status.text += "\n"+building_report_notice
 		return
 	if garage!=null and garage.riding:
 		var ride_name := "Moto de Yordi · tú conduces" if garage.riding_borrowed() else "Vehículo"
@@ -1823,7 +2078,7 @@ func _update_hud() -> void:
 			status.text += "\nVan no encontrada en la exportacion."
 	status.text += "\nH: ocultar controles"
 	if not driving:
-		status.text += "\n[V] Primera / tercera persona"
+		status.text += "\n[V] Primera / tercera persona | [F] Vuelo libre | F7: reportes"
 		status.text += " | [B] Construir ciudad"
 		if pilar_editor != null:
 			status.text += "\nClic derecho: editar objeto o terreno | B y F8: GPS"
@@ -1843,6 +2098,7 @@ func _update_hud() -> void:
 # Gameplay prompts remain visible with the large help overlay collapsed.
 func _update_compact_hud() -> void:
 	var lines: Array[String] = ["[H] Controles · [M] Mapa · [F10] Menú · [F11] Pantalla completa" if city_navigation!=null else "[H] Controles · [F11] Pantalla completa"]
+	if _can_start_free_flight(): lines.append("[F] Vuelo libre · Clic izq: reporte · F7: activar/desactivar")
 	if garage!=null and garage.riding:
 		var ride_name := "Moto de Yordi · " if garage.riding_borrowed() else ""
 		lines.append(ride_name+("%d km/h · [Shift] Turbo · [E] Bajar" % roundi(absf(garage.ride_speed)*3.6)))
@@ -2085,6 +2341,10 @@ func _hold_story_input() -> bool:
 
 func _physics_process(delta: float) -> void:
 	if player == null:
+		return
+	building_report_timer = maxf(0.0,building_report_timer-delta)
+	if free_flight:
+		_tick_free_flight(delta)
 		return
 	if arrival_story!=null and arrival_story.active():
 		var started := Time.get_ticks_usec()

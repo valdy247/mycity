@@ -1,0 +1,546 @@
+{
+  "date": "2026-12-04",
+  "existing_godot_tests": [
+    {
+      "test": "real_facades_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "havana_frontages_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "review_click_capture_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "review_capture_input_order_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "home_lighting_policy_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "home_return_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "business_ledger_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "ledger_autosave_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "human_visual_pool_test.gd",
+      "passed": true,
+      "renderer": "GL Compatibility",
+      "arguments": []
+    },
+    {
+      "test": "human_scene_cache_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "pedestrian_update_schedule_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "pedestrian_destination_query_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "compiled_buildings_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "gps_coordinates_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "albertico_table_hands_test.gd",
+      "passed": true,
+      "renderer": "GL Compatibility",
+      "arguments": []
+    },
+    {
+      "test": "story_window_input_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "street_geometry_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "traffic_sensor_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "airport_cart_attach_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "airport_driver_space_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "airport_menu_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "airport_progress_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "airport_proxy_faces_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "airport_static_batch_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "albertico_intro_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "albertico_loading_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "albertico_story_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "albertico_visuals_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "auto_unload_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "carlos_interior_pause_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "carlos_progression_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "carlos_rooftop_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "character_visuals_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "city_life_economy_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "city_parks_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "corner_door_index_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "daniel_domino_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "derived_geometry_cache_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "havana_image_cache_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "hud_refresh_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "human_proxy_visibility_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "interface_style_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "investment_table_pose_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "junction_sampling_equivalence_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "latino_stadium_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "life_logic_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "main_autosave_integration_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "map_cache_streaming_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "mapped_height_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "market_block_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "monarca_actor_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "monte_pila_matadero_facades_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": [
+        "--monte-pila-pilot"
+      ]
+    },
+    {
+      "test": "monte_services_perf_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "morning_marker_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "paint_visual_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "pedestrian_build_slicing_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "pedestrian_destination_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "resident_simulation_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "review_freed_reference_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "story_camera_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "street_life_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "taxi_parking_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "taxi_routes_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "tejas_facade_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "tejas_opposite_facade_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "traffic_signals_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "triciclo_pose_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "vehicle_lights_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "yordi_home_visual_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "yordi_mission_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    },
+    {
+      "test": "yordi_visual_test.gd",
+      "passed": true,
+      "renderer": "headless",
+      "arguments": []
+    }
+  ],
+  "added_godot_tests": [
+    "recovery_integration_test.gd",
+    "city_palette_batch_test.gd"
+  ],
+  "full_game_visual_checks": "passed; 7 shop capsule approaches, home identity, hidden elevated room, Haier doors, original comment/reference reporter",
+  "lab_node_tests": {
+    "pass": 18,
+    "fail": 0
+  },
+  "performance": {
+    "baseline_first": [
+      {
+        "view": "outside_home",
+        "frames": {
+          "count": 852,
+          "max_ms": 136.698,
+          "mean_fps": 70.9386971425526,
+          "mean_ms": 14.0966784037559,
+          "over_33ms": 17,
+          "over_50ms": 3,
+          "p50_ms": 13.067,
+          "p95_ms": 26.677
+        },
+        "draw_calls": 843.0,
+        "nodes": 39487,
+        "primitives": 224188.0
+      },
+      {
+        "view": "inside_home",
+        "frames": {
+          "count": 1766,
+          "max_ms": 18.658,
+          "mean_fps": 147.257119352229,
+          "mean_ms": 6.79084314835788,
+          "over_33ms": 0,
+          "over_50ms": 0,
+          "p50_ms": 6.399,
+          "p95_ms": 10.083
+        },
+        "draw_calls": 705.0,
+        "nodes": 39444,
+        "primitives": 112818.0
+      }
+    ],
+    "baseline_repeat": [
+      {
+        "view": "outside_home",
+        "frames": {
+          "count": 798,
+          "max_ms": 50.451,
+          "mean_fps": 66.464485809749,
+          "mean_ms": 15.0456290726817,
+          "over_33ms": 17,
+          "over_50ms": 1,
+          "p50_ms": 14.29,
+          "p95_ms": 28.411
+        },
+        "draw_calls": 843.0,
+        "nodes": 39846,
+        "primitives": 224188.0
+      },
+      {
+        "view": "inside_home",
+        "frames": {
+          "count": 1915,
+          "max_ms": 15.667,
+          "mean_fps": 159.786608530485,
+          "mean_ms": 6.25834673629243,
+          "over_33ms": 0,
+          "over_50ms": 0,
+          "p50_ms": 5.949,
+          "p95_ms": 9.012
+        },
+        "draw_calls": 705.0,
+        "nodes": 39803,
+        "primitives": 112818.0
+      }
+    ],
+    "integrated": [
+      {
+        "view": "outside_home",
+        "frames": {
+          "count": 920,
+          "max_ms": 31.912,
+          "mean_fps": 76.6948072697007,
+          "mean_ms": 13.0386923913044,
+          "over_33ms": 0,
+          "over_50ms": 0,
+          "p50_ms": 13.468,
+          "p95_ms": 18.069
+        },
+        "draw_calls": 880.0,
+        "nodes": 59944,
+        "primitives": 1147018.0
+      },
+      {
+        "view": "inside_home",
+        "frames": {
+          "count": 1845,
+          "max_ms": 17.853,
+          "mean_fps": 153.720498474335,
+          "mean_ms": 6.50531327913278,
+          "over_33ms": 0,
+          "over_50ms": 0,
+          "p50_ms": 6.119,
+          "p95_ms": 9.351
+        },
+        "draw_calls": 746.0,
+        "nodes": 59910,
+        "primitives": 122988.0
+      }
+    ]
+  }
+}

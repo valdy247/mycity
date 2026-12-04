@@ -127,7 +127,7 @@ func _new_boxes(world,before: Dictionary) -> Array:
 		for i in range(int(before.get(key,0)),item.transforms.size()):
 			var transform: Transform3D = item.transforms[i]
 			transform.origin += Vector3(item.origin)
-			boxes.append({"transform":transform,"material":item.material,"detail":item.detail})
+			boxes.append({"transform":transform,"material":item.material,"detail":item.detail,"color":item.get("colors",[])[i] if item.get("colors",[]).size()==item.transforms.size() else Color.WHITE})
 	return boxes
 
 func _polygon_gap(a: PackedVector2Array,b: PackedVector2Array) -> float:
@@ -144,6 +144,13 @@ func _point_covered(point: Vector2,poly: PackedVector2Array) -> bool:
 	for i in range(poly.size()):
 		if point.distance_to(Geometry2D.get_closest_point_to_segment(point,poly[i],poly[(i+1)%poly.size()]))<.002: return true
 	return false
+
+func _box_material_named(world,box: Dictionary,name: String) -> bool:
+	var base: StandardMaterial3D = world.mats.get(name)
+	if base==null: return false
+	var authored: StandardMaterial3D = world._textured(base,Vector3.ZERO)
+	var paint: Dictionary = world._palette_paint(authored)
+	return box.material==paint.material and Color(box.get("color",Color.WHITE)).is_equal_approx(paint.color)
 
 func _material_named(world,material: Material,name: String) -> bool:
 	var base: Material = world.mats.get(name)
@@ -194,7 +201,7 @@ func _assembly_checks(world,plans: Dictionary,boxes_by_id: Dictionary,colliders:
 		else:
 			for boxes in boxes_by_id.values():
 				for box in boxes:
-					if not _material_named(world,box.material,"opposite_tejas_gray"): continue
+					if not _box_material_named(world,box,"opposite_tejas_gray"): continue
 					var transform: Transform3D = box.transform
 					var size := transform.basis.get_scale()
 					if transform.origin.y<3.8 or transform.origin.y>4.2: continue
@@ -272,9 +279,9 @@ func _return_door_checks(world,plan: Dictionary,boxes: Array) -> void:
 	for box in boxes:
 		var transform: Transform3D = box.transform
 		var size := transform.basis.get_scale()
-		if _material_named(world,box.material,"opposite_tejas_dark") and absf(size.x-1.48)<.01 and absf(size.y-3.10)<.01: panes.append(box)
-		if _material_named(world,box.material,"opposite_tejas_cream") and absf(size.x-1.60)<.01 and absf(size.y-3.22)<.01: frames.append(box)
-		if _material_named(world,box.material,"opposite_tejas_porch") and absf(size.y-4.10)<.01 and absf(transform.origin.y-2.05)<.01: walls.append(box)
+		if _box_material_named(world,box,"opposite_tejas_dark") and absf(size.x-1.48)<.01 and absf(size.y-3.10)<.01: panes.append(box)
+		if _box_material_named(world,box,"opposite_tejas_cream") and absf(size.x-1.60)<.01 and absf(size.y-3.22)<.01: frames.append(box)
+		if _box_material_named(world,box,"opposite_tejas_porch") and absf(size.y-4.10)<.01 and absf(transform.origin.y-2.05)<.01: walls.append(box)
 	check(panes.size()==1 and frames.size()==1 and walls.size()==1,"return entrance has an actual pane, frame and rear wall")
 	if panes.size()!=1 or frames.size()!=1 or walls.size()!=1: return
 	var n: Vector3 = plan.face.normal
@@ -317,7 +324,7 @@ func _photo_geometry_checks(world,plans: Dictionary,boxes_by_id: Dictionary,coll
 	var heights: Dictionary = {}
 	var traditional_windows := 0
 	for box in boxes_by_id[IDS[0]]:
-		if box.material!=world.mats.get("opposite_tejas_dark"): continue
+		if not _box_material_named(world,box,"opposite_tejas_dark"): continue
 		var transform: Transform3D = box.transform
 		var size := transform.basis.get_scale()
 		if transform.origin.y>5.0 and size.x<=1.20 and size.y<=1.25 and size.z<.06:
@@ -326,7 +333,7 @@ func _photo_geometry_checks(world,plans: Dictionary,boxes_by_id: Dictionary,coll
 	check(small_windows>=4 and small_windows<=10,"main gray wall has few small openings, not a repeated window grid")
 	check(heights.size()>=3,"main gray openings are vertically offset")
 	for box in boxes_by_id[IDS[1]]:
-		if box.material!=world.mats.get("opposite_tejas_dark"): continue
+		if not _box_material_named(world,box,"opposite_tejas_dark"): continue
 		var transform: Transform3D = box.transform
 		var size := transform.basis.get_scale()
 		if transform.origin.y>5.0 and size.y>1.8 and size.x<1.3: traditional_windows += 1
@@ -338,7 +345,7 @@ func _photo_geometry_checks(world,plans: Dictionary,boxes_by_id: Dictionary,coll
 	var kiosk_panes := 0
 	var kiosk_core: PackedVector2Array = green.lower_core
 	for box in boxes_by_id[IDS[2]]:
-		if box.material!=world.mats.get("opposite_tejas_dark"): continue
+		if not _box_material_named(world,box,"opposite_tejas_dark"): continue
 		var transform: Transform3D = box.transform
 		var size := transform.basis.get_scale()
 		if size.x<2.5 or size.y<1.5: continue

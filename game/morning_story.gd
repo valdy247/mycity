@@ -43,6 +43,7 @@ var hygiene_oval: SphereMesh
 var handoff_index := 0
 var walk_index := 0
 var handed_bags: Array[Node3D] = []
+var luggage_start_positions: Array[Vector3] = []
 var visitor_path: Array[Vector3] = []
 var sleep_start := Vector3.ZERO
 var sleep_view := 0.0
@@ -441,18 +442,49 @@ func _visitor_talk(delta: float) -> void:
 		visitor_visual.call("set_airport_face",sin(clock*1.4)*.045,sin(clock*2.0)*.035,absf(sin(clock*8.5))*.75 if talking else 0.0)
 	actor.arms[1].rotation.x = lerpf(actor.arms[1].rotation.x,-.35+.12*sin(clock*6.0) if talking else 0.0,minf(delta*5.0,1.0))
 
-func _give_bag(i: int) -> void:
-	if i>=story.bags.size(): return
-	var bag: Node3D = story.bags[i]
-	if not is_instance_valid(bag): return
-	var start := bag.global_transform
-	bag.reparent(actor,false)
-	bag.global_transform = start
-	var side := -1.0 if i==0 else 1.0
-	var tween := create_tween()
-	tween.tween_property(bag,"position",Vector3(side*.48,.28,.10),.6).set_trans(Tween.TRANS_SINE)
-	tween.parallel().tween_property(bag,"rotation",Vector3.ZERO,.6)
-	handed_bags.append(bag)
+func _prepare_luggage_grips() -> void:
+	var grips: Array[Node3D] = []
+	for bag in story.bags:
+		if is_instance_valid(bag): grips.append(bag)
+	grips.sort_custom(func(a,b): return actor.to_local(a.global_position).x<actor.to_local(b.global_position).x)
+	actor.set_meta("mycity_luggage_grips",grips)
+	actor.set_meta("mycity_luggage_bend",0.0)
+	actor.set_meta("mycity_luggage_reach",0.0)
+
+func _take_luggage_handles() -> void:
+	# Attach only at the bottom of the crouch, preserving the world pose.
+	luggage_start_positions.clear()
+	for bag in actor.get_meta("mycity_luggage_grips",[]):
+		if not is_instance_valid(bag): continue
+		bag.reparent(actor,true)
+		luggage_start_positions.append(bag.position)
+		handed_bags.append(bag)
+
+func _animate_luggage_pickup(delta: float) -> void:
+	# Approach and reach, hold at the handles, then stand with both cases.
+	var rise := smoothstep(1.28,2.75,clock)
+	var bend := smoothstep(0.0,1.08,clock)*(1.0-rise)
+	var reach := smoothstep(.12,1.08,clock)
+	actor.animate(delta,false)
+	actor.rotation.x = 0.0
+	for leg in actor.limbs: leg.rotation.x = -.86*bend
+	for knee in actor.knees: knee.rotation.x = 1.58*bend
+	actor.set_meta("mycity_luggage_bend",bend)
+	actor.set_meta("mycity_luggage_reach",reach)
+	if clock>=1.20 and handoff_index==0:
+		_take_luggage_handles()
+		handoff_index = 1
+	for i in range(handed_bags.size()):
+		var bag := handed_bags[i]
+		if not is_instance_valid(bag): continue
+		var side := -1.0 if i==0 else 1.0
+		# The case first rises vertically, then settles beside the thigh.
+		var start := luggage_start_positions[i]
+		var clear_floor := smoothstep(1.28,1.82,clock)
+		var settle := smoothstep(1.82,2.75,clock)
+		var lifted := start+Vector3(0,.15,0)*clear_floor
+		bag.position = lifted.lerp(Vector3(side*.48,.25,.10),settle)
+		bag.rotation = Vector3.ZERO
 
 func _finish_visit() -> void:
 	for bag in handed_bags:
@@ -558,7 +590,7 @@ func tick(delta: float) -> void:
 				else:
 					phase = "handoff_walk"
 					story.subtitle.text = ""
-					visitor_path = [Vector3(-1.85,110.0,3.72)]
+					visitor_path = [Vector3(-1.875,110.0,3.90)]
 					walk_index = 0
 		"handoff_walk":
 			_face(actor.global_position+Vector3.UP*1.1,-.30)
@@ -566,18 +598,14 @@ func tick(delta: float) -> void:
 				phase = "handoff"
 				clock = 0.0
 				handoff_index = 0
+				actor.rotation.y = 0.0
+				_prepare_luggage_grips()
 		"handoff":
-			actor.rotation.y = 0.0
-			_face(Vector3(-1.85,110.65,4.1),-.47)
-			var bend := sin(clampf(fmod(clock,1.0),0.0,1.0)*PI)*.32 if handoff_index<2 else 0.0
-			actor.rotation.x = bend
-			for leg in actor.limbs: leg.rotation.x = -bend*.8
-			for knee in actor.knees: knee.rotation.x = bend*1.6
-			if handoff_index<2 and clock>=.55+float(handoff_index)*.95:
-				_give_bag(handoff_index)
-				handoff_index += 1
-			if clock>2.4:
-				actor.rotation.x = 0.0
+			_face(Vector3(-1.875,110.72,4.1),-.34)
+			_animate_luggage_pickup(delta)
+			if clock>=2.85:
+				actor.set_meta("mycity_luggage_bend",0.0)
+				actor.set_meta("mycity_luggage_reach",1.0)
 				phase = "goodbye"
 				_say(8)
 		"goodbye":

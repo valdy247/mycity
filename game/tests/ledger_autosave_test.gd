@@ -6,7 +6,7 @@ var stems: Array[String] = ["ledger","retry"]
 
 func _initialize() -> void:
 	var user_folder := OS.get_user_data_dir().replace("\\","/")
-	if not user_folder.ends_with("/MyCityReview/AirportCapture"):
+	if not (user_folder.ends_with("/MyCityReview/AirportCapture") or OS.get_user_data_dir().replace("\\","/").ends_with("/MyCityReview/RecoveryIntegration")):
 		printerr("REFUSED: autosave disk fixture requires isolated AirportCapture")
 		quit(1)
 		return

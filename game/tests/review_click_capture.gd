@@ -1,5 +1,5 @@
 extends Node
-# Optional QA reporter. A short gameplay click freezes the frame at press and
+# Shared gameplay/QA reporter. A short click freezes the frame at press and
 # opens a comment editor. The world pauses until the report is saved/cancelled.
 const REPORT_DIRECTORY := "user://review_reports"
 const TAP_LIMIT_MS := 350
@@ -10,6 +10,7 @@ const REFERENCE_EXTENSIONS := ["png","jpg","jpeg","webp"]
 var capture_enabled := false
 var observe: Callable
 var injected: Callable
+var allowed: Callable
 var capture_busy := false
 var saved_reports := 0
 var last_error := ""
@@ -255,6 +256,9 @@ func _input(event: InputEvent) -> void:
 		# are paused, and GUI buttons must never start another capture.
 		return
 	if not capture_enabled or is_injected: return
+	if allowed.is_valid() and not bool(allowed.call()):
+		_clear_pending()
+		return
 	if not event is InputEventMouseButton or event.button_index!=MOUSE_BUTTON_LEFT: return
 	if event.pressed:
 		if _gameplay_cursor_captured(): _press(event.position)
@@ -458,6 +462,7 @@ func _publish(description: String) -> bool:
 	saved_reports += 1
 	last_error = ""
 	last_report = report
+	DisplayServer.clipboard_set(JSON.stringify(report))
 	print("REVIEW REPORT saved | id=",id," | image=",report.image_path," | metadata=",report.metadata_path)
 	_feedback("Captura #%d guardada" % saved_reports,true)
 	return true

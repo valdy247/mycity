@@ -38,6 +38,19 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if not enabled: return
+	# Main owns the shared reporter. Keep the original airport capture until
+	# that scene is ready, then adopt its instance instead of opening two forms.
+	var scene := get_tree().current_scene
+	if is_instance_valid(scene) and scene.has_method("_building_report_observation"):
+		var production: Node = scene.get("capture_reports")
+		if is_instance_valid(production) and capture_reports!=production:
+			if is_instance_valid(capture_reports) and capture_reports.get_parent()==self:
+				capture_reports.capture_enabled = false
+				capture_reports.set_process_input(false)
+				capture_reports.queue_free()
+			capture_reports = production
+			capture_reports.injected = Callable(self,"_is_injected_input")
+			capture_reports.observe = Callable(self,"_observe_report")
 	if is_instance_valid(capture_reports): _ensure_capture_input_order()
 	frame_times.append(delta*1000.0)
 	if frame_times.size()>120: frame_times.pop_front()
@@ -243,6 +256,13 @@ func _safe(value: Variant,depth: int = 0) -> Variant:
 	if value is String or value is StringName: return String(value)
 	if value is int or value is float or value is bool or value==null: return value
 	return null
+
+func _observe_report() -> Dictionary:
+	var result := _observe()
+	var scene := get_tree().current_scene
+	if is_instance_valid(scene) and scene.has_method("_selected_building_report"):
+		result.selection = scene._selected_building_report()
+	return result
 
 func _observe() -> Dictionary:
 	var scene := get_tree().current_scene

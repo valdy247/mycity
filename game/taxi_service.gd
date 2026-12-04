@@ -261,6 +261,44 @@ func _batch_taxi_shell(root: Node3D) -> void:
 		root.remove_child(part)
 		part.queue_free()
 
+# Opt-in A/B test: replace only taxi 1's visuals; retain the existing
+# character body, route executor, collision, fares and lights.
+func _install_almendron_test(body: Node3D) -> bool:
+	var folder := "res://assets/vehicles/almendron/"
+	var holder := Node3D.new()
+	holder.name = "ImportedAlmendronLOD"
+	var limits := [0.0,32.0,85.0,0.0]
+	for i in range(3):
+		var path := folder+"almendron_lod"+str(i)+".glb"
+		var scene: Node3D
+		if ResourceLoader.exists(path,"PackedScene"):
+			var packed := ResourceLoader.load(path,"PackedScene") as PackedScene
+			if packed!=null: scene = packed.instantiate() as Node3D
+		elif FileAccess.file_exists(path):
+			var document := GLTFDocument.new()
+			var state := GLTFState.new()
+			if document.append_from_file(path,state)==OK:
+				scene = document.generate_scene(state) as Node3D
+		if scene==null:
+			holder.free()
+			push_warning("MyCity: faltan modelos GLB del almendron; se conserva taxi original.")
+			return false
+		holder.add_child(scene)
+		var renderers := scene.find_children("*","MeshInstance3D",true,false)
+		if scene is MeshInstance3D: renderers.append(scene)
+		for child in renderers:
+			var mesh := child as MeshInstance3D
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mesh.visibility_range_begin = float(limits[i])
+			mesh.visibility_range_end = float(limits[i+1])
+			mesh.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		if renderers.is_empty():
+			holder.free()
+			return false
+	body.add_child(holder)
+	print("MyCity: prueba almendron importado activa en taxi 1 (6500/3500/1500 triangulos).")
+	return true
+
 func _make_taxi(index: int) -> CharacterBody3D:
 	var body := CharacterBody3D.new()
 	body.name = "TaxiClasico_"+str(index+1)
@@ -268,57 +306,59 @@ func _make_taxi(index: int) -> CharacterBody3D:
 	body.collision_layer = 1
 	body.collision_mask = 1|4|8|32
 	add_child(body)
-	var colors: Array[Color] = [Color("#d3a843"),Color("#73a69c"),Color("#a44f49"),Color("#9ab0bd")]
-	var paint: Color = colors[index%colors.size()]
-	var ivory := Color("#e8e1ca")
-	var chrome := Color("#b9c2bd")
-	var glass := Color("#587078")
-	var rubber := Color("#292b2b")
-	# 1950s-inspired Cuban almendrón: long hood, trunk, rounded-looking
-	# stepped fenders, two-tone roof and chrome trim. +Z is forward.
-	_part(body,Vector3(0,.68,0),Vector3(1.83,.65,4.65),paint)
-	_part(body,Vector3(0,.92,1.36),Vector3(1.65,.20,1.70),paint)
-	_part(body,Vector3(0,.90,-1.55),Vector3(1.65,.20,1.30),paint)
-	_part(body,Vector3(0,1.19,-.28),Vector3(1.48,.60,2.0),glass)
-	_part(body,Vector3(0,1.54,-.30),Vector3(1.55,.17,1.95),ivory)
-	for side in [-1.0,1.0]:
-		var x: float = float(side)
-		for z in [-1.22,-.29,.64]:
-			_part(body,Vector3(x*.75,1.18,float(z)),Vector3(.07,.59,.09),ivory)
-		_part(body,Vector3(x*.88,.78,0),Vector3(.055,.10,4.35),ivory)
-		_part(body,Vector3(x*.916,.73,0),Vector3(.022,.036,4.25),chrome)
-		for z in [-.75,.37]:
-			_part(body,Vector3(x*.924,.91,float(z)),Vector3(.025,.045,.16),chrome)
-		if posmod(index,2)==1:
-			_part(body,Vector3(x*.79,.97,-1.77),Vector3(.13,.18,.90),paint)
-			_part(body,Vector3(x*.80,1.07,-1.91),Vector3(.10,.08,.44),chrome)
-		_part(body,Vector3(x*.80,.84,-1.75),Vector3(.20,.29,1.12),paint)
-		_part(body,Vector3(x*.79,.83,1.43),Vector3(.22,.30,1.24),paint)
-		_round_part(body,Vector3(x*.70,.81,2.345),.145,.06,chrome,false)
-		_round_part(body,Vector3(x*.70,.81,2.377),.115,.018,Color("#f6e9b9"),false)
-		_part(body,Vector3(x*.70,.76,-2.35),Vector3(.18,.24,.06),Color("#b33133"))
-		for z in [-1.46,1.43]:
-			_round_part(body,Vector3(x*.86,.34,float(z)),.34,.22,rubber,true)
-			_round_part(body,Vector3(x*.978,.34,float(z)),.25,.018,ivory,true)
-			_round_part(body,Vector3(x*.990,.34,float(z)),.15,.025,chrome,true)
-	for z in [-2.35,2.35]:
-		_part(body,Vector3(0,.43,float(z)),Vector3(1.92,.14,.12),chrome)
-	_part(body,Vector3(0,.72,2.35),Vector3(1.10,.23,.07),rubber)
-	for bar in range(5):
-		_part(body,Vector3(0,.64+float(bar)*.04,2.392),Vector3(1.06,.018,.014),chrome)
-	_part(body,Vector3(0,.58,-2.397),Vector3(.33,.11,.020),ivory)
-	_part(body,Vector3(0,1.73,-.30),Vector3(.71,.23,.34),Color("#e6bb46"))
-	_batch_taxi_shell(body)
-	for side in [-1.0,1.0]:
-		var sign_label := Label3D.new()
-		sign_label.text = "TAXI"
-		sign_label.font_size = 48
-		sign_label.pixel_size = .003
-		sign_label.modulate = Color("#222222")
-		sign_label.outline_size = 0
-		body.add_child(sign_label)
-		sign_label.position = Vector3(0,1.73,-.30+float(side)*.18)
-		sign_label.rotation.y = 0.0 if float(side)>0 else PI
+	var imported := index==0 and OS.get_cmdline_user_args().has("--almendron-test") and _install_almendron_test(body)
+	if not imported:
+		var colors: Array[Color] = [Color("#d3a843"),Color("#73a69c"),Color("#a44f49"),Color("#9ab0bd")]
+		var paint: Color = colors[index%colors.size()]
+		var ivory := Color("#e8e1ca")
+		var chrome := Color("#b9c2bd")
+		var glass := Color("#587078")
+		var rubber := Color("#292b2b")
+		# 1950s-inspired Cuban almendrón: long hood, trunk, rounded-looking
+		# stepped fenders, two-tone roof and chrome trim. +Z is forward.
+		_part(body,Vector3(0,.68,0),Vector3(1.83,.65,4.65),paint)
+		_part(body,Vector3(0,.92,1.36),Vector3(1.65,.20,1.70),paint)
+		_part(body,Vector3(0,.90,-1.55),Vector3(1.65,.20,1.30),paint)
+		_part(body,Vector3(0,1.19,-.28),Vector3(1.48,.60,2.0),glass)
+		_part(body,Vector3(0,1.54,-.30),Vector3(1.55,.17,1.95),ivory)
+		for side in [-1.0,1.0]:
+			var x: float = float(side)
+			for z in [-1.22,-.29,.64]:
+				_part(body,Vector3(x*.75,1.18,float(z)),Vector3(.07,.59,.09),ivory)
+			_part(body,Vector3(x*.88,.78,0),Vector3(.055,.10,4.35),ivory)
+			_part(body,Vector3(x*.916,.73,0),Vector3(.022,.036,4.25),chrome)
+			for z in [-.75,.37]:
+				_part(body,Vector3(x*.924,.91,float(z)),Vector3(.025,.045,.16),chrome)
+			if posmod(index,2)==1:
+				_part(body,Vector3(x*.79,.97,-1.77),Vector3(.13,.18,.90),paint)
+				_part(body,Vector3(x*.80,1.07,-1.91),Vector3(.10,.08,.44),chrome)
+			_part(body,Vector3(x*.80,.84,-1.75),Vector3(.20,.29,1.12),paint)
+			_part(body,Vector3(x*.79,.83,1.43),Vector3(.22,.30,1.24),paint)
+			_round_part(body,Vector3(x*.70,.81,2.345),.145,.06,chrome,false)
+			_round_part(body,Vector3(x*.70,.81,2.377),.115,.018,Color("#f6e9b9"),false)
+			_part(body,Vector3(x*.70,.76,-2.35),Vector3(.18,.24,.06),Color("#b33133"))
+			for z in [-1.46,1.43]:
+				_round_part(body,Vector3(x*.86,.34,float(z)),.34,.22,rubber,true)
+				_round_part(body,Vector3(x*.978,.34,float(z)),.25,.018,ivory,true)
+				_round_part(body,Vector3(x*.990,.34,float(z)),.15,.025,chrome,true)
+		for z in [-2.35,2.35]:
+			_part(body,Vector3(0,.43,float(z)),Vector3(1.92,.14,.12),chrome)
+		_part(body,Vector3(0,.72,2.35),Vector3(1.10,.23,.07),rubber)
+		for bar in range(5):
+			_part(body,Vector3(0,.64+float(bar)*.04,2.392),Vector3(1.06,.018,.014),chrome)
+		_part(body,Vector3(0,.58,-2.397),Vector3(.33,.11,.020),ivory)
+		_part(body,Vector3(0,1.73,-.30),Vector3(.71,.23,.34),Color("#e6bb46"))
+		_batch_taxi_shell(body)
+		for side in [-1.0,1.0]:
+			var sign_label := Label3D.new()
+			sign_label.text = "TAXI"
+			sign_label.font_size = 48
+			sign_label.pixel_size = .003
+			sign_label.modulate = Color("#222222")
+			sign_label.outline_size = 0
+			body.add_child(sign_label)
+			sign_label.position = Vector3(0,1.73,-.30+float(side)*.18)
+			sign_label.rotation.y = 0.0 if float(side)>0 else PI
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.90,1.55,4.80)

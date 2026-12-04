@@ -62,7 +62,7 @@ class MeasuredMain extends Main:
 func _initialize() -> void:
 	root.hide()
 	var directory := OS.get_user_data_dir().replace("\\","/").trim_suffix("/")
-	if not directory.ends_with(PROFILE):
+	if not (directory.ends_with(PROFILE) or directory.ends_with("/MyCityReview/RecoveryIntegration") or directory.ends_with("/MyCityReview/RecoveryBaseline")):
 		printerr("RUNTIME BENCHMARK REFUSED: requires copied-save RuntimePerformance profile; actual=",directory)
 		quit(1)
 		return

@@ -24,9 +24,12 @@ const HavanaTextures = preload("res://havana_textures.gd")
 const RoadWear = preload("res://road_wear.gd")
 const RealFacades = preload("res://real_facades.gd")
 var real_facades := RealFacades.new()
+var palette_batch := preload("res://city_palette_batch.gd").new()
 var real_facade_sites: Array = []
 const Latino = preload("res://latino_stadium.gd")
 const Parks = preload("res://city_parks.gd")
+const PilarVegetation = preload("res://pilar_vegetation.gd")
+var pilar_vegetation: PilarVegetation
 var parks: Parks
 var park_sites: Array = []
 var park_walkways: Array = []
@@ -66,6 +69,8 @@ var van_angle := 0.0
 var home_edge: Dictionary = {}
 var food_factory: Dictionary = {}
 var commerce_sites: Array = []
+var integrated_shops: Dictionary = {}
+var photo_home_plan: Dictionary = {}
 var garage_home_site: Dictionary = {}
 var parts_sites: Array = []
 # Walkable portal centre lines and frontage destinations for Monte life.
@@ -127,6 +132,10 @@ var market_block: PackedVector2Array = PackedVector2Array()
 var market_reservation: PackedVector2Array = PackedVector2Array()
 var market_topology: Dictionary = {}
 var mapped_buildings := 0
+var district_quality: Dictionary = {"fronts":0,"blank_fronts":0,"recesses":0,"recess_fallbacks":0,"portal_fallbacks":0,"shops":0,"road_overlap":0,"parcel_overlap":0,"blocked_projections":0,"corner_faces":0,"sidewalk_repairs":0,"portal_blocked_samples":0,"repetitive_runs":0}
+var district_quality_examples: Array[String] = []
+var district_windows_night := false
+var district_window_light: StandardMaterial3D
 var plaque_count := 0
 var service_count := 0
 var public_rooms: Array = []
@@ -179,7 +188,7 @@ func setup(builder: Builder) -> void:
 	road_ground.collision_layer = 2
 	road_ground.collision_mask = 0
 	add_child(road_ground)
-	_visual_box(road_ground,Vector3(0,-.25,0),Vector3(2520,.50,2520),_mat("urban_ground",Color("#aaa394")))
+	_visual_box(road_ground,Vector3(0,-.25,0),Vector3(2520,.50,2520),havana_textures.material(_mat("urban_ground",Color("#8d8c83")),"courtyard_concrete"))
 	_shape(road_ground,Vector3(0,-.25,0),Vector3(2520,.50,2520))
 	_load_inventory()
 	texture_anchor = geography.project(23.12230,-82.36677)
@@ -220,6 +229,9 @@ func setup(builder: Builder) -> void:
 	if not stadium_reservation.is_empty():
 		stadium.build(self)
 		stadium_gates = stadium.gates
+	pilar_vegetation = PilarVegetation.new()
+	add_child(pilar_vegetation)
+	pilar_vegetation.prepare(self)
 	parks.build()
 	park_sites = parks.sites
 	park_walkways = parks.walkways
@@ -231,6 +243,8 @@ func setup(builder: Builder) -> void:
 	_flush_city_boxes()
 	_flush_monte_columns()
 	_flush_footprints()
+	# Vegetation queries must see the complete structural collision world.
+	pilar_vegetation.build()
 	print("MyCity carga (ms): calles=",street_ms-start_ms,", edificios=",frontage_ms-street_ms,", mallas=",Time.get_ticks_msec()-frontage_ms)
 	print("Pilar-Atarés: ",slots.size()," generated facade lots, ",service_count," game services, ",residents.size()," citizens; ",mapped_buildings," OSM building footprints; ",plaque_count," corner plaques.")
 	# Real-world source attribution is visible in HUD via main.gd.
@@ -302,23 +316,30 @@ func _textured(base: StandardMaterial3D,at: Vector3) -> StandardMaterial3D:
 		if mats[key]!=base:
 			continue
 		var k := String(key)
-		if k.begins_with("mapped_wall_historic_") or k.begins_with("monte_shaded_mapped_wall_historic_"):
-			kind = "historic_plaster"
-		elif k.begins_with("historic_joinery_"):
-			kind = "wood"
-		elif k.begins_with("mapped_wall") or k.begins_with("custom_wall") or k.begins_with("monte_shaded_mapped_wall_monte_phase2_") or k.begins_with("phase2_avenue_bay_") or k.begins_with("plaster") or k in ["home_old","alborada_wall","market_wall"]:
+		if k.begins_with("mapped_wall") or k.begins_with("monte_wall") or k.begins_with("monte_shaded_") or k.begins_with("custom_wall") or k.begins_with("monte_shaded_mapped_wall_monte_phase2_") or k.begins_with("phase2_avenue_bay_") or k.begins_with("plaster") or k in ["home_old","alborada_wall","market_wall"]:
 			kind = "plaster"
 		elif k in ["asphalt_cuba"]:
 			kind = "asphalt"
 		elif k in ["home_floor_cuba","public_floor"]:
 			kind = "tile"
-		elif k in ["home_wood_cuba","old_door","facade_door","alborada_blue","public_wood"]:
+		elif k in ["home_wood_cuba","old_door","facade_door","alborada_blue","public_wood"] or k.begins_with("district_joinery_") and not k.ends_with("_3") and not k.ends_with("_6"):
 			kind = "wood"
+		elif k.begins_with("courtyard_") or k.ends_with("_cement") or k=="urban_ground":
+			kind = "courtyard_concrete"
 		elif k in ["old_sidewalk","old_stone","facade_trim","home_trim","market_trim"]:
 			kind = "stone"
 		break
 	texture_kinds[material_id] = kind
 	return base if kind.is_empty() else havana_textures.material(base,kind)
+
+func _palette_paint(material: StandardMaterial3D) -> Dictionary:
+	var paint: Dictionary = palette_batch.paint(material)
+	if paint.has("key"):
+		mats[paint.key] = paint.material
+		if not String(paint.kind).is_empty():
+			havana_textures.materials[paint.key] = paint.material
+			havana_textures.material_kinds[paint.key] = paint.kind
+	return paint
 
 func _cube(at: Vector3, size: Vector3, material: StandardMaterial3D, angle: float = 0.0, solid: bool = false, close_detail: bool = false) -> void:
 	if not architecture_owner_poly.is_empty() and not solid and at.y>3.0:
@@ -327,6 +348,8 @@ func _cube(at: Vector3, size: Vector3, material: StandardMaterial3D, angle: floa
 			if architecture_rejected<=20: print("MyCity ARQUITECTURA: pieza sin soporte omitida | edificio=",architecture_owner_id," | centro=",at," | size=",size)
 			return
 	material = _textured(material,at)
+	var paint := _palette_paint(material)
+	material = paint.material
 	var basis := Basis(Vector3.UP,angle)
 	var level := 0
 	if home_building:
@@ -341,8 +364,9 @@ func _cube(at: Vector3, size: Vector3, material: StandardMaterial3D, angle: floa
 	var detail := not solid and not home_building and (close_detail or minf(size.x,minf(size.y,size.z))<=.15)
 	var key := str(tile)+":"+str(material.get_instance_id())+":"+str(level)+":"+str(detail)
 	if not box_groups.has(key):
-		box_groups[key] = {"material":material,"transforms":[],"home_level":level,"origin":origin,"detail":detail}
+		box_groups[key] = {"material":material,"transforms":[],"home_level":level,"origin":origin,"detail":detail,"colors":[]}
 	box_groups[key].transforms.append(Transform3D(basis.scaled_local(size),at-origin))
+	box_groups[key].colors.append(paint.color)
 	if solid:
 		var col := CollisionShape3D.new()
 		# Immutable repeated collision dimensions share one shape resource.
@@ -363,9 +387,11 @@ func _create_city_box_batch(item: Dictionary) -> MultiMeshInstance3D:
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
 	multi.mesh = detail_stream_cube
+	multi.use_colors = item.get("colors",[]).size()==item.transforms.size()
 	multi.instance_count = item.transforms.size()
 	for i in range(multi.instance_count):
 		multi.set_instance_transform(i,item.transforms[i])
+		if multi.use_colors: multi.set_instance_color(i,item.colors[i])
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = multi
 	instance.material_override = item.material
@@ -469,9 +495,56 @@ func _line(a: Vector3,b: Vector3,width: float,height: float,y: float,mat: Standa
 	var p := (a+b)*.5+Vector3.UP*y
 	_cube(p,Vector3(width,height,v.length()+.15),mat,atan2(v.x,v.z))
 
+# Surface-only sidewalk repairs: preserve walkable height and road layout.
+func _district_sidewalk_details() -> void:
+	var cement := _mat("district_walk_repair",Color("#b1ab9e"))
+	var old := _mat("district_walk_old",Color("#908b80"))
+	var iron := _mat("district_drain_cover",Color("#64645e"))
+	var seam := _mat("district_walk_seam",Color("#817b70"))
+	for edge in geography.roads:
+		if not bool(edge.driveable): continue
+		var a: Vector3 = edge.a
+		var b: Vector3 = edge.b
+		var length := a.distance_to(b)
+		if length<12.0: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var count := floori(length/12.0)
+		for side in [-1.0,1.0]:
+			var out := n*float(side)
+			for j in range(count):
+				var p := a+t*(float(j)+.5)*length/float(count)+out*(float(edge.width)*.5+.70)
+				var shape := street_geometry.rect(p-t*.37,p+t*.37,.66)
+				var valid := false
+				# The candidate must be entirely inside one mapped sidewalk.
+				for walk in street_geometry.near(street_geometry.protected_index,shape):
+					var fits := true
+					for corner in shape:
+						if not Geometry2D.is_point_in_polygon(corner,walk): fits = false
+					if fits: valid = true
+				if not valid: continue
+				var blocked := false
+				for road in street_geometry.near(street_geometry.road_index,shape):
+					if not Geometry2D.intersect_polygons(shape,road).is_empty(): blocked = true
+				for fp in geography.footprints_near(p,2.0):
+					if not Geometry2D.intersect_polygons(shape,fp.poly).is_empty(): blocked = true
+				if blocked: continue
+				var s := posmod((str(edge.a_id)+":"+str(edge.b_id)+":"+str(j)+":"+str(side)).hash(),12)
+				var angle := atan2(n.x,n.z)
+				if s==0:
+					_cube(p+Vector3.UP*.064,Vector3(.35,.006,.30),iron,angle,false,true)
+					for k in range(4):
+						_cube(p+t*(float(k)-1.5)*.07+Vector3.UP*.069,Vector3(.025,.004,.24),seam,angle,false,true)
+				elif s<6:
+					_cube(p+Vector3.UP*.064,Vector3(.72,.006,.58),cement if s%2==0 else old,angle,false,true)
+					_cube(p+t*.32+Vector3.UP*.069,Vector3(.014,.004,.56),seam,angle,false,true)
+				else:
+					_cube(p+Vector3.UP*.064,Vector3(.014,.006,.58),seam,angle,false,true)
+				district_quality.sidewalk_repairs += 1
+
 func _make_osm_streets() -> void:
 	var asphalt := _mat("asphalt_cuba",Color("#555653"))
-	var concrete := _mat("old_sidewalk",Color("#a39c89"))
+	var concrete := _mat("old_sidewalk",Color("#93918a"))
 	var stripe := _mat("faded_line",Color("#b3a67d"))
 	if prebuilt_street_surfaces.has("road") and prebuilt_street_surfaces.has("sidewalk"):
 		for poly in prebuilt_street_surfaces.road:
@@ -485,6 +558,7 @@ func _make_osm_streets() -> void:
 		for poly in street_geometry.sidewalks:
 			_draw_unique_street_polygon(poly,.061,concrete,"sidewalk")
 	street_surface_index.clear()
+	_district_sidewalk_details()
 	for edge in geography.roads:
 		var a: Vector3 = edge.a
 		var b: Vector3 = edge.b
@@ -1534,24 +1608,21 @@ func _make_frontages() -> void:
 		home_spawn = public_anchor+Vector3.UP*.96
 	home_gps_status = "Vivienda personalizada retirada · Monte en reconstrucción"
 	_prepare_geographic_places()
-	_place_geographic_shops(proposals)
-	_reserve_food_factory(proposals)
-	# Keep special interiors from the prototype in small unrecorded lots.
-	proposals.sort_custom(func(a,b): return a.center.distance_squared_to(public_anchor)<b.center.distance_squared_to(public_anchor))
-	for lot in proposals:
-		while service_count<service_names.size() and _geographic_service_exists(service_names[service_count]):
-			service_count += 1
-		if service_count>=service_names.size():
-			break
-		if lot.center.distance_to(public_anchor)<35.0 or lot.center.length()>1000.0:
-			continue
-		if not _lot_clear(lot.center,lot.front,lot.edge) or _overlaps_footprint(lot):
-			continue
-		_add_lot(lot)
-		_facade(lot,slots.size(),service_names[service_count])
-		service_count += 1
-	_reserve_commerce(proposals)
-	_reserve_garage_sites(proposals)
+	real_facades.bind_geographic_places()
+	# One authoritative photo-based frontage for rendering, entry and spawn.
+	photo_home_plan = _photo_home_target(_photo_reference_pin())
+	if not photo_home_plan.is_empty():
+		var selected_front: Dictionary = photo_home_plan.front
+		var selected_door: Vector3 = photo_home_plan.door
+		var selected_normal: Vector3 = selected_front.normal
+		home_edge = selected_front.road
+		home_spawn = selected_door+selected_normal*1.1+Vector3.UP*.96
+		print("MyCity V10 fachada vivienda seleccionada: OSM ",photo_home_plan.id)
+	else:
+		push_warning("MyCity V10: fachada fotográfica no localizada; no se crea una vivienda ficticia.")
+	# Unmatched geographic POIs remain unrendered rather than inventing a building.
+	# All fictional gameplay premises now rent a room in a mapped footprint.
+	_plan_integrated_shops()
 	# OSM footprints are authoritative. Unmapped land stays open: do not
 	# invent houses between buildings or fill the avenue with fake blocks.
 	_load_or_compile_buildings(legacy_anchor)
@@ -1634,9 +1705,28 @@ func _monte_infill(lot: Dictionary,index: int) -> void:
 # The original GPS fixes the frontage. Link an existing residential
 # threshold only; do not reserve a lot, create a facade or move a wall.
 func _link_original_house() -> void:
-	var pin := geography.project(23.1223007,-82.3668138)
-	var saved := _private_home_pin()
-	if saved.has("point") and pin.distance_to(saved.point)<1.5: pin = saved.point
+	var pin := _photo_reference_pin()
+	# The photo facade explicitly registers its own residential threshold.
+	if not photo_home_plan.is_empty():
+		var expected: Vector3 = photo_home_plan.door
+		var photo_edge: Dictionary = photo_home_plan.front.road
+		var best_entry: Dictionary = {}
+		var closest := 1.5
+		for entry in npc_doorways:
+			if String(entry.kind)!="home" or not bool(entry.get("photo_home",false)): continue
+			var distance := expected.distance_to(Vector3(entry.threshold))
+			if distance<closest:
+				closest = distance
+				best_entry = entry
+		if not best_entry.is_empty():
+			var entrance: Vector3 = best_entry.threshold
+			var normal: Vector3 = best_entry.normal
+			var road_at := Geometry3D.get_closest_point_to_segment(entrance,photo_edge.a,photo_edge.b)
+			garage_home_site = {"id":"original_home","name":"Mi casa","building_id":photo_home_plan.id,"center":entrance-normal*2.0,"door":entrance,"basis":Basis(Vector3.UP,atan2(normal.x,normal.z)),"road":road_at,"edge":photo_edge,"door_width":float(best_entry.width)}
+			home_gps_status = "Mi casa: fachada fotográfica OSM "+String(photo_home_plan.id)
+			print(home_gps_status)
+			return
+		push_warning("MyCity: no se encontró la puerta de la fachada seleccionada; usando búsqueda anterior.")
 	var edge := _nearest_monte_street(pin,Vector3(sin(deg_to_rad(34.0)),0,-cos(deg_to_rad(34.0))))
 	if edge.is_empty(): edge = _nearest_street(pin)
 	# _nearest_monte_street returns a road dictionary; reject missing road.
@@ -1752,6 +1842,237 @@ func _reachable_food_nodes(start: String,reverse: bool = false) -> Dictionary:
 				visited[dest] = true
 				pending.append(dest)
 	return visited
+
+# Gameplay businesses are fictional tenants, not surveyed real addresses.
+# Select existing unnamed building footprints and carve a genuine room out
+# of their ground-floor polygon. Upper floors retain the complete OSM outline.
+func _shop_room_candidate(fp: Dictionary,face: Dictionary) -> Dictionary:
+	var a: Vector3 = face.a
+	var b: Vector3 = face.b
+	var n: Vector3 = face.normal
+	var length := a.distance_to(b)
+	if length<9.5: return {}
+	var poly: PackedVector2Array = fp.poly
+	# Preserve the historic covered walkway where the parcel supports it.
+	# The room and its storefront must sit behind that walkway, not in front.
+	var depths: Array[float] = []
+	depths.assign([2.35,1.95,0.0] if _arcade_edge(face.road) else [0.0])
+	for depth in depths:
+		var ground := poly if depth==0.0 else _district_cut(poly,face,depth)
+		if ground.is_empty(): continue
+		for fraction in [.5,.35,.65,.25,.75]:
+			var facade_mid := a.lerp(b,float(fraction))
+			if facade_mid.distance_to(a)<4.65 or facade_mid.distance_to(b)<4.65: continue
+			var mid := facade_mid-n*depth
+			var center := mid-n*4.5
+			# Leave actual surrounding masonry on every side, including the rear.
+			var room := street_geometry.rect(mid-n*.08,mid-n*9.18,9.08)
+			var area := 0.0
+			for piece in Geometry2D.intersect_polygons(room,ground): area += Parks.area(piece)
+			if area<Parks.area(room)-.035: continue
+			var cut := street_geometry.rect(mid+n*.35,mid-n*9.0,8.8)
+			var parts := Geometry2D.clip_polygons(ground,cut)
+			if parts.size()!=1 or parts[0].size()<3 or Geometry2D.triangulate_polygon(parts[0]).is_empty(): continue
+			var approach := street_geometry.rect(mid+n*.04,facade_mid+n*.85,2.8)
+			var blocked := false
+			for other in geography.footprints_near(facade_mid,15.0):
+				if String(other.id)==String(fp.id): continue
+				if not Geometry2D.intersect_polygons(cut,other.poly).is_empty() or not Geometry2D.intersect_polygons(approach,other.poly).is_empty():
+					blocked = true
+					break
+			if blocked: continue
+			return {"center":center,"face":face,"lower":parts[0],"room":room,"mid":mid,"facade_mid":facade_mid,"portal_depth":depth,"basis":Basis(Vector3.UP,atan2(n.x,n.z))}
+	return {}
+
+func _plan_integrated_shops() -> void:
+	integrated_shops.clear()
+	commerce_sites.clear()
+	parts_sites.clear()
+	food_factory = {}
+	var specs := [
+		{"id":"food_factory","name":"MIPYME DE ALIMENTOS","kind":"factory","distance":280.0,"color":Color("#638795")},
+		{"id":"parts_taller","name":"TALLER DE ERNESTO","kind":"parts","distance":115.0,"color":Color("#718984")},
+		{"id":"parts_yoyi","name":"REPUESTOS YOYI","kind":"parts","distance":205.0,"color":Color("#a59167")},
+		{"id":"cafe_mimi","name":"CAFETERÍA MIMI","kind":"cafe","contact":"Maritza","owner":"Rafael","distance":65.0,"color":Color("#ae8a70")},
+		{"id":"mayorista_sol","name":"MIPYME EL SOL","kind":"wholesale","contact":"Ernesto","owner":"Ernesto","distance":125.0,"color":Color("#698f85")},
+		{"id":"cafe_esquina","name":"CAFETERÍA LA ESQUINA","kind":"cafe","contact":"Yanelis","owner":"Omar","distance":175.0,"color":Color("#7c819c")},
+		{"id":"mayorista_union","name":"MIPYME LA UNIÓN","kind":"wholesale","contact":"Lidia","owner":"Lidia","distance":225.0,"color":Color("#9b8063")}
+	]
+	var home_pin := geography.project(23.1223007,-82.3668138)
+	var reachable: Dictionary = {}
+	var return_reachable: Dictionary = {}
+	if not home_edge.is_empty():
+		reachable = _reachable_food_nodes(String(home_edge.a_id))
+		return_reachable = _reachable_food_nodes(String(home_edge.a_id),true)
+	var photo := photo_home_plan
+	var neighbors := _photo_neighbor_targets(photo,String(photo.get("id","")))
+	var candidates: Array = []
+	for fp in geography.footprints_near(home_spawn,900.0):
+		var id := String(fp.id)
+		var tags: Dictionary = fp.tags
+		var poly: PackedVector2Array = fp.poly
+		var c: Vector3 = fp.center
+		if c.distance_to(home_pin)<38.0 or c.distance_to(home_spawn)<25.0 or c.distance_to(home_spawn)>850.0: continue
+		if _market_reserved(poly) or real_facades.selected.has(id) or real_facades.reserved(poly) or map_edits.has(id) or geographic_by_building.has(id) or neighbors.has(id) or id==String(photo.get("id","")): continue
+		if tags.has("name") or tags.has("amenity") or tags.has("shop") or tags.has("office") or tags.has("historic"): continue
+		if not String(tags.get("building","yes")) in ["yes","house","residential","apartments","terrace","commercial","retail","industrial","warehouse"]: continue
+		var measurement := _building_height(fp)
+		var height := float(measurement.metres)
+		if height<3.0 or height>19.0: continue
+		if Parks.area(poly)<95.0: continue
+		var faces := _street_facing_walls(poly)
+		for face in faces:
+			var edge: Dictionary = face.road
+			if not bool(edge.driveable) or float(edge.width)<4.2: continue
+			if not reachable.is_empty() and (not reachable.has(String(edge.a_id)) or not reachable.has(String(edge.b_id)) or not return_reachable.has(String(edge.a_id)) or not return_reachable.has(String(edge.b_id))): continue
+			var room := _shop_room_candidate(fp,face)
+			if room.is_empty(): continue
+			room["building_id"] = id
+			room["height"] = height
+			room["distance"] = home_spawn.distance_to(Vector3(room.center))
+			candidates.append(room)
+			break
+	for spec in specs:
+		var best := INF
+		var chosen: Dictionary = {}
+		for item in candidates:
+			if integrated_shops.has(String(item.building_id)): continue
+			var distance := float(item.distance)
+			var score := absf(distance-float(spec.distance))
+			var edge: Dictionary = item.face.road
+			if _is_monte_edge(edge): score -= 24.0
+			if String(spec.kind)=="factory" and float(edge.width)<5.6: score += 80.0
+			var center: Vector3 = item.center
+			for other in integrated_shops.values():
+				if center.distance_to(Vector3(other.center))<25.0: score += 100.0
+			if score<best:
+				best = score
+				chosen = item
+		if chosen.is_empty():
+			push_warning("MyCity comercio sin huella compatible: "+String(spec.name))
+			continue
+		var site: Dictionary = spec.duplicate()
+		site.merge(chosen,true)
+		var c: Vector3 = site.center
+		var basis: Basis = site.basis
+		var edge: Dictionary = site.face.road
+		var road := Geometry3D.get_closest_point_to_segment(Vector3(site.facade_mid),edge.a,edge.b)
+		site.merge({"road":road,"edge":edge,"door":c+basis*Vector3(0,0,4.45),"entrance":c+basis*Vector3(0,.11,4.12)},true)
+		integrated_shops[String(site.building_id)] = site
+		if String(spec.kind)=="factory":
+			site.merge({"counter":c+basis*Vector3(-1.6,.96,2.95),"pickup":c+basis*Vector3(1.55,.96,2.95)},true)
+			food_factory = site
+		elif String(spec.kind)=="parts":
+			parts_sites.append(site)
+		else:
+			site.merge({"counter":c+basis*Vector3(0,.11,.55),"clerk":c+basis*Vector3(0,.11,-1.25)},true)
+			commerce_sites.append(site)
+		print("MyCity local integrado: ",site.name," | OSM ",site.building_id," | ",geography.coordinate_text(site.mid))
+	service_count = integrated_shops.size()
+	print("MyCity comercio integrado: ",service_count,"/",specs.size()," locales asignados a huellas OSM.")
+
+func _render_integrated_shop(fp: Dictionary,site: Dictionary,h: float,height_source: String,tile: Vector2i) -> bool:
+	var poly: PackedVector2Array = fp.poly
+	var lower: PackedVector2Array = site.lower
+	var front: Dictionary = site.face
+	var c: Vector3 = site.center
+	var basis: Basis = site.basis
+	var n: Vector3 = front.normal
+	var angle := atan2(n.x,n.z)
+	var kind := String(site.kind)
+	var id := String(fp.id)
+	var idx := posmod(id.hash(),7)
+	var seed_value := posmod(("district-architecture:"+id).hash(),997)
+	var condition := _district_condition(id)
+	var paint_color := _district_condition_paint(_district_palette(seed_value),condition)
+	var wall := _mat("mapped_wall_district_"+str(posmod(seed_value,20))+"_"+str(condition),paint_color)
+	wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var trim := _mat("facade_trim",Color("#bcb3a0"))
+	var paint := _mat("integrated_shop_joinery_"+String(site.id),site.color)
+	var desk := _mat("integrated_shop_counter",Color("#776b57"))
+	var floor_mat := _mat("integrated_shop_floor",Color("#aaa498"))
+	var glass := _mat("integrated_shop_glass",Color("#344b51"))
+	var iron := _mat("integrated_shop_iron",Color("#464b45"))
+	var portal_depth := float(site.portal_depth)
+	var portal := portal_depth>0.0
+	var monte := _arcade_edge(front.road)
+	# Match the same ordinary district height policy rather than generating
+	# a separate low shop block and placing an unrelated tower on top.
+	if height_source=="estimated":
+		h = _district_estimated_calzada_height(id) if _district_calzada(front.road) else _district_estimated_side_height(id)
+		if _district_calzada(front.road):
+			var frontage_length := Vector3(front.a).distance_to(Vector3(front.b))
+			if frontage_length>=24.0: h = maxf(h,10.55)
+			elif frontage_length>=12.0: h = maxf(h,7.35)
+	var ceiling := minf(h-.18,3.65 if portal else 3.10)
+	if not _extrude(lower,0.0,ceiling,wall,tile): return false
+	if not _extrude(poly,ceiling,h,wall,tile): return false
+	# Real room in the ground-floor polygon; the original roof and upper
+	# footprint remain continuous. Rebuild only the missing frontage strip
+	# with masonry matching the rest of the building.
+	_local_cube(c,basis,Vector3(0,.05,0),Vector3(8.65,.10,8.9),floor_mat,true)
+	var opening := 3.10 if kind=="parts" or kind=="factory" else 1.65
+	var door_height := minf(2.50,ceiling-.38)
+	var side_width := (8.8-opening)*.5
+	var side_center := (8.8+opening)*.25
+	var window_width := minf(1.62,side_width-.50)
+	var window_bottom := .88
+	var window_top := minf(2.18,door_height-.10)
+	for side in [-1.0,1.0]:
+		var x := float(side)*side_center
+		# Two masonry jambs and a sill/lintel surround a normal display
+		# window. No freestanding shop facade, no 9 m open hangar.
+		var pier := (side_width-window_width)*.5
+		for edge_side in [-1.0,1.0]:
+			_local_cube(c,basis,Vector3(x+float(edge_side)*(window_width+pier)*.5,ceiling*.5,4.37),Vector3(pier+.008,ceiling,.26),wall,true)
+		_local_cube(c,basis,Vector3(x,window_bottom*.5,4.37),Vector3(window_width,window_bottom,.26),wall,true)
+		_local_cube(c,basis,Vector3(x,(ceiling+window_top)*.5,4.37),Vector3(window_width,ceiling-window_top,.26),wall,true)
+		_local_cube(c,basis,Vector3(x,(window_top+window_bottom)*.5,4.37),Vector3(window_width,window_top-window_bottom,.075),glass,true)
+		for dx in [-window_width*.5,0.0,window_width*.5]:
+			_local_cube(c,basis,Vector3(x+float(dx),(window_top+window_bottom)*.5,4.43),Vector3(.055,window_top-window_bottom,.10),paint)
+		_local_cube(c,basis,Vector3(x,window_bottom,4.43),Vector3(window_width+.10,.09,.12),trim)
+		_local_cube(c,basis,Vector3(x,window_top,4.43),Vector3(window_width+.10,.09,.12),trim)
+	# Structural lintel above the open, walkable door.
+	_local_cube(c,basis,Vector3(0,(ceiling+door_height)*.5,4.37),Vector3(opening,ceiling-door_height,.26),wall,true)
+	for side in [-1.0,1.0]:
+		_local_cube(c,basis,Vector3(float(side)*(opening*.5-.045),door_height*.5,4.43),Vector3(.09,door_height,.12),paint)
+	_local_cube(c,basis,Vector3(0,door_height-.045,4.43),Vector3(opening,.09,.12),paint)
+	if kind=="parts" or kind=="factory":
+		# Rolled-up metal shutter remains above the clear opening.
+		_local_cube(c,basis,Vector3(0,door_height+.09,4.37),Vector3(opening,.16,.14),iron)
+	var sign_width := minf(3.8,opening+.50)
+	var sign_y := minf(ceiling-.16,door_height+.22)
+	_local_cube(c,basis,Vector3(0,sign_y,4.49),Vector3(sign_width,.27,.045),paint)
+	var sign := _label(String(site.name),c+basis*Vector3(0,sign_y,4.525),minf(.007,sign_width/maxf(1.0,float(String(site.name).length())*22.0)),angle,Color("#fff2d8"))
+	sign.outline_size = 0
+	if kind=="factory":
+		_local_cube(c,basis,Vector3(-1.6,.56,1.58),Vector3(2.5,1.02,.78),desk,true)
+		_local_cube(c,basis,Vector3(1.55,.43,1.60),Vector3(2.0,.78,.80),paint,true)
+	elif kind=="parts":
+		_local_cube(c,basis,Vector3(0,.51,.2),Vector3(3.2,1.02,.75),desk,true)
+		for x in [-2.8,2.8]:
+			for y in [.45,1.0,1.55]:
+				_local_cube(c,basis,Vector3(float(x),float(y),-3.95),Vector3(2.0,.065,.40),iron)
+	else:
+		_local_cube(c,basis,Vector3(0,.52,-.15),Vector3(3.25,1.04,.68),desk,true)
+		if kind=="cafe":
+			for x in [-2.8,2.8]:
+				_local_cube(c,basis,Vector3(float(x),.72,2.0),Vector3(.88,.10,.88),desk,true)
+				_local_cube(c,basis,Vector3(float(x),.34,2.0),Vector3(.14,.68,.14),trim,true)
+	# Use the ordinary facade renderer for all residential bays and upper
+	# floors, skipping ground-floor decoration only in the commercial room.
+	var skip := {"mid":site.facade_mid,"half":4.55}
+	_detail_front(front,h,idx,portal,false,monte,portal_depth,lower,true,skip)
+	if portal: _monte_portal(front,poly,portal_depth,ceiling,idx,paint_color)
+	for face in _street_facing_walls(poly):
+		if _same_wall(face,front): continue
+		_detail_front(face,h,idx,false,false,false,0.0,lower,true)
+	_register_npc_door(Vector3(site.mid)+n*.08,n,"shop",opening-.18)
+	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(site.name),"protected":true,"front":front,"gameplay_tenant":true}
+	mapped_buildings += 1
+	kept_footprints.append(fp)
+	height_sources[height_source] = int(height_sources.get(height_source,0))+1
+	return true
 
 func _reserve_food_factory(proposals: Array) -> void:
 	var home := home_spawn
@@ -1952,6 +2273,8 @@ func _extrude(poly: PackedVector2Array,bottom: float,top: float,mat: StandardMat
 	var normals: PackedVector3Array = geometry.normals
 	if vertices.is_empty(): return false
 	mat = _textured(mat,Vector3(float(tile.x)*96.0+48.0,0,float(tile.y)*96.0+48.0))
+	var paint := _palette_paint(mat)
+	mat = paint.material
 	var key := str(tile)+":"+str(mat.get_instance_id())
 	if not map_surfaces.has(key):
 		var surface := SurfaceTool.new()
@@ -1959,6 +2282,7 @@ func _extrude(poly: PackedVector2Array,bottom: float,top: float,mat: StandardMat
 		surface.set_material(mat)
 		map_surfaces[key] = surface
 	var st: SurfaceTool = map_surfaces[key]
+	st.set_color(paint.color)
 	# Resolve the shared material and spatial batch once per extrusion,
 	# instead of for every triangle. Keep the same vertices and winding.
 	for i in range(normals.size()):
@@ -2056,7 +2380,7 @@ func _street_facing_walls(poly: PackedVector2Array) -> Array:
 		var samples := maxi(1,ceili(length/7.0))
 		for j in range(samples):
 			var p := a.lerp(b,(float(j)+.5)/float(samples))
-			for road in geography.roads_near(p,18.0):
+			for road in geography.roads_near(p,24.0):
 				if not bool(road.driveable): continue
 				var ra: Vector3 = road.a
 				var rb: Vector3 = road.b
@@ -2066,11 +2390,12 @@ func _street_facing_walls(poly: PackedVector2Array) -> Array:
 				var distance := p.distance_to(q)
 				if distance<.1 or n.dot((q-p)/distance)<.85: continue
 				var gap := distance-float(road.width)*.5
-				if gap<-.20 or gap>7.5: continue
+				var max_gap := 12.5 if _district_calzada(road) else 7.5
+				if gap<-.20 or gap>max_gap: continue
 				# A segment endpoint is not a parallel frontage on the
 				# adjoining street. Require a point directly across it.
 				if absf((q-p).dot(t))>1.8: continue
-				var score := gap+(0.0 if _arcade_edge(road) else 1.25)
+				var score := gap+(0.0 if _district_calzada(road) else 1.25)
 				if score<best:
 					best = score
 					chosen = road
@@ -2373,7 +2698,7 @@ func _begin_building_cache() -> void:
 	var base := MapCache.fingerprint()
 	if base.is_empty(): return
 	var inputs: Array = [base,Engine.get_version_info().get("string","")]
-	for path in ["res://cuba_world.gd","res://mapped_height.gd","res://city_derived_cache.gd"]:
+	for path in ["res://city_palette_batch.gd","res://cuba_world.gd","res://mapped_height.gd","res://city_derived_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
 		if digest.is_empty(): return
 		inputs.append(digest)
@@ -2778,9 +3103,12 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["photo_neighbors_v4_reference",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled,monte_history_enabled]
+	var inputs: Array = ["havana-natural-storefronts-v10",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
-	for path in ["res://real_facades.gd","res://monte_pila_matadero_facades.gd","res://data/monte_pila_matadero_profiles.json","res://tejas_facade_plan.gd","res://tejas_opposite_facade.gd","res://facade_mesh_batch.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
+	inputs.append(integrated_shops)
+	inputs.append(photo_home_plan)
+	inputs.append(OS.get_cmdline_user_args().has("--monte-pila-pilot"))
+	for path in ["res://city_palette_batch.gd","res://cuba_world.gd","res://tejas_facade_plan.gd","res://tejas_opposite_facade.gd","res://monte_pila_matadero_facades.gd","res://data/monte_pila_matadero_profiles.json","res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
 		if digest.is_empty(): return ""
 		inputs.append(digest)
@@ -2793,7 +3121,7 @@ func _compiled_material_table() -> void:
 	for name_value in mats:
 		var base: StandardMaterial3D = mats[name_value]
 		base_names[str(base.get_instance_id())] = String(name_value)
-		_compiled_record_material(base,String(name_value),"")
+		_compiled_record_material(base,String(name_value),String(base.get_meta("mycity_texture_kind","")))
 	for key in havana_textures.materials:
 		var material: StandardMaterial3D = havana_textures.materials[key]
 		var base_id := String(key).get_slice(":",0)
@@ -2805,7 +3133,7 @@ func _compiled_record_material(material: StandardMaterial3D,base_key: String,kin
 	if compiled_material_ids.has(id): return int(compiled_material_ids[id])
 	var index := compiled_materials.size()
 	compiled_material_ids[id] = index
-	compiled_materials.append({"key":base_key,"kind":kind,"color":material.albedo_color,"cull":int(material.cull_mode),"roughness":material.roughness,"metallic":material.metallic,"vertex_color":material.vertex_color_use_as_albedo})
+	compiled_materials.append({"key":base_key,"kind":kind,"color":material.albedo_color,"cull":int(material.cull_mode),"roughness":material.roughness,"metallic":material.metallic,"vertex_color":material.vertex_color_use_as_albedo,"vertex_color_srgb":material.vertex_color_is_srgb})
 	return index
 
 func _compiled_id(material: Material) -> int:
@@ -2820,6 +3148,7 @@ func _compiled_restore_materials(descriptors: Array) -> Array:
 		var kind := String(desc.kind)
 		var base := _mat(name_value,desc.color) if not name_value.is_empty() else StandardMaterial3D.new()
 		base.vertex_color_use_as_albedo = bool(desc.get("vertex_color",false))
+		base.vertex_color_is_srgb = bool(desc.get("vertex_color_srgb",false))
 		if kind.is_empty():
 			base.albedo_color = desc.color
 			base.cull_mode = int(desc.cull)
@@ -2830,6 +3159,7 @@ func _compiled_restore_materials(descriptors: Array) -> Array:
 			var textured := havana_textures.material(base,kind)
 			textured.cull_mode = int(desc.cull)
 			textured.vertex_color_use_as_albedo = bool(desc.get("vertex_color",false))
+			textured.vertex_color_is_srgb = bool(desc.get("vertex_color_srgb",false))
 			result.append(textured)
 	return result
 
@@ -2917,7 +3247,7 @@ func _compiled_details_snapshot(tiles: Dictionary) -> Array:
 		for item in tiles[key].items:
 			var id := _compiled_id(item.material)
 			if id<0: return []
-			result.append({"tile":key,"origin":item.origin,"material":id,"transforms":item.transforms,"home_level":item.home_level,"detail":true})
+			result.append({"tile":key,"origin":item.origin,"material":id,"transforms":item.transforms,"colors":item.get("colors",[]),"home_level":item.home_level,"detail":true})
 	return result
 
 func _compiled_merge_details(tiles: Dictionary) -> void:
@@ -3007,6 +3337,11 @@ func _compiled_restore(snapshot: Dictionary) -> bool:
 	geographic_rendered = data.rendered
 	incident_services = data.services
 	height_sources = data.heights
+	var cached_qa: Dictionary = data.get("district_quality",{})
+	var sidewalk_count: int = district_quality.sidewalk_repairs
+	district_quality.merge(cached_qa,true)
+	district_quality.sidewalk_repairs = sidewalk_count
+	print("MyCity QA arquitectura (caché): ",district_quality)
 	npc_doorways = data.npc_doors
 	monte_walkways = data.walkways
 	kept_footprints = kept
@@ -3028,6 +3363,12 @@ func _compiled_track_visual(tile: Vector2i,node: GeometryInstance3D) -> void:
 	compiled_visual_chunks[tile].append({"node":node,"margin":margin})
 
 func _compiled_update_visuals(focus: Vector3) -> void:
+	# Extend structural visibility for aerial inspection without loading every
+	# small decorative prop. Horizontal distances keep high-altitude tiles visible.
+	var controller = get_parent()
+	var flying: bool = controller!=null and controller.get("free_flight")==true
+	var show_radius := 1450.0 if flying else COMPILED_VISUAL_RADIUS
+	var hide_radius := 1600.0 if flying else COMPILED_VISUAL_HIDE_RADIUS
 	for tile in compiled_visual_chunks:
 		var center := Vector3(float(tile.x)*96.0+48.0,0,float(tile.y)*96.0+48.0)
 		var distance := Vector2(center.x-focus.x,center.z-focus.z).length()
@@ -3036,8 +3377,8 @@ func _compiled_update_visuals(focus: Vector3) -> void:
 			var node: GeometryInstance3D = entry.node
 			if not is_instance_valid(node): continue
 			var margin: float = entry.margin
-			if distance>COMPILED_VISUAL_HIDE_RADIUS+margin and node.visible: node.hide()
-			elif distance<COMPILED_VISUAL_RADIUS+margin and not node.visible: node.show()
+			if distance>hide_radius+margin and node.visible: node.hide()
+			elif distance<show_radius+margin and not node.visible: node.show()
 
 func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 	var key := _compiled_key()
@@ -3083,29 +3424,1369 @@ func _load_or_compile_buildings(public_anchor: Vector3) -> void:
 		return
 	var kept: Array = []
 	for fp in kept_footprints: kept.append(String(fp.id))
-	var data := {"materials":compiled_materials,"details":details,"editable":editable_buildings,"rendered":geographic_rendered,"services":incident_services,"heights":height_sources,"npc_doors":npc_doorways,"walkways":monte_walkways,"kept":kept,"landmark_sites":real_facade_sites,"mapped":mapped_buildings,"market_drawn":market_drawn,"history_count":monte_history_count,"architecture_rejected":architecture_rejected}
-	data["monte_block"] = real_facades.monte_block.report()
+	var data := {"materials":compiled_materials,"details":details,"editable":editable_buildings,"rendered":geographic_rendered,"services":incident_services,"heights":height_sources,"npc_doors":npc_doorways,"walkways":monte_walkways,"kept":kept,"landmark_sites":real_facade_sites,"mapped":mapped_buildings,"market_drawn":market_drawn,"district_quality":district_quality,"monte_block":real_facades.monte_block.report()}
 	var save_started := Time.get_ticks_msec()
 	var written := CompiledCache.write(key,packed,data)
 	print("MyCity caché escena compilada: ", "guardada" if written else "no disponible"," · ",Time.get_ticks_msec()-save_started," ms")
 
+# District V2 only replaces unedited ordinary OSM footprints. The old path
+# remains authoritative for named landmarks, mission sites and manual edits.
+func _district_profile(id: String) -> String:
+	var bucket := posmod(("district-portal-v2:"+id).hash(),100)
+	if bucket<10: return "special"
+	if bucket<85: return "columns"
+	# Keep about one third of the previously assigned ruins, restoring
+	# the remaining two thirds as ordinary covered arcades.
+	if bucket<95:
+		return "ruin" if posmod(("ruin-retain-v3:"+id).hash(),3)==0 else "columns"
+	return "open"
+
+func _district_calzada(road: Dictionary) -> bool:
+	if _arcade_edge(road): return true
+	for name_value in [String(road.get("name",""))]+road.get("aliases",[]):
+		if geography.is_calzada(String(name_value)): return true
+	return false
+
+func _district_home_reserved(poly: PackedVector2Array,points: Array) -> bool:
+	for point in points:
+		var p := Vector2(point.x,point.z)
+		if Geometry2D.is_point_in_polygon(p,poly): return true
+		for i in range(poly.size()):
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p,poly[i],poly[(i+1)%poly.size()]))<3.0: return true
+	return false
+
+func _district_area(poly: PackedVector2Array) -> float:
+	var area := 0.0
+	for i in range(poly.size()):
+		area += poly[i].cross(poly[(i+1)%poly.size()])
+	return absf(area)*.5
+
+func _district_cut(poly: PackedVector2Array,front: Dictionary,depth: float) -> PackedVector2Array:
+	# Intersect with a true finite half-plane covering the parcel. This
+	# supports concave lots when the rear remains one connected polygon.
+	var mid: Vector3 = front.mid
+	var n3: Vector3 = front.normal
+	var n := Vector2(n3.x,n3.z)
+	var t := Vector2(-n.y,n.x)
+	var origin := Vector2(mid.x,mid.z)-n*depth
+	var reach := depth+10.0
+	for p in poly: reach = maxf(reach,p.distance_to(origin)+10.0)
+	var half_plane := PackedVector2Array([origin-t*reach,origin+t*reach,origin+t*reach-n*reach,origin-t*reach-n*reach])
+	var pieces := Geometry2D.intersect_polygons(poly,half_plane)
+	if pieces.size()!=1: return PackedVector2Array()
+	var cut: PackedVector2Array = pieces[0]
+	if cut.size()<3 or Geometry2D.triangulate_polygon(cut).is_empty() or _district_area(cut)<maxf(5.0,_district_area(poly)*.32): return PackedVector2Array()
+	var a: Vector3 = front.a
+	var b: Vector3 = front.b
+	var samples := maxi(3,ceili(a.distance_to(b)/2.0))
+	var valid := 0
+	for i in range(samples):
+		var p := a.lerp(b,(float(i)+.5)/float(samples))-n3*(depth-.045)
+		if _wall_has_opening(cut,p,n3): valid += 1
+	if float(valid)/float(samples)<.50: return PackedVector2Array()
+	return cut
+
+func _district_condition(id: String) -> int:
+	var bucket := posmod(("condition-v5:"+id).hash(),100)
+	return 0 if bucket<12 else (1 if bucket<38 else (2 if bucket<80 else 3))
+
+func _district_condition_paint(paint: Color,condition: int) -> Color:
+	match condition:
+		0: return paint.lightened(.08)
+		1: return paint
+		2: return paint.lerp(Color("#b4ab97"),.13)
+		_: return paint.lerp(Color("#9e9281"),.30)
+
+func _district_palette(seed_value: int) -> Color:
+	# Reference photographs and Calzada video: warm chalk, cement, washed
+	# colonial blues, mint, ochre and old rose. Dark saturated colors are accents.
+	var colors := ["#d8d3c5","#d2c6ad","#c7bba4","#e0d9ca","#c8c6bc","#d9cdb8","#e2e0d5","#a5a49c","#b9b5ab","#aaa69c","#c1bfb6","#82a8c7","#8dbbc3","#a8c8d0","#a4bba5","#99c585","#d1b77d","#bca16b","#c49c91","#c1a8a0"]
+	return Color(colors[posmod(seed_value,colors.size())])
+
+func _district_inside(poly: PackedVector2Array,p: Vector3,t: Vector3,n: Vector3,half_width: float,half_depth: float) -> bool:
+	for x in [-1.0,1.0]:
+		for z in [-1.0,1.0]:
+			var q := p+t*float(x)*half_width+n*float(z)*half_depth
+			if not Geometry2D.is_point_in_polygon(Vector2(q.x,q.z),poly): return false
+	return true
+
+func _district_step(q: Vector3,n: Vector3,width: float,angle: float,steps: int,id: String) -> float:
+	if steps<=0: return 0.0
+	var reach := .27*float(steps)
+	var first := q+n*.04
+	var last := first+n*reach
+	var shape := street_geometry.rect(first,last,width+.12)
+	# Keep a clear metre to the carriageway, even at an oblique junction.
+	var safety := street_geometry.rect(first,last+n*1.0,width+.18)
+	for road_poly in street_geometry.near(street_geometry.road_index,safety):
+		if not Geometry2D.intersect_polygons(safety,road_poly).is_empty(): return 0.0
+	for other in geography.footprints_near(q,3.0):
+		if String(other.id)!=id and not Geometry2D.intersect_polygons(shape,other.poly).is_empty(): return 0.0
+	if _market_reserved(shape) or real_facades.reserved(shape): return 0.0
+	for lot in _lots_near(q):
+		if not Geometry2D.intersect_polygons(shape,_lot_polygon(lot)).is_empty(): return 0.0
+	var concrete := _mat("old_stone",Color("#a5a095"))
+	# Visual threshold steps; do not obstruct existing pedestrian physics.
+	_cube(first+n*reach*.5+Vector3.UP*.075,Vector3(width+.12,.15,reach),concrete,angle)
+	if steps==2:
+		_cube(first+n*.135+Vector3.UP*.225,Vector3(width+.12,.15,.27),concrete,angle)
+	return .15*float(steps)
+
+# Find the actual wall at each bay after a polygon setback. A stepped
+# frontage must not lose all its ground-floor doors just because its
+# rear wall is not at the same depth as the first street-facing edge.
+func _district_wall_point(poly: PackedVector2Array,p: Vector3,t: Vector3,n: Vector3,half_width: float,expected: float) -> Dictionary:
+	var q := p+n*(expected+.045)
+	if _wall_has_opening(poly,q,n) and _wall_has_opening(poly,q-t*half_width,n) and _wall_has_opening(poly,q+t*half_width,n):
+		return {"p":q}
+	var origin := Vector2(p.x,p.z)
+	var normal2 := Vector2(n.x,n.z)
+	var best := INF
+	var result: Dictionary = {}
+	for i in range(poly.size()):
+		var a := poly[i]
+		var b := poly[(i+1)%poly.size()]
+		var axis := (b-a).normalized()
+		if absf(axis.dot(Vector2(t.x,t.z)))<.96: continue
+		var hit: Variant = Geometry2D.segment_intersects_segment(origin+normal2*.16,origin-normal2*3.2,a,b)
+		if hit==null: continue
+		var at := Vector3(hit.x,0,hit.y)+n*.045
+		if not _wall_has_opening(poly,at,n) or not _wall_has_opening(poly,at-t*half_width,n) or not _wall_has_opening(poly,at+t*half_width,n): continue
+		var distance := p.distance_squared_to(at)
+		if distance<best:
+			best = distance
+			result = {"p":at}
+	return result
+
+# Stable family selection per footprint, independent of portal and ruin mix.
+func _district_family(id: String,avenue: bool) -> String:
+	var bucket := posmod(("architecture-family-v4:"+id).hash(),100)
+	if avenue:
+		if bucket<22: return "colonial"
+		if bucket<55: return "republican"
+		if bucket<70: return "deco"
+		if bucket<85: return "modern"
+		return "commercial"
+	if bucket<40: return "popular"
+	if bucket<63: return "colonial"
+	if bucket<82: return "republican"
+	if bucket<90: return "deco"
+	return "modern"
+
+func _district_projection_clear(p: Vector3,n: Vector3,width: float,depth: float) -> bool:
+	var shape := street_geometry.rect(p+n*.02,p+n*depth,width)
+	for road_poly in street_geometry.near(street_geometry.road_index,shape):
+		if not Geometry2D.intersect_polygons(shape,road_poly).is_empty():
+			district_quality.blocked_projections += 1
+			return false
+	for other in geography.footprints_near(p,width+depth+1.0):
+		if not Geometry2D.intersect_polygons(shape,other.poly).is_empty():
+			district_quality.blocked_projections += 1
+			return false
+	return true
+
+func _district_lit_glass() -> StandardMaterial3D:
+	if district_window_light==null:
+		district_window_light = _mat("district_lit_window",Color("#596663"))
+		district_window_light.roughness = .40
+		district_window_light.metallic = .07
+		district_window_light.emission = Color("#edc38b")
+		district_window_light.emission_energy_multiplier = .62
+		district_window_light.emission_enabled = district_windows_night
+	return district_window_light
+
+func update_district_windows(minutes: float) -> void:
+	var night := minutes>=1140.0 or minutes<360.0
+	district_windows_night = night
+	# Restored compiled batches reference the same base material in mats.
+	if mats.has("district_lit_window"):
+		var glass: StandardMaterial3D = _district_lit_glass()
+		glass.emission_enabled = night
+
+func _district_joinery(q: Vector3,t: Vector3,n: Vector3,y: float,w: float,h: float,s: int,family: String,join: StandardMaterial3D,stone: StandardMaterial3D,iron: StandardMaterial3D,window: bool) -> void:
+	var angle := atan2(n.x,n.z)
+	var ornate := family in ["colonial","republican","deco"]
+	var edge := .11 if ornate else .065
+	var material := stone if ornate else join
+	for side in [-1.0,1.0]:
+		_cube(q+t*float(side)*(w*.5-edge*.5)+n*.065+Vector3.UP*y,Vector3(edge,h,.105),material,angle)
+	_cube(q+n*.07+Vector3.UP*(y+h*.5-edge*.5),Vector3(w,edge,.12),material,angle)
+	if not window: return
+	_cube(q+n*.08+Vector3.UP*(y-h*.5+edge*.5),Vector3(w,edge,.13),material,angle)
+	var glass := _district_lit_glass() if posmod(s,5)==0 else _mat("district_window_glass",Color("#41565a"))
+	var board := _mat("district_window_board",Color("#8a7964"))
+	match posmod(s,7):
+		0,1:
+			# Wooden or painted shutters with narrow slats.
+			for side in [-1.0,1.0]:
+				var p := q+t*float(side)*w*.24+n*.08
+				_cube(p+Vector3.UP*y,Vector3(w*.40,h*.84,.045),join,angle)
+				for k in range(5):
+					_cube(p+n*.025+Vector3.UP*(y+h*(float(k)/5.0-.32)),Vector3(w*.34,.028,.025),iron,angle,false,true)
+		2:
+			# A closed leaf next to a dark opening suggests an open window.
+			_cube(q-t*w*.23+n*.075+Vector3.UP*y,Vector3(w*.43,h*.85,.05),join,angle)
+		3:
+			_cube(q+n*.055+Vector3.UP*y,Vector3(w*.82,h*.82,.045),glass,angle)
+			_cube(q+n*.09+Vector3.UP*y,Vector3(w*.82,.045,.045),join,angle)
+		4:
+			for k in range(5):
+				_cube(q+t*(float(k)/4.0-.5)*w*.80+n*.12+Vector3.UP*y,Vector3(.033,h*.83,.035),iron,angle,false,true)
+			_cube(q+n*.13+Vector3.UP*y,Vector3(w*.80,.035,.04),iron,angle,false,true)
+		5:
+			# Occasional boarded lower section, not a random solid window.
+			_cube(q+n*.068+Vector3.UP*(y-h*.20),Vector3(w*.80,h*.38,.035),board,angle)
+		_:
+			_cube(q+n*.068+Vector3.UP*y,Vector3(.05,h*.84,.05),join,angle)
+	if ornate:
+		_cube(q+n*.08+Vector3.UP*(y+h*.5+.035),Vector3(w+.12,.075,.17),stone,angle)
+
+func _district_balcony(q: Vector3,t: Vector3,n: Vector3,y: float,w: float,s: int,family: String,stone: StandardMaterial3D,iron: StandardMaterial3D) -> void:
+	var angle := atan2(n.x,n.z)
+	var width := w+.30
+	_cube(q+n*.23+Vector3.UP*y,Vector3(width,.18,.46),stone,angle)
+	# Some owners have enclosed the original balcony with light aluminum
+	# frames and mismatched panels. Everything sits on its existing slab.
+	if posmod(s,11)==0:
+		var aluminum := _mat("district_enclosure_frame",Color("#a9aaa1"))
+		var glass := _mat("district_enclosure_glass",Color("#667b7e"))
+		var panel := _mat("district_enclosure_panel",Color("#b6bcad"))
+		var height := 1.75
+		_cube(q+n*.43+Vector3.UP*(y+.38),Vector3(width,.58,.06),panel,angle)
+		for j in range(3):
+			var p := q+t*(float(j)-1.0)*width/3.0+n*.43
+			_cube(p+Vector3.UP*(y+1.13),Vector3(width/3.0-.045,.90,.04),glass,angle)
+			_cube(p-t*width/6.0+Vector3.UP*(y+height*.5),Vector3(.055,height,.08),aluminum,angle)
+		_cube(q+n*.40+Vector3.UP*(y+height),Vector3(width,.08,.15),aluminum,angle)
+		for side in [-1.0,1.0]:
+			_cube(q+t*float(side)*width*.48+n*.22+Vector3.UP*(y+.90),Vector3(.055,1.68,.42),glass,angle)
+		return
+	_cube(q+n*.45+Vector3.UP*(y+.86),Vector3(width,.065,.06),iron,angle)
+	for k in range(7):
+		var p := q+t*(float(k)/6.0-.5)*width*.94+n*.45
+		_cube(p+Vector3.UP*(y+.48),Vector3(.035,.75,.035),iron,angle,false,true)
+		if family in ["colonial","republican"] and k%2==1:
+			_cube(p+Vector3.UP*(y+.53),Vector3(.11,.13,.035),iron,angle,false,true)
+	for side in [-1.0,1.0]:
+		var p := q+t*float(side)*width*.47+n*.25
+		_cube(p+Vector3.UP*(y+.86),Vector3(.05,.06,.39),iron,angle)
+		_cube(p+Vector3.UP*(y-.18),Vector3(.15,.24,.30),stone,angle,false,true)
+	if posmod(s,5)==0:
+		var cloth := _mat("district_laundry_"+str(posmod(s,3)),[Color("#d6cfc0"),Color("#9db4bd"),Color("#b3867a")][posmod(s,3)])
+		_cube(q+t*w*.20+n*.455+Vector3.UP*(y+.58),Vector3(.39,.50,.025),cloth,angle,false,true)
+	elif posmod(s,5)==1:
+		var pot := _mat("district_pot",Color("#98604a"))
+		var leaves := _mat("district_leaves",Color("#526943"))
+		_cube(q+t*w*.25+n*.23+Vector3.UP*(y+.20),Vector3(.22,.22,.20),pot,angle,false,true)
+		_cube(q+t*w*.25+n*.23+Vector3.UP*(y+.39),Vector3(.28,.22,.25),leaves,angle,false,true)
+
+func _district_awning(q: Vector3,t: Vector3,n: Vector3,w: float,y: float,s: int) -> void:
+	var angle := atan2(n.x,n.z)
+	var cloth := _mat("district_awning_"+str(posmod(s,3)),[Color("#50736e"),Color("#507d92"),Color("#9e6f51")][posmod(s,3)])
+	var ivory := _mat("district_awning_ivory",Color("#c8c3b0"))
+	# Short canvas canopy seated into the wall, above walking clearance.
+	for k in range(7):
+		var p := q+t*((float(k)+.5)/7.0-.5)*w
+		var mat := cloth if k%2==0 else ivory
+		_cube(p+n*.21+Vector3.UP*y,Vector3(w/7.0+.006,.09,.42),mat,angle)
+		_cube(p+n*.42+Vector3.UP*(y-.08),Vector3(w/7.0+.006,.15,.045),mat,angle)
+
+func _district_ac(q: Vector3,n: Vector3,y: float,angle: float) -> void:
+	var housing := _mat("district_ac",Color("#b3b5ae"))
+	var vent := _mat("district_ac_vent",Color("#747b77"))
+	_cube(q+n*.12+Vector3.UP*y,Vector3(.48,.32,.25),housing,angle,false,true)
+	for k in range(4):
+		_cube(q+n*.255+Vector3.UP*(y-.09+float(k)*.055),Vector3(.36,.023,.025),vent,angle,false,true)
+
+func _district_weather(poly: PackedVector2Array,q: Vector3,t: Vector3,n: Vector3,y: float,w: float,bay: float,s: int,seed_value: int,condition: int) -> void:
+	if condition==0 or posmod(s,6)>(1+condition): return
+	var angle := atan2(n.x,n.z)
+	var paint := _district_palette(seed_value)
+	var grime_color := paint.lerp(Color("#70695d"),.12+float(condition)*.10)
+	var repair := _mat("district_damp_"+grime_color.to_html(false),grime_color)
+	var spot := q+t*minf(bay*.38,w*.5+.22)
+	if not _wall_has_opening(poly,spot,n): return
+	# Narrow water runs follow gravity; no repeated high-contrast mottling.
+	for k in range(2):
+		var p := spot+t*(float(k)*.055-.025)
+		if not _wall_has_opening(poly,p,n): continue
+		var height := .20+float(posmod(s+k*7,5))*.10*float(condition)
+		_cube(p-n*.025+Vector3.UP*(y-height*.5),Vector3(.04,height,.04),repair,angle,false,true)
+	if condition>=2 and posmod(s,4)==0:
+		var cement := _mat("district_exposed_plaster",Color("#a59a87"))
+		var brick := _mat("district_exposed_brick",Color("#99745d"))
+		for k in range(3):
+			var patch := spot+t*(float(k)-1.0)*.065
+			if not _wall_has_opening(poly,patch,n): continue
+			var ph := .10+float(posmod(s+k*3,4))*.055
+			_cube(patch-n*.032+Vector3.UP*(y-.10-float(k)*.035),Vector3(.12,ph,.025),cement,angle,false,true)
+			if condition==3:
+				_cube(patch-n*.016+Vector3.UP*(y-.13-float(k)*.035),Vector3(.07,.045,.015),brick,angle,false,true)
+
+func _district_roof_details(poly: PackedVector2Array,center: Vector3,h: float,seed_value: int,family: String) -> void:
+	if h<2.8 or h>16.0: return
+	var parapet := _mat("district_parapet_"+str(posmod(seed_value,20)),_district_palette(seed_value).darkened(.08))
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,h,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,h,poly[(e+1)%poly.size()].y)
+		var length := a.distance_to(b)
+		if length<1.2: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var p := mid-n*.16
+		if not _district_inside(poly,p,t,n,(length-.42)*.5,.10): continue
+		var rise := .42 if family=="modern" else (.68 if family=="republican" else .50)
+		_cube(p+Vector3.UP*rise*.5,Vector3(length-.42,rise,.20),parapet,atan2(n.x,n.z))
+	var p := Vector3(center.x,h,center.z)
+	if not _district_inside(poly,p,Vector3.RIGHT,Vector3.BACK,1.1,1.1): return
+	if seed_value%7==0 and _district_inside(poly,p,Vector3.RIGHT,Vector3.BACK,1.35,1.10):
+		var wall := _mat("mapped_wall_roof_annex_"+str(posmod(seed_value,20)),_district_palette(seed_value).darkened(.09))
+		var lid := _mat("district_roof_annex_lid",Color("#98958a"))
+		_cube(p+Vector3.UP*1.06,Vector3(2.40,2.12,1.90),wall,0.0,false,true)
+		_cube(p+Vector3.UP*2.14,Vector3(2.62,.16,2.12),lid,0.0,false,true)
+		_cube(p+Vector3(0,1.02,.965),Vector3(.66,1.86,.035),_mat("district_roof_door",Color("#54554b")),0.0,false,true)
+		return
+	if seed_value%3==0:
+		_havana_roof_cistern(poly,center,h)
+	elif seed_value%3==1:
+		var tank := _mat("district_roof_blue",Color("#365e91"))
+		var stand := _mat("district_roof_stand",Color("#99968c"))
+		_cube(p+Vector3.UP*.12,Vector3(1.10,.24,.90),stand,0.0,false,true)
+		_cube(p+Vector3.UP*.62,Vector3(.82,.76,.72),tank,0.0,false,true)
+		_cube(p+Vector3.UP*1.03,Vector3(.86,.08,.76),tank,0.0,false,true)
+	if seed_value%4==0:
+		var aerial := _mat("district_aerial",Color("#666a66"))
+		var at := p+Vector3(.55,0,.55)
+		_cube(at+Vector3.UP*.75,Vector3(.05,1.5,.05),aerial,0.0,false,true)
+		_cube(at+Vector3.UP*1.42,Vector3(.90,.045,.045),aerial,0.0,false,true)
+		for k in range(3):
+			_cube(at+Vector3((float(k)-1.0)*.30,1.42,0),Vector3(.045,.045,.48),aerial,0.0,false,true)
+
+# Real shallow wall cavities: a decorative recess is not an accessible
+# interior. Keep the canonical collision surface for closed dwellings.
+func _district_shop_display(q: Vector3,t: Vector3,n: Vector3,w: float,lift: float,_h: float,s: int) -> void:
+	var angle := atan2(n.x,n.z)
+	var timber := _mat("district_shop_counter",Color("#8b7560"))
+	var shelf := _mat("district_shop_shelf",Color("#b9ae97"))
+	var goods := _mat("district_shop_goods_"+str(posmod(s,3)),[Color("#b69b60"),Color("#82977e"),Color("#a27c68")][posmod(s,3)])
+	_cube(q+n*.22+Vector3.UP*(lift+.47),Vector3(w*.76,.90,.22),timber,angle)
+	for k in range(2):
+		var y := lift+1.30+float(k)*.38
+		_cube(q+n*.10+Vector3.UP*y,Vector3(w*.82,.065,.16),shelf,angle)
+		for j in range(3):
+			_cube(q+t*(float(j)-1.0)*w*.22+n*.13+Vector3.UP*(y+.12),Vector3(w*.13,.17,.12),goods,angle,false,true)
+	district_quality.shops += 1
+
+func _district_recess(poly: PackedVector2Array,q: Vector3,t: Vector3,n: Vector3,w: float,y0: float,y1: float,depth: float,holes: Array) -> Vector3:
+	var wall_at := q-n*.045
+	if w<.55 or y1-y0<.6:
+		return q
+	for side in [-.5,0.0,.5]:
+		var inside := wall_at+t*w*float(side)-n*(depth+.035)
+		if not Geometry2D.is_point_in_polygon(Vector2(inside.x,inside.z),poly):
+			district_quality.recess_fallbacks += 1
+			return q
+	# Locate a single supporting edge; openings never cross a corner.
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,0,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,0,poly[(e+1)%poly.size()].y)
+		var axis := (b-a).normalized()
+		if absf(axis.dot(t))<.995: continue
+		var u := (wall_at-a).dot(axis)
+		if (a+axis*u).distance_to(wall_at)>.065 or u-w*.5<.04 or u+w*.5>a.distance_to(b)-.04: continue
+		var rect := Rect2(u-w*.5,y0,w,y1-y0)
+		for old in holes:
+			if int(old.edge)==e and rect.intersects(old.rect):
+				district_quality.recess_fallbacks += 1
+				return q
+		holes.append({"edge":e,"rect":rect,"depth":depth,"normal":n})
+		district_quality.recesses += 1
+		return q-n*depth
+	district_quality.recess_fallbacks += 1
+	return q
+
+func _district_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,n: Vector3) -> void:
+	for p in [a,b,c,a,c,d]:
+		st.set_normal(n)
+		st.add_vertex(p)
+
+func _district_recess_extrude(poly: PackedVector2Array,bottom: float,top: float,mat: StandardMaterial3D,tile: Vector2i,holes: Array) -> bool:
+	if holes.is_empty(): return _extrude(poly,bottom,top,mat,tile)
+	var geometry := _extrusion_geometry(poly,bottom,top)
+	var vertices: PackedVector3Array = geometry.vertices
+	var normals: PackedVector3Array = geometry.normals
+	if vertices.is_empty(): return false
+	mat = _textured(mat,Vector3(float(tile.x)*96.0+48.0,0,float(tile.y)*96.0+48.0))
+	var paint := _palette_paint(mat)
+	mat = paint.material
+	var key := str(tile)+":"+str(mat.get_instance_id())
+	if not map_surfaces.has(key):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(mat)
+		map_surfaces[key] = surface
+	var st: SurfaceTool = map_surfaces[key]
+	st.set_color(paint.color)
+	var roof_count := normals.size()-poly.size()*2
+	for i in range(roof_count):
+		for j in range(3):
+			st.set_normal(normals[i])
+			st.add_vertex(vertices[i*3+j])
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,0,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,0,poly[(e+1)%poly.size()].y)
+		var t := (b-a).normalized()
+		var length := a.distance_to(b)
+		var n: Vector3 = normals[roof_count+e*2]
+		var cuts: Array = []
+		var xs: Array[float] = [0.0,length]
+		for hole in holes:
+			if int(hole.edge)!=e: continue
+			var rect: Rect2 = hole.rect
+			if rect.position.y<bottom-.001 or rect.end.y>top+.001: continue
+			cuts.append(hole)
+			xs.append(rect.position.x)
+			xs.append(rect.end.x)
+		xs.sort()
+		for i in range(xs.size()-1):
+			var left := xs[i]
+			var right := xs[i+1]
+			if right-left<.0001: continue
+			var ys: Array[float] = [bottom,top]
+			var active: Array = []
+			for hole in cuts:
+				var rect: Rect2 = hole.rect
+				if (left+right)*.5>rect.position.x and (left+right)*.5<rect.end.x:
+					ys.append(rect.position.y)
+					ys.append(rect.end.y)
+					active.append(rect)
+			ys.sort()
+			for j in range(ys.size()-1):
+				var low := ys[j]
+				var high := ys[j+1]
+				if high-low<.0001: continue
+				var skip := false
+				for rect in active:
+					if (low+high)*.5>rect.position.y and (low+high)*.5<rect.end.y: skip = true
+				if skip: continue
+				_district_quad(st,a+t*left+Vector3.UP*low,a+t*left+Vector3.UP*high,a+t*right+Vector3.UP*high,a+t*right+Vector3.UP*low,n)
+		for hole in cuts:
+			var rect: Rect2 = hole.rect
+			var inward: Vector3 = -Vector3(hole.normal)*float(hole.depth)
+			var p0 := a+t*rect.position.x+Vector3.UP*rect.position.y
+			var p1 := a+t*rect.end.x+Vector3.UP*rect.position.y
+			var p2 := a+t*rect.end.x+Vector3.UP*rect.end.y
+			var p3 := a+t*rect.position.x+Vector3.UP*rect.end.y
+			_district_quad(st,p0,p0+inward,p3+inward,p3,t)
+			_district_quad(st,p1,p2,p2+inward,p1+inward,-t)
+			_district_quad(st,p0,p1,p1+inward,p0+inward,Vector3.UP)
+			_district_quad(st,p3,p3+inward,p2+inward,p2,Vector3.DOWN)
+			_district_quad(st,p0+inward,p3+inward,p2+inward,p1+inward,Vector3(hole.normal))
+	# Full solid collision: these are visual niches, not enterable buildings.
+	if not map_collision.has(tile): map_collision[tile] = []
+	map_collision[tile].append_array(Array(vertices))
+	return true
+
+func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVector2Array,h: float,ground_offset: float,upper_offset: float,ceiling: float,seed_value: int,id: String,covered: bool,family: String,ground_holes: Array,upper_holes: Array,condition: int) -> void:
+	var a: Vector3 = face.a
+	var b: Vector3 = face.b
+	var n: Vector3 = face.normal
+	var t := (b-a).normalized()
+	var length := a.distance_to(b)
+	if length<1.55: return
+	var angle := atan2(n.x,n.z)
+	var rhythm := 2.65 if family=="popular" else (3.65 if family=="modern" or family=="commercial" else 3.15)
+	var count := maxi(1,roundi(length/(rhythm+float(posmod(seed_value,4))*.12)))
+	var step := length/float(count)
+	var stone := _mat("facade_trim",Color("#c5baa5"))
+	var iron := _mat("facade_iron",Color("#393d3a"))
+	var dark := _mat("facade_shadow",Color("#414b4a"))
+	var joinery := ["#466759","#70483a","#416875","#a5a29a","#557278","#493d36","#8e9694","#80534a"]
+	var visible_bays := 0
+	var interior := bool(face.get("interior",false))
+	var nearby: Array = geography.footprints_near(Vector3(face.mid),length*.5+13.0) if interior else []
+	district_quality.fronts += 1
+	for i in range(count):
+		var s := posmod(seed_value+i*17,997)
+		var p := a+t*(float(i)+.5)*step
+		var gap := _havana_gap(p,n,id,nearby) if interior else {"width":12.0,"id":""}
+		if interior and float(gap.width)<1.15: continue
+		if interior: s = posmod(s+hash(Vector3(face.mid)),997)
+		var q := p+n*(ground_offset+.045)
+		var w := minf(step*(.68 if family in ["modern","commercial"] else .52),2.15 if family in ["modern","commercial"] else 1.48)
+		var door_h := minf(2.85 if family in ["colonial","republican","deco"] else 2.45,ceiling-.25)
+		var kind := posmod(s,joinery.size())
+		var join := _mat("district_joinery_"+str(kind),Color(joinery[kind]))
+		var window_only := i>0 and posmod(s,4)==0 and not bool(face.get("corner",false))
+		var ground_bay := _district_wall_point(ground,p,t,n,w*.5,ground_offset)
+		if ground_bay.is_empty() and w>.75:
+			w *= .70
+			ground_bay = _district_wall_point(ground,p,t,n,w*.5,ground_offset)
+		if not ground_bay.is_empty(): q = ground_bay.p
+		if door_h>1.85 and not ground_bay.is_empty():
+			visible_bays += 1
+			var exterior := q
+			if window_only:
+				q = _district_recess(ground,q,t,n,w,1.075,2.225,.19,ground_holes)
+				_cube(q+Vector3.UP*1.65,Vector3(w,1.15,.08),dark,angle)
+				_cube(q+n*.07+Vector3.UP*1.65,Vector3(.07,1.15,.07),join,angle)
+				for bar in [-.30,0.0,.30]:
+					_cube(q+t*w*float(bar)+n*.12+Vector3.UP*1.65,Vector3(.035,1.18,.04),iron,angle)
+				_cube(q+n*.09+Vector3.UP*1.04,Vector3(w+.16,.12,.18),stone,angle)
+				_district_joinery(q,t,n,1.65,w,1.15,s,family,join,stone,iron,true)
+				q = exterior
+			else:
+				var garage := not interior and step>3.2 and (posmod(s,6)==0 or (family=="commercial" and posmod(s,3)==0))
+				# Garages have wider steel shutters, but only where the bay fits.
+				if garage:
+					var wider := minf(step*.72,2.45)
+					if _wall_has_opening(ground,q-t*wider*.5,n) and _wall_has_opening(ground,q+t*wider*.5,n): w = wider
+				var lift := 0.0
+				if not interior and not covered and not garage and posmod(s,5)<3:
+					lift = _district_step(q,n,w,angle,1+posmod(s,2),id)
+				door_h = minf(door_h,ceiling-.20-lift)
+				var display_shop := family=="commercial" and not garage and posmod(s,5)==0 and door_h>2.15
+				q = _district_recess(ground,q,t,n,w,lift,lift+door_h,.55 if display_shop else .18,ground_holes)
+				var recessed_shop := display_shop and q.distance_to(exterior)>.35
+				_cube(q+Vector3.UP*(lift+door_h*.5),Vector3(w,door_h,.075),dark if recessed_shop else join,angle)
+				_register_npc_door(exterior+n*.07,n,"shop" if family=="commercial" else "home",w)
+				if recessed_shop:
+					_district_shop_display(q,t,n,w,lift,door_h,s)
+				elif garage:
+					for k in range(7):
+						_cube(q+n*.05+Vector3.UP*(.28+float(k)*.25),Vector3(w*.94,.035,.035),iron,angle)
+				elif absf(door_h-2.45)<.12 and lift==0.0:
+					_havana_door_detail(q,t,n,w,angle,kind,i,join,iron)
+				else:
+					_cube(q+n*.055+Vector3.UP*(lift+door_h*.56),Vector3(w*.72,door_h*.27,.028),dark,angle)
+				_cube(q+n*.06+Vector3.UP*(lift+door_h+.08),Vector3(w+.18,.13,.15),stone,angle)
+				_district_joinery(q,t,n,lift+door_h*.5,w,door_h,s,family,join,stone,iron,false)
+				q = exterior
+				if family=="commercial" and not covered and posmod(s,4)==0 and ceiling>=3.05 and w+.18<step and _district_projection_clear(q,n,w+.18,.45):
+					_district_awning(q,t,n,w+.15,ceiling-.14,s)
+				if not garage and posmod(s,4)==0:
+					var number_at := q+t*(w*.5+.15)
+					if _wall_has_opening(ground,number_at,n):
+						_cube(number_at+n*.034+Vector3.UP*1.68,Vector3(.16,.11,.035),iron,angle,false,true)
+						_cube(number_at+n*.056+Vector3.UP*1.68,Vector3(.085,.025,.012),stone,angle,false,true)
+			# Repairs sit next to, not across, the opening.
+			var patch_pos := q+t*minf(step*.36,w*.5+.28)
+			if condition>=2 and posmod(s,3)!=0 and _wall_has_opening(ground,patch_pos,n):
+				var repair := _mat("plaster_repair_"+str(posmod(s,4)),[Color("#968d7b"),Color("#b7a898"),Color("#c6c0b2"),Color("#a89b83")][posmod(s,4)])
+				_cube(patch_pos+n*.012+Vector3.UP*(.45+float(posmod(s,3))*.28),Vector3(minf(.26,step*.12),.22+float(posmod(s,4))*.12,.025),repair,angle, false,true)
+		if interior: _havana_gap_life(p,t,n,step,gap,s,id)
+		var remaining := h-ceiling
+		var floors := clampi(roundi(remaining/3.1),0,24)
+		if remaining<2.25 or floors==0: continue
+		var fh := remaining/float(floors)
+		var upper_bay := _district_wall_point(upper,p,t,n,w*.5,upper_offset)
+		if upper_bay.is_empty() and w>.75:
+			w *= .70
+			upper_bay = _district_wall_point(upper,p,t,n,w*.5,upper_offset)
+		if upper_bay.is_empty(): continue
+		var top_q: Vector3 = upper_bay.p
+		for level in range(floors):
+			var y := ceiling+(float(level)+.5)*fh
+			var wh := minf(2.45 if family in ["colonial","republican","deco"] else 1.85,fh*.72 if family in ["colonial","republican"] else fh*.60)
+			visible_bays += 1
+			var inset := _district_recess(upper,top_q,t,n,w,y-wh*.5,y+wh*.5,.21,upper_holes)
+			_cube(inset+Vector3.UP*y,Vector3(w,wh,.08),_district_lit_glass() if posmod(s+level,13)==0 else dark,angle)
+			_cube(inset+n*.065+Vector3.UP*y,Vector3(.055,wh,.075),join,angle)
+			_district_joinery(inset,t,n,y,w,wh,s+level,family,join,stone,iron,true)
+			var balcony := (not interior or float(gap.width)>=2.6) and (bool(face.get("corner",false)) or posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
+			if balcony and w+.35<step and _district_projection_clear(top_q,n,w+.30,.52):
+				_district_balcony(top_q,t,n,y-wh*.5,w,s+level,family,stone,iron)
+			elif posmod(s+level,9)==0 and level<4:
+				var unit_at := top_q+t*(w*.5+.28)
+				if _wall_has_opening(upper,unit_at,n) and _wall_has_opening(upper,unit_at+t*.25,n) and _district_projection_clear(unit_at,n,.50,.29):
+					_district_ac(unit_at,n,y-wh*.38,angle)
+			_district_weather(upper,top_q,t,n,y-wh*.5,w,step,s+level,seed_value,condition)
+	if visible_bays==0 and length>=5.0:
+		district_quality.blank_fronts += 1
+		if district_quality_examples.size()<40: district_quality_examples.append(id+" | fachada "+str(snappedf(length,.1))+" m sin vanos")
+	# Keep cornices short of shared corners; no detached roofs or billboard walls.
+	# Per-bay cornices follow stepped boundaries, not a detached straight beam.
+	for i in range(count):
+		var p := a+t*(float(i)+.5)*step
+		if interior and float(_havana_gap(p,n,id,nearby).width)<1.15: continue
+		var span := step-.16
+		if span<.50: continue
+		var hit := _district_wall_point(upper,p,t,n,span*.5,upper_offset)
+		if hit.is_empty(): continue
+		var at: Vector3 = hit.p
+		var ornate := family in ["colonial","republican","deco"]
+		_cube(at+n*.045+Vector3.UP*(h-.13),Vector3(span,.22,.20),stone,angle)
+		if ornate:
+			_cube(at+n*.11+Vector3.UP*(h-.31),Vector3(span,.09,.24),stone,angle)
+			_cube(at+n*.04+Vector3.UP*(h-.46),Vector3(span,.11,.16),stone,angle)
+		var floors := clampi(roundi((h-ceiling)/3.1),0,24)
+		if floors>0 and h-ceiling>=2.25 and family!="popular":
+			for level in range(floors):
+				var line_y := ceiling+float(level)*(h-ceiling)/float(floors)
+				_cube(at+n*.045+Vector3.UP*(line_y+.10),Vector3(span,.14,.18),stone,angle)
+		if ornate and posmod(seed_value+i,3)!=0:
+			var pilaster := at+t*(span*.5-.12)
+			if _wall_has_opening(upper,pilaster,n) and h-ceiling>2.25:
+				_cube(pilaster+n*.035+Vector3.UP*((h+ceiling)*.5),Vector3(.15,h-ceiling-.45,.14),stone,angle)
+
+
+func _district_round_band(p: Vector3,mat: StandardMaterial3D) -> void:
+	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
+	var origin := Vector3(float(tile.x)*96.0,0,float(tile.y)*96.0)
+	var key := str(tile)+":"+str(mat.get_instance_id())
+	if not monte_columns.has(key):
+		monte_columns[key] = {"origin":origin,"material":mat,"transforms":[]}
+	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(.356,.94,.356)),p+Vector3.UP*.80-origin))
+
+# High-rise classification is city-wide and never based on street name.
+# Explicit levels take precedence; an unknown height cannot invent a tower.
+func _district_tower_levels(tags: Dictionary,h: float,source: String) -> int:
+	var raw := String(tags.get("building:levels","")).strip_edges()
+	if raw.is_valid_float():
+		var count := float(raw)
+		if is_finite(count) and count>=1.0 and count<=90.0: return roundi(count)
+	if source=="height": return clampi(roundi(h/3.25),1,90)
+	return 0
+
+# A separate family of apartment towers inspired by Torres de Tejas.
+# Preserve the footprint and measured height; detail every exterior edge,
+# including rear and side walls that do not qualify as street frontages.
+func _district_tower(fp: Dictionary,tile: Vector2i,h: float,source: String,levels: int,front: Dictionary) -> bool:
+	var poly: PackedVector2Array = fp.poly
+	if levels<=10 or h<=0.0 or Geometry2D.triangulate_polygon(poly).is_empty(): return false
+	var id := String(fp.id)
+	var variant := posmod(("tower-style:"+id).hash(),3)
+	var palette := [Color("#c6c5b9"),Color("#b1b9b4"),Color("#c8bca8")]
+	var concrete := _mat("mapped_wall_tower_"+str(variant),palette[variant])
+	var band := _mat("tower_band_"+str(variant),palette[variant].darkened(.13))
+	var glass := _mat("tower_glass",Color("#435054"))
+	var glass_alt := _mat("tower_glass_alt",Color("#58676a"))
+	var base_mat := _mat("tower_base_"+str(variant),palette[variant].darkened(.24))
+	concrete.cull_mode = BaseMaterial3D.CULL_DISABLED
+	base_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var step := h/float(levels)
+	# Keep a real walkable arcade when the site already fronts a calzada.
+	var lower := poly
+	var portal_depth := 0.0
+	if not front.is_empty() and _district_calzada(front.road) and step>=2.75:
+		for d in [2.55,2.15,1.65]:
+			var cut := _district_cut(poly,front,float(d))
+			if cut.is_empty(): continue
+			lower = cut
+			portal_depth = float(d)
+			break
+	if not _extrude(lower,0.0,step,base_mat,tile): return false
+	if not _extrude(poly,step,h,concrete,tile): return false
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,0,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,0,poly[(e+1)%poly.size()].y)
+		var width := a.distance_to(b)
+		if width<.80: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var angle := atan2(n.x,n.z)
+		var bay_count := maxi(1,ceili(width/4.2))
+		var bay := width/float(bay_count)
+		for floor in range(1,levels):
+			var y := (float(floor)+.55)*step
+			# Horizontal window ribbons are the dominant Tejas motif.
+			for j in range(bay_count):
+				var p := a+t*(float(j)+.5)*bay
+				var w := bay*(.85 if variant!=2 else .69)
+				var hit := _district_wall_point(poly,p,t,n,w*.5,0.0)
+				if hit.is_empty(): continue
+				var at: Vector3 = hit.p
+				_cube(at+n*.055+Vector3.UP*y,Vector3(w,step*.39,.13),glass_alt if posmod(floor+j,7)==0 else glass,angle)
+				if w>1.35:
+					_cube(at+n*.13+Vector3.UP*y,Vector3(.075,step*.39,.08),band,angle)
+			if width>=2.0:
+				_cube(mid+n*.10+Vector3.UP*(float(floor)*step+.13),Vector3(width-.10,.22,.20),band,angle)
+		# Separate ground-floor entrances from apartment window ribbons.
+		for j in range(bay_count):
+			var p := a+t*(float(j)+.5)*bay
+			var w := minf(bay*.68,2.4)
+			var hit := _district_wall_point(lower,p,t,n,w*.5,0.0)
+			if hit.is_empty(): continue
+			var at: Vector3 = hit.p
+			_cube(at+n*.04+Vector3.UP*(step*.48),Vector3(w,step*.70,.10),glass,angle)
+			_cube(at+n*.10+Vector3.UP*(step*.48),Vector3(.09,step*.70,.08),band,angle)
+	if portal_depth>0.0:
+		var a: Vector3 = front.a
+		var b: Vector3 = front.b
+		var n: Vector3 = front.normal
+		var t := (b-a).normalized()
+		var length := a.distance_to(b)
+		var columns := maxi(2,roundi(length/3.7)+1)
+		for j in range(columns):
+			var p := a+t*(.45+(length-.90)*float(j)/float(columns-1))-n*.40
+			if _district_inside(poly,p,t,n,.28,.28):
+				_cube(p+Vector3.UP*step*.5,Vector3(.48,step,.48),concrete,atan2(n.x,n.z),true)
+		var strip := street_geometry.rect(a-n*portal_depth*.5,b-n*portal_depth*.5,portal_depth-.04)
+		for piece in Geometry2D.intersect_polygons(strip,poly):
+			_draw_street_polygon(piece,.072,band,"tower_portal")
+	var known: Array = geographic_by_building.get(id,[])
+	if not front.is_empty():
+		var used: Array = []
+		for place in known:
+			_geo_facade(place,front,portal_depth>0.0,portal_depth,lower,used)
+	mapped_buildings += 1
+	height_sources[source] = int(height_sources.get(source,0))+1
+	kept_footprints.append(fp)
+	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":source,"name":String(fp.tags.get("name","Edificio")),"protected":not known.is_empty(),"front":front,"district_profile":"tower","tower_levels":levels}
+	return true
+
+func _district_estimated_side_height(id: String) -> float:
+	var bucket := posmod(("side-levels-v3:"+id).hash(),100)
+	return 3.35 if bucket<35 else (6.55 if bucket<75 else 9.75)
+
+func _district_estimated_calzada_height(id: String) -> float:
+	var bucket := posmod(("calzada-levels:"+id).hash(),100)
+	return 4.05 if bucket<7 else (7.35 if bucket<58 else (10.55 if bucket<96 else 13.75))
+
+# Ruins are masonry shells, not a shortened solid extrusion. Real openings
+# reveal the empty interior; every surviving upper pier rests on a lower pier.
+func _district_ruin_shell(poly: PackedVector2Array,h: float,seed_value: int) -> void:
+	var tones := ["#ad9878","#a7a095","#c5b798","#9c8978","#b2a38e"]
+	var tone_index := posmod(seed_value,tones.size())
+	var masonry := _mat("mapped_wall_ruin_"+str(tone_index),Color(tones[tone_index]))
+	var trim := _mat("ruin_cornice",Color("#8f8577"))
+	var exposed := _mat("ruin_exposed_brick",Color("#9b6951"))
+	var iron := _mat("ruin_iron",Color("#514a43"))
+	var stone := _mat("ruin_rubble",Color("#a9a094"))
+	var floors := clampi(roundi(h/3.35),2,4)
+	var floor_height := clampf(h/float(floors),2.65,3.65)
+	for e in range(poly.size()):
+		var a := Vector3(poly[e].x,0,poly[e].y)
+		var b := Vector3(poly[(e+1)%poly.size()].x,0,poly[(e+1)%poly.size()].y)
+		var length := a.distance_to(b)
+		if length<.65: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var check := mid+n*.12
+		if Geometry2D.is_point_in_polygon(Vector2(check.x,check.z),poly): n = -n
+		var angle := atan2(n.x,n.z)
+		var bays := maxi(1,ceili(length/3.15))
+		var bay_width := length/float(bays)
+		for j in range(bays):
+			var s := posmod(seed_value+e*31+j*17,997)
+			var p := a+t*(float(j)+.5)*bay_width-n*.22
+			var width := bay_width-.07
+			if width<.50 or not _district_inside(poly,p,t,n,width*.5,.15): continue
+			var surviving := floors
+			if posmod(s,7)<2: surviving = maxi(1,floors-1)
+			if posmod(s,13)==0: surviving = 1
+			var pier := minf(.55,width*.26)
+			var opening := width-2.0*pier
+			if opening<.48:
+				_cube(p+Vector3.UP*(floor_height*.5),Vector3(width,floor_height,.30),masonry,angle,true)
+				continue
+			for level in range(surviving):
+				var base_y := float(level)*floor_height
+				for side in [-1.0,1.0]:
+					var post := p+t*float(side)*(width-pier)*.5
+					_cube(post+Vector3.UP*(base_y+floor_height*.5),Vector3(pier,floor_height,.30),masonry,angle,true)
+				# Ground floor has door voids and occasional low window sills.
+				var sill := .10 if level==0 else .72
+				if level==0 and posmod(s,4)==0: sill = .70
+				var head := .48 if level==0 else .55
+				_cube(p+Vector3.UP*(base_y+sill*.5),Vector3(opening+.02,sill,.30),masonry,angle,true)
+				_cube(p+Vector3.UP*(base_y+floor_height-head*.5),Vector3(opening+.02,head,.30),masonry,angle,true)
+				if level>0:
+					_cube(p+Vector3.UP*(base_y+.63),Vector3(opening+.12,.15,.38),trim,angle)
+					if posmod(s+level,4)==0:
+						var rail := p+n*.13
+						for k in range(3):
+							_cube(rail+t*(float(k)-1.0)*opening*.29+Vector3.UP*(base_y+1.04),Vector3(.035,.61,.04),iron,angle)
+						_cube(rail+Vector3.UP*(base_y+1.34),Vector3(opening*.82,.045,.05),iron,angle)
+				if posmod(s+level,3)==0:
+					var scar := p+t*(width-pier)*.5+n*.155
+					_cube(scar+Vector3.UP*(base_y+floor_height*.62),Vector3(pier*.60,.48,.022),exposed,angle,false,true)
+			# Broken parapet on top of standing masonry, never unsupported blocks.
+			if posmod(s,3)!=0:
+				var rise := .20+float(posmod(s,5))*.13
+				var crest := p+t*(width-pier)*.5
+				_cube(crest+Vector3.UP*(float(surviving)*floor_height+rise*.5),Vector3(pier*.88,rise,.28),exposed,angle,true)
+			# Rubble behind the original facade. Keep fragments small and
+			# ensure the rotated pieces remain within the original parcel.
+			for k in range(3):
+				var q := p-n*(.60+float(k)*.38)+t*(float(posmod(s+k*7,5))-2.0)*width*.10
+				if not _district_inside(poly,q,t,n,.42,.42): continue
+				var rh := .12+float(posmod(s+k*11,4))*.09
+				_cube(q+Vector3.UP*(rh*.5),Vector3(.38+float(k)*.08,rh,.33),stone if k!=1 else exposed,angle+float(posmod(s+k,7))*.18)
+	# No continuous roof is placed on a collapsed shell.
+
+# Add adjacent, aligned street-facing pieces missed by road sampling.
+# Do not invent a wall or decorate an enclosed party wall.
+func _district_complete_faces(poly: PackedVector2Array,faces: Array) -> Array:
+	var result := faces.duplicate()
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		if a.distance_to(b)<1.55: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var candidate := {"a":a,"b":b,"mid":mid,"normal":n}
+		var exists := false
+		for old in result:
+			if _same_wall(candidate,old): exists = true
+		if exists: continue
+		for old in faces:
+			var on: Vector3 = old.normal
+			var om: Vector3 = old.mid
+			var oa: Vector3 = old.a
+			var ob: Vector3 = old.b
+			if n.dot(on)<.94 or absf((mid-om).dot(n))>1.5: continue
+			if minf(minf(a.distance_to(oa),a.distance_to(ob)),minf(b.distance_to(oa),b.distance_to(ob)))>2.0: continue
+			if not _wall_has_opening(poly,mid+n*.045,n): continue
+			candidate["road"] = old.road
+			candidate["score"] = float(old.get("score",12.0))+1.0
+			result.append(candidate)
+			break
+		if not exists and not result.has(candidate):
+			# Chamfered or curved corners are represented by actual short
+			# polygon edges connecting two different street fronts.
+			var neighbours: Array = []
+			for old in faces:
+				var oa: Vector3 = old.a
+				var ob: Vector3 = old.b
+				var distance := minf(minf(a.distance_to(oa),a.distance_to(ob)),minf(b.distance_to(oa),b.distance_to(ob)))
+				if distance<.24: neighbours.append(old)
+			if neighbours.size()>=2:
+				var f0: Dictionary = neighbours[0]
+				var f1: Dictionary = neighbours[1]
+				var n0: Vector3 = f0.normal
+				var n1: Vector3 = f1.normal
+				if absf(n0.dot(n1))<.85 and n.dot(n0)>.15 and n.dot(n1)>.15 and _wall_has_opening(poly,mid+n*.045,n):
+					candidate["road"] = f0.road
+					candidate["score"] = maxf(float(f0.get("score",12.0)),float(f1.get("score",12.0)))+2.0
+					candidate["corner"] = true
+					result.append(candidate)
+					district_quality.corner_faces += 1
+	return result
+
+func _district_audit_rhythm() -> void:
+	var groups: Dictionary = {}
+	for id in editable_buildings:
+		var record: Dictionary = editable_buildings[id]
+		if record.get("district_profile","")!="residential": continue
+		var front: Dictionary = record.get("front",{})
+		if front.is_empty() or not front.has("road"): continue
+		var road: Dictionary = front.road
+		if not road.has("a_id") or not road.has("b_id"): continue
+		var ra: Vector3 = road.a
+		var rb: Vector3 = road.b
+		var axis := (rb-ra).normalized()
+		var mid: Vector3 = front.mid
+		var side := signf((mid-ra).dot(Vector3(-axis.z,0,axis.x)))
+		var key := String(road.a_id)+":"+String(road.b_id)+":"+str(side)
+		if not groups.has(key): groups[key] = []
+		groups[key].append({"id":String(id),"pos":(mid-ra).dot(axis),"levels":roundi(float(record.height)/3.25)})
+	for group in groups.values():
+		group.sort_custom(func(a,b): return float(a.pos)<float(b.pos))
+		var run := 1
+		for i in range(1,group.size()):
+			if int(group[i].levels)==int(group[i-1].levels) and float(group[i].pos)-float(group[i-1].pos)<22.0:
+				run += 1
+				if run==4:
+					district_quality.repetitive_runs += 1
+					if district_quality_examples.size()<40: district_quality_examples.append(String(group[i].id)+" | cuatro alturas iguales seguidas")
+			else: run = 1
+
+func _district_audit_footprint(fp: Dictionary) -> void:
+	var poly: PackedVector2Array = fp.poly
+	var id := String(fp.id)
+	var center: Vector3 = fp.center
+	var bounds := street_geometry.bounds(poly)
+	for road in street_geometry.near(street_geometry.road_index,poly):
+		var overlap := 0.0
+		for piece in Geometry2D.intersect_polygons(poly,road):
+			overlap += _district_area(piece)
+		if overlap>.60:
+			district_quality.road_overlap += 1
+			if district_quality_examples.size()<40: district_quality_examples.append(id+" | huella OSM sobre calzada")
+			break
+	for other in geography.footprints_near(center,bounds.size.length()*.65+4.0):
+		if String(other.id)<=id: continue
+		var overlap := 0.0
+		for piece in Geometry2D.intersect_polygons(poly,other.poly):
+			overlap += _district_area(piece)
+		if overlap>.60:
+			district_quality.parcel_overlap += 1
+			if district_quality_examples.size()<40: district_quality_examples.append(id+" / "+String(other.id)+" | huellas OSM superpuestas")
+			break
+
+# Havana V6: expose actual non-street walls, with clearance sampled against
+# original mapped footprints. A party wall is not a residential frontage.
+func _havana_inner_faces(poly: PackedVector2Array,existing: Array) -> Array:
+	var out: Array = []
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		if a.distance_to(b)<1.55: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var face := {"a":a,"b":b,"mid":mid,"normal":n,"interior":true}
+		var exists := false
+		for old in existing:
+			if _same_wall(face,old):
+				exists = true
+				break
+		if not exists: out.append(face)
+	return out
+
+func _havana_gap(p: Vector3,n: Vector3,id: String,nearby: Array) -> Dictionary:
+	var start := Vector2(p.x,p.z)
+	var direction := Vector2(n.x,n.z)
+	var finish := start+direction*12.0
+	var distance := 12.0
+	var neighbour := ""
+	for fp in nearby:
+		if String(fp.id)==id: continue
+		var poly: PackedVector2Array = fp.poly
+		if Geometry2D.is_point_in_polygon(start+direction*.06,poly):
+			return {"width":0.0,"id":String(fp.id)}
+		for j in range(poly.size()):
+			var hit: Variant = Geometry2D.segment_intersects_segment(start+direction*.025,finish,poly[j],poly[(j+1)%poly.size()])
+			if hit==null: continue
+			var at: Vector2 = hit
+			var d := start.distance_to(at)
+			if d<distance:
+				distance = d
+				neighbour = String(fp.id)
+	return {"width":distance,"id":neighbour}
+
+func _havana_gap_clear(shape: PackedVector2Array,p: Vector3,radius: float) -> bool:
+	if not street_geometry.clear(shape) or _market_reserved(shape) or real_facades.reserved(shape): return false
+	for fp in geography.footprints_near(p,radius):
+		if not Geometry2D.intersect_polygons(shape,fp.poly).is_empty(): return false
+	for lot in _lots_near(p):
+		if not Geometry2D.intersect_polygons(shape,_lot_polygon(lot)).is_empty(): return false
+	return true
+
+# Each occupied bay contributes a small, independently seeded patch of life.
+# Keep the centre of the passage open; wider courts get more domestic objects.
+func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictionary,s: int,id: String) -> void:
+	var width := float(gap.width)
+	if width<1.65 or step<1.75: return
+	var depth := minf(width*.38,1.15)
+	var floor_shape := street_geometry.rect(p+n*.12,p+n*depth,step*.88)
+	if not _havana_gap_clear(floor_shape,p,step+depth+2.0): return
+	# Use the whole space where its opposing edge is clear; otherwise keep
+	# the safe wall strip. One uniform floor height preserves pedestrian access.
+	var full_floor := street_geometry.rect(p+n*.12,p+n*(width-.12),step*.90)
+	if not String(gap.id).is_empty() and id.naturalnocasecmp_to(String(gap.id))<0 and _havana_gap_clear(full_floor,p,step+width+2.0): floor_shape = full_floor
+	var kind := "pasillo" if width<2.6 else ("pasaje" if width<5.0 else "solar")
+	var cement := _mat("havana_"+kind+"_cement",Color("#93918a") if kind=="pasillo" else Color("#8c8b82"))
+	_draw_street_polygon(floor_shape,.024 if id.naturalnocasecmp_to(String(gap.id))<0 else .026,cement,"havana_gap_"+kind)
+	var angle := atan2(n.x,n.z)
+	var damp := _mat("havana_gap_damp",Color("#77776b"))
+	var metal := _mat("havana_gap_pipe",Color("#65685f"))
+	var plastic := _mat("havana_gap_water",Color("#4a6265"))
+	var rim := _mat("havana_gap_rim",Color("#394c50"))
+	var fabric_colors := [Color("#d2c9b6"),Color("#a27e77"),Color("#7d9895"),Color("#a8a38c")]
+	var side := -1.0 if s%2==0 else 1.0
+	var edge := p+t*side*step*.35
+	_cube(edge+n*.035+Vector3.UP*.36,Vector3(minf(.28,step*.13),.66,.04),damp,angle,false,true)
+	if s%3==0:
+		_cube(edge+n*.08+Vector3.UP*1.10,Vector3(.065,2.15,.07),metal,angle,false,true)
+		_cube(edge+n*.13+Vector3.UP*.14,Vector3(.18,.07,.12),metal,angle,false,true)
+	var at := edge+n*minf(depth*.65,.65)
+	if width>=2.25 and step>=2.2 and s%4==0:
+		_cube(at+Vector3.UP*.42,Vector3(.50,.84,.50),plastic,angle,true)
+		_cube(at+Vector3.UP*.85,Vector3(.54,.06,.54),rim,angle)
+	elif s%3==1:
+		_cube(at+Vector3.UP*.12,Vector3(.23,.24,.23),plastic,angle,false,true)
+		_cube(at+t*.19+Vector3.UP*.035,Vector3(.14,.07,.18),damp,angle,false,true)
+	elif s%3==2:
+		_cube(at+Vector3.UP*.045,Vector3(.19,.09,.12),damp,angle,false,true)
+	if width>=2.6 and step>=2.7 and s%3==0:
+		var line_center := p+n*minf(depth*.72,.70)
+		var span := minf(step*.65,2.4)
+		_cube(line_center+Vector3.UP*2.56,Vector3(span,.025,.025),metal,angle,false,true)
+		for sign_value in [-1.0,1.0]:
+			_cube(p+n*minf(depth*.72,.70)*.5+t*span*.5*float(sign_value)+Vector3.UP*2.56,Vector3(.035,.035,minf(depth*.72,.70)),metal,angle,false,true)
+		for j in range(3):
+			var cloth := _mat("havana_gap_cloth_"+str(posmod(s+j,4)),fabric_colors[posmod(s+j,4)])
+			_cube(line_center+t*(float(j)-1.0)*span*.29+Vector3.UP*(2.30-float(posmod(s+j,3))*.05),Vector3(span*.23,.50+float(posmod(s+j,3))*.10,.035),cloth,angle,false,true)
+
+# Join only selected, already very close ordinary buildings. The small
+# ground-floor infill touches both walls; it never consumes a walkable solar.
+# Larger spaces cannot rely on the 12 m opposing-wall ray. Sample
+# actual residential boundaries for wider paved yards and keep a generous
+# unobstructed strip in front of existing doors and routes to the street.
+func _havana_courtyard_details() -> int:
+	var occupied: Dictionary = {}
+	var count := 0
+	var concrete := _mat("courtyard_repair",Color("#85847b"))
+	var darker := _mat("courtyard_damp_repair",Color("#686c63"))
+	var iron := _mat("yard_drain_iron",Color("#4c514b"))
+	var plaster := _mat("mapped_wall_yard_partition",Color("#979184"))
+	var roof := _mat("yard_corrugated",Color("#747a75"))
+	var door := _mat("yard_wood_door",Color("#6c5346"))
+	var water := _mat("yard_water_tank",Color("#435e64"))
+	var rim := _mat("yard_tank_rim",Color("#35454a"))
+	var pot := _mat("yard_planter",Color("#8c6e55"))
+	var leaf := _mat("yard_leaves",Color("#526b43"))
+	var trash := _mat("yard_small_debris",Color("#a8a293"))
+	for key in editable_buildings:
+		var id := String(key)
+		var record: Dictionary = editable_buildings[key]
+		if bool(record.get("protected",false)) or map_edits.has(id): continue
+		if String(record.get("district_profile","")) in ["ruin","tower"]: continue
+		var poly: PackedVector2Array = record.poly
+		var faces := _havana_inner_faces(poly,_street_facing_walls(poly))
+		for face in faces:
+			var a: Vector3 = face.a
+			var b: Vector3 = face.b
+			var n: Vector3 = face.normal
+			var length := a.distance_to(b)
+			if length<4.0: continue
+			var t := (b-a).normalized()
+			var bays := clampi(floori(length/5.0),1,12)
+			for j in range(bays):
+				var p := a+t*(float(j)+.5)*length/float(bays)
+				var near: Array = geography.footprints_near(p,16.0)
+				var gap := _havana_gap(p,n,id,near)
+				if float(gap.width)<5.5: continue
+				var at := p+n*minf(float(gap.width)*.48,5.2)
+				var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
+				if occupied.has(cell): continue
+				var shape := street_geometry.rect(at-n*1.55,at+n*1.55,3.1)
+				if not _havana_gap_clear(shape,at,12.0): continue
+				# Also reject yards directly against a street or sidewalk.
+				var entrance_clearance := street_geometry.rect(at-n*2.2,at+n*2.2,4.4)
+				if not _havana_gap_clear(entrance_clearance,at,12.0): continue
+				var seed_value := posmod(hash(id+":"+str(cell)),997)
+				var angle := atan2(n.x,n.z)
+				occupied[cell] = true
+				count += 1
+				# Thin, visual-only slabs and irregular repairs: no new steps
+				# in walking routes and no collision above the existing ground.
+				_cube(at+Vector3.UP*.008,Vector3(2.70,.016,2.15),concrete,angle)
+				_cube(at+t*.46-n*.31+Vector3.UP*.019,Vector3(.85,.008,.48),darker,angle+.11,false,true)
+				var drain := at-t*.62+n*.54
+				if seed_value%3==0:
+					_cube(drain+Vector3.UP*.024,Vector3(.34,.018,.40),iron,angle,false,true)
+					for k in range(5):
+						_cube(drain+t*(float(k)-2.0)*.057+Vector3.UP*.036,Vector3(.022,.009,.36),darker,angle,false,true)
+				# Keep the central route open. Domestic clusters occupy only
+				# one edge of the accepted patch, away from existing doorways.
+				var edge := at+t*(.88 if seed_value%2==0 else -.88)
+				if seed_value%4==0:
+					_cube(edge+Vector3.UP*.41,Vector3(.54,.82,.54),water,angle,true)
+					_cube(edge+Vector3.UP*.83,Vector3(.58,.06,.58),rim,angle)
+				elif seed_value%4==1:
+					_cube(edge+Vector3.UP*.17,Vector3(.36,.34,.36),pot,angle)
+					_cube(edge+Vector3.UP*.39,Vector3(.52,.32,.44),leaf,angle,false,true)
+				elif seed_value%4==2:
+					_cube(edge+Vector3.UP*.22,Vector3(.70,.13,.31),door,angle)
+					for side in [-1.0,1.0]:
+						_cube(edge+t*.25*float(side)+Vector3.UP*.09,Vector3(.10,.18,.27),iron,angle)
+				for k in range(3):
+					var litter := edge+t*(float(k)-1.0)*.20+n*.48
+					_cube(litter+Vector3.UP*.028,Vector3(.09+float(k)*.025,.028,.12),trash,angle+float(k)*.37,false,true)
+				# A few very wide courts have an improvised utility room.
+				# Require a separate oversized clearance envelope and leave
+				# at least 2 m to the parent facade. Never fill a narrow passage.
+				if float(gap.width)<10.0 or length<8.0 or seed_value%7!=0: continue
+				var hut := p+n*6.0+t*1.9
+				var hut_cell := Vector2i(floori(hut.x/4.0),floori(hut.z/4.0))
+				if occupied.has(hut_cell): continue
+				var safe := street_geometry.rect(hut-n*2.7,hut+n*2.7,5.4)
+				if not _havana_gap_clear(safe,hut,12.0): continue
+				# Keep any earlier cluster or secondary room outside its envelope.
+				var conflict := false
+				for dx in range(-1,2):
+					for dz in range(-1,2):
+						var check_cell := hut_cell+Vector2i(dx,dz)
+						if occupied.has(check_cell) and check_cell!=cell: conflict = true
+				if conflict or hut.distance_to(edge)<2.0: continue
+				occupied[hut_cell] = true
+				_cube(hut+Vector3.UP*1.12,Vector3(2.0,2.24,1.65),plaster,angle,true)
+				_cube(hut+Vector3.UP*2.29,Vector3(2.18,.10,1.83),roof,angle)
+				_cube(hut-n*.84+Vector3.UP*.97,Vector3(.70,1.94,.045),door,angle)
+				_cube(hut-n*.87+t*.24+Vector3.UP*.94,Vector3(.045,.07,.045),iron,angle)
+	return count
+
+func _havana_join_close_buildings() -> int:
+	var joined := 0
+	var pairs: Dictionary = {}
+	for key in editable_buildings:
+		var id := String(key)
+		var record: Dictionary = editable_buildings[key]
+		if record.get("district_profile","")!="residential" or float(record.height)>11.0: continue
+		if record.get("protected",false) or map_edits.has(id): continue
+		var poly: PackedVector2Array = record.poly
+		for face in _havana_inner_faces(poly,[record.front] if not record.front.is_empty() else []):
+			var a: Vector3 = face.a
+			var b: Vector3 = face.b
+			var n: Vector3 = face.normal
+			var mid: Vector3 = face.mid
+			var length := a.distance_to(b)
+			if length<3.0 or length>20.0: continue
+			var near: Array = geography.footprints_near(mid,length*.5+3.0)
+			var gap := _havana_gap(mid,n,id,near)
+			var other_id := String(gap.id)
+			var width := float(gap.width)
+			if width<.12 or width>1.05 or other_id.is_empty() or not editable_buildings.has(other_id): continue
+			var other: Dictionary = editable_buildings[other_id]
+			if other.get("district_profile","")!="residential" or float(other.height)>11.0 or other.get("protected",false) or map_edits.has(other_id): continue
+			var pair := id+":"+other_id if id.naturalnocasecmp_to(other_id)<0 else other_id+":"+id
+			if pairs.has(pair) or posmod(pair.hash(),4)==0: continue
+			var t := (b-a).normalized()
+			var left := a+t*.15
+			var right := b-t*.15
+			var gl := _havana_gap(left,n,id,near)
+			var gr := _havana_gap(right,n,id,near)
+			if String(gl.id)!=other_id or String(gr.id)!=other_id: continue
+			if absf(float(gl.width)-width)>.15 or absf(float(gr.width)-width)>.15: continue
+			var shape := PackedVector2Array([Vector2(left.x,left.z),Vector2(right.x,right.z),Vector2(right.x+n.x*float(gr.width),right.z+n.z*float(gr.width)),Vector2(left.x+n.x*float(gl.width),left.z+n.z*float(gl.width))])
+			if not street_geometry.clear(shape) or _market_reserved(shape) or real_facades.reserved(shape): continue
+			var blocked := false
+			for fp in near:
+				if String(fp.id)==id or String(fp.id)==other_id: continue
+				if not Geometry2D.intersect_polygons(shape,fp.poly).is_empty():
+					blocked = true
+					break
+			for lot in _lots_near(mid):
+				if not Geometry2D.intersect_polygons(shape,_lot_polygon(lot)).is_empty(): blocked = true
+			if blocked: continue
+			var tile := Vector2i(floori(mid.x/96.0),floori(mid.z/96.0))
+			var mat := _mat("havana_join_"+str(posmod(pair.hash(),4)),[Color("#a9a497"),Color("#b6a18a"),Color("#8d9d9a"),Color("#b6aca0")][posmod(pair.hash(),4)])
+			if _extrude(shape,0.0,minf(3.05,minf(float(record.height),float(other.height))),mat,tile):
+				pairs[pair] = true
+				joined += 1
+	return joined
+
+func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array,manual_levels: int = 0) -> bool:
+	var id := String(fp.id)
+	var poly: PackedVector2Array = fp.poly
+	if poly.size()<3 or Geometry2D.triangulate_polygon(poly).is_empty(): return false
+	var seed_value := posmod(("district-architecture:"+id).hash(),997)
+	_district_audit_footprint(fp)
+	var condition := _district_condition(id)
+	var paint := _district_condition_paint(_district_palette(seed_value),condition)
+	var wall := _mat("mapped_wall_district_"+str(posmod(seed_value,20))+"_"+str(condition),paint)
+	wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+	faces = _district_complete_faces(poly,faces)
+	var main: Dictionary = {}
+	for face in faces:
+		if not _district_calzada(face.road): continue
+		if main.is_empty() or float(face.get("score",12.0))<float(main.get("score",12.0)): main = face
+	var style := "residential" if main.is_empty() else _district_profile(id)
+	var family := _district_family(id,not main.is_empty())
+	# Missing height tags were producing long rows of one-storey houses.
+	# Keep measured heights/levels; estimated Calzada buildings follow its
+	# historic 2–3 floor rhythm, including tall ground-floor arcades.
+	if not main.is_empty() and height_source=="estimated":
+		h = _district_estimated_calzada_height(id)
+		var frontage_length := Vector3(main.a).distance_to(Vector3(main.b))
+		# Long apartment blocks on Monte should not become low blank walls.
+		if frontage_length>=24.0: h = maxf(h,10.55)
+		elif frontage_length>=12.0: h = maxf(h,7.35)
+	if main.is_empty() and height_source=="estimated":
+		h = _district_estimated_side_height(id)
+	if manual_levels>0:
+		h = 3.8+float(manual_levels-1)*3.25
+		height_source = "manual"
+		if not main.is_empty(): style = "columns"
+	var lower := poly
+	var upper := poly
+	var depth := 0.0
+	var ceiling := minf(3.6 if not main.is_empty() else 3.1,h)
+	var covered := false
+	if not main.is_empty():
+		var front_length := Vector3(main.a).distance_to(Vector3(main.b))
+		var safe_open := PackedVector2Array()
+		var safe_open_depth := 0.0
+		if front_length>=2.8 and h>=2.8:
+			for candidate_depth in [2.75,2.35,1.95,1.65,1.40]:
+				var candidate := _district_cut(poly,main,float(candidate_depth))
+				if candidate.is_empty(): continue
+				if safe_open.is_empty():
+					safe_open = candidate
+					safe_open_depth = float(candidate_depth)
+				var feasible := true
+				if style in ["special","columns"]:
+					var t := (Vector3(main.b)-Vector3(main.a)).normalized()
+					var n: Vector3 = main.normal
+					var count := maxi(1,roundi((front_length-1.1)/3.0))
+					var supports := 0
+					for j in range(count+1):
+						var p := Vector3(main.a)+t*(.55+(front_length-1.1)*float(j)/float(count))-n*.43
+						if _district_inside(poly,p,t,n,.32,.32): supports += 1
+					feasible = supports>=2 or (supports==1 and front_length<4.0)
+					feasible = feasible and float(supports)/float(count+1)>=.67
+				if not feasible: continue
+				lower = candidate
+				depth = float(candidate_depth)
+				break
+		if depth==0.0 and not safe_open.is_empty():
+			# Prefer an open portal over an unbuildable covered arcade.
+			lower = safe_open
+			depth = safe_open_depth
+			style = "open"
+		if depth==0.0:
+			# Only an impossible setback retains the actual solid outline.
+			style = "direct"
+			district_quality.portal_fallbacks += 1
+		elif style in ["special","columns"]:
+			covered = true
+			ceiling = minf(3.8,h-.32)
+		elif style=="open":
+			upper = lower
+		elif style=="ruin":
+			upper = lower
+			h = clampf(h,6.7,10.95)
+			ceiling = minf(3.6,h)
+	var ground_holes: Array = []
+	var upper_holes: Array = []
+	if style=="ruin":
+		_district_ruin_shell(upper,h,seed_value)
+	if depth>0.0:
+		var a: Vector3 = main.a
+		var b: Vector3 = main.b
+		var n: Vector3 = main.normal
+		var t := (b-a).normalized()
+		var length := a.distance_to(b)
+		var angle := atan2(n.x,n.z)
+		var floor_mat := _mat("old_stone",Color("#a5a095"))
+		var strip := street_geometry.rect(a-n*depth*.5,b-n*depth*.5,depth-.04)
+		for piece in Geometry2D.intersect_polygons(strip,poly):
+			_draw_street_polygon(piece,.072,floor_mat,"district_portal_floor")
+		var count := maxi(1,roundi((length-1.1)/3.0))
+		if covered:
+			var trim := _mat("monte_capital",Color("#d1c8b7"))
+			var column := _mat("district_column_"+str(posmod(seed_value,20)),paint.lightened(.06))
+			var base_colors := ["#27608b","#284e70","#944a3b","#8f7553","#557b69","#a67a1e","#777770"]
+			var accent_index := posmod(seed_value,base_colors.size())
+			var base_paint := _mat("district_column_base_"+str(accent_index),Color(base_colors[accent_index]))
+			for j in range(count+1):
+				var p := a+t*(.55+(length-1.1)*float(j)/float(count))-n*.43
+				if not _district_inside(poly,p,t,n,.32,.32): continue
+				if style=="special" or family in ["deco","modern","commercial"] or seed_value%3==0:
+					var column_width := .51 if family=="modern" else .42
+					_cube(p+Vector3.UP*ceiling*.5,Vector3(column_width,ceiling,.45),column,angle,true)
+					_cube(p+Vector3.UP*.12,Vector3(.62,.24,.62),trim,angle)
+					_cube(p+Vector3.UP*(ceiling-.13),Vector3(.62,.26,.62),trim,angle)
+					if seed_value%5!=0:
+						_cube(p+Vector3.UP*.63,Vector3(column_width+.012,1.04,.462),base_paint,angle)
+				else:
+					_monte_column(p,ceiling,column,angle)
+					# The base remains round: no square sleeves on round columns.
+					if seed_value%5!=0:
+						_district_round_band(p,base_paint)
+			# Open arcade remains clear, with a continuous roof rather than floating pieces.
+			var beam_center: Vector3 = main.mid-n*.43
+			if _district_inside(poly,beam_center,t,n,(length-1.0)*.5,.24):
+				_cube(beam_center+Vector3.UP*(ceiling-.09),Vector3(length-1.0,.18,.48),trim,angle)
+			if style=="special" and ceiling>=2.80:
+				# Stepped segmental arches, attached to the roof beam. Nothing
+				# crosses the pavement below the minimum pedestrian clearance.
+				var spacing := (length-1.1)/float(count)
+				var arch_width := spacing-.45
+				if arch_width>=.8:
+					for j in range(count):
+						var center := a+t*(.55+(float(j)+.5)*spacing)-n*.43
+						if not _district_inside(poly,center,t,n,arch_width*.5,.24): continue
+						for k in range(9):
+							var u := (float(k)+.5)/9.0*2.0-1.0
+							var thickness := .13+.43*u*u
+							_cube(center+t*(u*arch_width*.5)+Vector3.UP*(ceiling-thickness*.5),Vector3(arch_width/9.0+.018,thickness,.46),column,angle)
+		if style!="ruin":
+			for j in range(count):
+				var p := a+t*(float(j)+.5)*length/float(count)
+				var door := p-n*(depth-.15)
+				var run_a := a+t*(float(j)*length/float(count)+.55)-n*(depth*.53)
+				var run_b := a+t*(float(j+1)*length/float(count)-.55)-n*(depth*.53)
+				var walk_at := p-n*depth*.53
+				var clear_walk := _district_inside(poly,walk_at,t,n,.25,.25) and not Geometry2D.is_point_in_polygon(Vector2(walk_at.x,walk_at.z),lower) and not street_geometry.point_on_road(walk_at)
+				if clear_walk:
+					monte_walkways.append({"a":run_a,"b":run_b,"door":door,"kind":"home"})
+				else:
+					district_quality.portal_blocked_samples += 1
+					if district_quality_examples.size()<40: district_quality_examples.append(id+" | muestra de portal sin paso libre")
+		else:
+			# A few surviving portal supports, not a continuous blank wall.
+			var remnant_mat := _mat("ruin_portal_remnant",Color("#a59a86"))
+			for j in range(count+1):
+				if posmod(seed_value+j*7,5)!=0: continue
+				var p := a+t*(.55+(length-1.1)*float(j)/float(count))-n*.43
+				if not _district_inside(poly,p,t,n,.30,.30): continue
+				var rh := .55+float(posmod(seed_value+j,4))*.42
+				_cube(p+Vector3.UP*(rh*.5),Vector3(.38,rh,.38),remnant_mat,angle,true)
+	if style!="ruin":
+		for face in faces:
+			var primary := _same_wall(face,main)
+			var ground_offset := -depth if primary else 0.0
+			var upper_offset := -depth if primary and style=="open" else 0.0
+			# Same-plane polygon fragments use the same setback and arcade.
+			var shared_arcade := primary
+			if not primary and depth>0.0 and not main.is_empty():
+				var fn: Vector3 = face.normal
+				var mn: Vector3 = main.normal
+				var fm: Vector3 = face.mid
+				var mm: Vector3 = main.mid
+				if fn.dot(mn)>.96 and absf((fm-mm).dot(mn))<.25:
+					shared_arcade = true
+					ground_offset = -depth
+					if style=="open": upper_offset = -depth
+					if covered:
+						var fa: Vector3 = face.a
+						var fb: Vector3 = face.b
+						var ft := (fb-fa).normalized()
+						var fl := fa.distance_to(fb)
+						var cols := maxi(1,roundi(fl/3.25))
+						for j in range(cols):
+							var p := fa+ft*(float(j)+.5)*fl/float(cols)-fn*.43
+							if _district_inside(poly,p,ft,fn,.30,.30) and not Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),lower):
+								_monte_column(p,ceiling,_mat("district_column_"+str(posmod(seed_value,20)),paint.lightened(.06)),atan2(fn.x,fn.z))
+			_district_front(face,lower,upper,h,ground_offset,upper_offset,ceiling,seed_value,id,covered and shared_arcade,family,ground_holes,upper_holes,condition)
+		for inner in _havana_inner_faces(poly,faces):
+			_district_front(inner,lower,upper,h,0.0,0.0,ceiling,seed_value,id,false,"popular",ground_holes,upper_holes,condition)
+		var ground_mat := wall
+		if covered:
+			ground_mat = _mat("mapped_wall_district_shade_"+str(posmod(seed_value,20))+"_"+str(condition),paint.darkened(.18))
+			ground_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		if not _district_recess_extrude(lower,0.0,ceiling,ground_mat,tile,ground_holes): return false
+		if h-ceiling>.01:
+			if not _district_recess_extrude(upper,ceiling,h,wall,tile,upper_holes): return false
+		_district_roof_details(upper,fp.center,h,seed_value,family)
+	mapped_buildings += 1
+	height_sources[height_source] = int(height_sources.get(height_source,0))+1
+	kept_footprints.append(fp)
+	editable_buildings[id] = {"poly":poly,"center":fp.center,"height":h,"height_source":height_source,"name":String(fp.tags.get("name","Edificio")),"protected":false,"front":main if not main.is_empty() else (faces[0] if not faces.is_empty() else {}),"district_profile":style,"architecture_family":family,"condition":4 if style=="ruin" else condition}
+	return true
+
 func _make_mapped_buildings(public_anchor: Vector3) -> void:
-	if monte_history_enabled: _historic_monte_scope()
-	monte_history_count = 0
-	architecture_rejected = 0
-	var palette: Array[Color] = [Color("#a5b2a5"),Color("#c3b49b"),Color("#a2b8ba"),Color("#b19a88"),Color("#c3bc9d"),Color("#a4a29a"),Color("#b8ad99")]
+	var palette: Array[Color] = [Color("#d8d3c5"),Color("#b9b5ab"),Color("#82a8c7"),Color("#a4bba5"),Color("#d1b77d"),Color("#c49c91"),Color("#c8c6bc")]
 	var market_pos: Vector3 = geography.project(23.1234716,-82.3659728)
 	var market_poly_id := ""
-	var home_pin := geography.project(23.1223007,-82.3668138)
+	var home_pin := _photo_reference_pin()
+	var district_home_points: Array = [home_pin]
+	for saved in [_private_home_pin(),_saved_home_anchor()]:
+		if saved.has("point"): district_home_points.append(saved.point)
 	var corrected := _corrected_alborada_pair(home_pin)
-	var photo_target := _photo_home_target(home_pin) if monte_history_enabled else {}
-	var house_id := String(photo_target.get("id",corrected.get("home",{}).get("id","")))
-	if monte_history_enabled: print("MyCity FOTO OBJETIVO | id=",house_id," | candidato=",not photo_target.is_empty())
+	var house_id := String(corrected.get("home",{}).get("id",""))
 	var alborada_poly_id := String(corrected.get("shop",{}).get("id",""))
-	var neighbor_anchor: Dictionary = photo_target if not photo_target.is_empty() else corrected.get("home",{})
-	var photo_neighbors := _photo_neighbor_targets(neighbor_anchor,house_id) if monte_history_enabled else {}
-	for id in photo_neighbors:
-		if int(photo_neighbors[id].kind)==0: alborada_poly_id = String(id)
+	var photo_target := photo_home_plan
+	if not photo_target.is_empty(): house_id = String(photo_target.id)
+	var photo_neighbors := _photo_neighbor_targets(photo_target,house_id)
+	for neighbor_id in photo_neighbors:
+		if int(photo_neighbors[neighbor_id].kind)==0: alborada_poly_id = String(neighbor_id)
 	if not market_block.is_empty():
 		_make_market_landmark(market_block,market_pos)
 	else:
@@ -3135,10 +4816,12 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if market and height_source=="estimated":
 			h = 10.0
 		var edit: Dictionary = map_edits.get(String(fp.id),{})
-		var photo_home := monte_history_enabled and not house_id.is_empty() and String(fp.id)==house_id and not market
+		if integrated_shops.has(String(fp.id)):
+			if _render_integrated_shop(fp,integrated_shops[String(fp.id)],h,height_source,tile): continue
+		var photo_home := not photo_target.is_empty() and String(fp.id)==house_id and not market
 		var photo_neighbor: Dictionary = photo_neighbors.get(String(fp.id),{}) if not photo_home and not market and edit.is_empty() else {}
-		if not photo_neighbor.is_empty(): poly = photo_neighbor.poly
-		if not photo_home and photo_neighbor.is_empty() and edit.is_empty() and not market and real_facades.build(fp,tile):
+		var photo_special := photo_home or not photo_neighbor.is_empty()
+		if not photo_special and edit.is_empty() and not market and real_facades.build(fp,tile):
 			mapped_buildings += 1
 			kept_footprints.append(fp)
 			continue
@@ -3158,57 +4841,84 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		if not home_wall.is_empty():
 			var home_at: Vector3 = Geometry3D.get_closest_point_to_segment(home_pin,home_wall.a,home_wall.b)
 			preserve_home = home_at.distance_to(home_pin)<9.0
-		if photo_home: preserve_home = true
 		if not monte_front.is_empty() and not market: front = monte_front
 		if not market and not preserve_home and not avenue_faces.is_empty(): front = avenue_faces[0]
 		if front.is_empty() and not faces.is_empty(): front = faces[0]
-		# Keep the established residence frontage and portal dimensions. The
-		# photo lookup anchors neighbors; it must not rotate/widen the home.
+		if photo_home: front = photo_target.front
 		if not photo_neighbor.is_empty(): front = photo_neighbor.front
+		if photo_special: preserve_home = true
 		var monte := not front.is_empty() and _arcade_edge(front.road) and not market
-		var on_history := not front.is_empty() and _historic_monte_edge(front.road)
-		for face in faces:
-			if _historic_monte_edge(face.road): on_history = true
-		var historic := monte_history_enabled and on_history and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office")
-		if not photo_neighbor.is_empty(): historic = false
-		var history_seed := posmod(String(fp.id).hash(),2147483647)
-		if historic and height_source=="estimated":
-			# Three storeys are the default, with occasional two/four storey
-			# buildings. Measured OSM levels/heights remain authoritative.
-			var levels := 3
-			if history_seed%8==0: levels = 2
-			elif history_seed%8==1: levels = 4
-			h = 4.20+float(levels-1)*(3.05+float(history_seed%4)*.13)
-		if photo_home: h = maxf(h,5.48)
-		# Photo proportions, used only where OSM has no surveyed height.
-		if not photo_neighbor.is_empty() and height_source=="estimated": h = float([9.4,9.9,9.6,8.9][int(photo_neighbor.kind)])
-		var base_color: Color = Color("#8b8c84") if photo_home else (_historic_paint(history_seed) if historic else (_monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))))
-		if not photo_neighbor.is_empty(): base_color = _photo_neighbor_paint(int(photo_neighbor.kind),String(fp.id))
-		if photo_home: base_color = real_facades.monte_block.legacy_color(String(fp.id),"wall_color",base_color)
+		var base_color: Color = _monte_color(idx) if monte else (palette[idx] if not market else Color("#ded4bc"))
 		var paint := String(edit.get("paint",""))
-		if not photo_home and Color.html_is_valid(paint):
+		if Color.html_is_valid(paint):
 			base_color = Color(paint)
 		# Phase 2: dress only ordinary, unedited residential footprints near the playable district.
 		var residential_kind := String(tags.get("building","yes"))
-		var local_dressing := photo_neighbor.is_empty() and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
+		var tower_levels := _district_tower_levels(tags,h,height_source)
+		if tower_levels>10 and not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not _district_home_reserved(poly,district_home_points):
+			if _district_tower(fp,tile,h,height_source,tower_levels,front): continue
+		var local_dressing := not market and not preserve_home and edit.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace"] and _havana_detail_near(center)
+		var manual_levels := clampi(int(edit.get("architecture_levels",0)),0,12)
+		var other_edits := edit.duplicate()
+		other_edits.erase("architecture_levels")
+		var ordinary := not market and not preserve_home and other_edits.is_empty() and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not geographic_by_building.has(String(fp.id)) and not tags.has("name") and not tags.has("amenity") and not tags.has("shop") and not tags.has("office") and residential_kind in ["yes","house","residential","apartments","terrace","detached","semidetached_house","commercial","retail"]
+		if ordinary and not _district_home_reserved(poly,district_home_points):
+			var district_faces: Array = faces if not faces.is_empty() else _street_facing_walls(poly)
+			if not monte_front.is_empty():
+				var already_found := false
+				for face in district_faces:
+					if _same_wall(face,monte_front): already_found = true
+				var mp: Vector3 = monte_front.mid
+				var mn: Vector3 = monte_front.normal
+				if not already_found and _wall_has_opening(poly,mp+mn*.045,mn):
+					var candidate_face := monte_front.duplicate()
+					candidate_face["score"] = 12.0
+					district_faces.append(candidate_face)
+			if district_faces.is_empty() and not front.is_empty():
+				var fp_mid: Vector3 = front.mid
+				var fn: Vector3 = front.normal
+				if _wall_has_opening(poly,fp_mid+fn*.045,fn):
+					var fallback := front.duplicate()
+					fallback["score"] = 15.0
+					district_faces.append(fallback)
+			if _district_build(fp,tile,h,height_source,district_faces,manual_levels):
+				continue
+		# Ordinary mapped shops retain their signs and service logic, but
+		# unknown heights on the main avenue follow the same rhythm.
+		if not market and not preserve_home and edit.is_empty() and not _district_home_reserved(poly,district_home_points) and not real_facades.selected.has(String(fp.id)) and height_source=="estimated" and not front.is_empty() and _district_calzada(front.road) and residential_kind in ["yes","house","residential","apartments","terrace","commercial","retail"]:
+			h = _district_estimated_calzada_height(String(fp.id))
+			var frontage_length := Vector3(front.a).distance_to(Vector3(front.b))
+			if frontage_length>=24.0: h = maxf(h,10.55)
+			elif frontage_length>=12.0: h = maxf(h,7.35)
+		# Explicit editor correction applies only to non-landmark footprints;
+		# preserve all their other recorded paint and placement edits.
+		if manual_levels>0 and not market and not preserve_home and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id and not real_facades.selected.has(String(fp.id)) and not _district_home_reserved(poly,district_home_points):
+			h = 3.8+float(manual_levels-1)*3.25
+			height_source = "manual"
+		if photo_home:
+			h = maxf(h,5.48)
+			base_color = Color("#8b8c84")
+		elif not photo_neighbor.is_empty():
+			h = 8.8 if int(photo_neighbor.kind)==0 else (8.1 if int(photo_neighbor.kind)==1 else maxf(h,8.1))
+			base_color = Color("#b4a080") if int(photo_neighbor.kind)==0 else Color("#aaa498")
 		var wall_key := ("monte_wall" if monte else "mapped_wall")+str(idx)
 		if local_dressing and monte: wall_key = "mapped_wall_monte_phase2_"+str(idx)
-		if historic: wall_key = "mapped_wall_historic_"+str(history_seed%16)
+		if not paint.is_empty() or market: wall_key = "custom_wall_"+String(fp.id)
 		if photo_home: wall_key = "mapped_wall_historic_photo_home"
-		if not photo_neighbor.is_empty(): wall_key = "mapped_wall_historic_photo_neighbor_"+str(photo_neighbor.kind)
-		if (not paint.is_empty() and not photo_home) or market: wall_key = "custom_wall_"+String(fp.id)
+		elif not photo_neighbor.is_empty(): wall_key = "mapped_wall_photo_neighbor_"+str(photo_neighbor.kind)
 		var wall := _mat(wall_key,base_color)
 		wall.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var portal := false
 		var portal_depth := 2.85 if monte else 2.25
 		var portal_ceiling := minf(3.4,h-.26) if monte else 3.4
-		if historic and h>=7.0: portal_ceiling = minf(4.02+float(history_seed%5)*.11,h-2.75)
-		if photo_home: portal_ceiling = 4.68
-		if not photo_neighbor.is_empty(): portal_ceiling = minf(6.55 if int(photo_neighbor.kind)==0 else 4.35,h-2.5)
+		if photo_home:
+			portal_depth = float(photo_target.depth)
+			portal_ceiling = 4.68
+		elif not photo_neighbor.is_empty(): portal_ceiling = 4.35
 		var lower := poly
 		var extra: Array = []
-		if not front.is_empty() and (photo_home or not photo_neighbor.is_empty() or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
-			var clipped := _clip_inward(poly,front,portal_depth) if preserve_home or avenue_faces.is_empty() else _arcade_cut(poly,front,portal_depth)
+		if not front.is_empty() and (not photo_home or portal_depth>0.0) and (photo_special or bool(edit.get("portal",front.road.portal or monte))) and h>(3.10 if monte else 3.8):
+			var clipped := _arcade_cut(poly,front,portal_depth) if photo_special else (_clip_inward(poly,front,portal_depth) if preserve_home or avenue_faces.is_empty() else _arcade_cut(poly,front,portal_depth))
 			# Narrow historic lots can still support a shallower walkable arcade.
 			if monte and not preserve_home and not avenue_faces.is_empty() and clipped.is_empty():
 				for depth in [2.35,1.95]:
@@ -3220,19 +4930,18 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if clipped.size()>=3 and not Geometry2D.triangulate_polygon(clipped).is_empty():
 				lower = clipped
 				portal = true
-		if (photo_home or not photo_neighbor.is_empty()) and not portal and not front.is_empty():
-			for depth in [2.25,1.95,1.65]:
-				var candidate := _arcade_cut(poly,front,float(depth))
-				if not candidate.is_empty():
-					lower = candidate
-					portal_depth = float(depth)
-					portal = true
-					break
-			if not portal: push_warning("MyCity FOTO: la huella no permite portal seguro.")
+		if photo_special and not portal and (not photo_home or portal_depth>0.0):
+			for candidate_depth in [2.25,1.95,1.65]:
+				var candidate := _arcade_cut(poly,front,float(candidate_depth))
+				if candidate.is_empty(): continue
+				lower = candidate
+				portal = true
+				portal_depth = float(candidate_depth)
+				break
 		# A corner block may face Monte and an intersecting street. Add
 		# the second arcade only when its cut is valid and preserves the
 		# original home frontage. Side streets get direct wall detail.
-		if not market and photo_neighbor.is_empty() and not avenue_faces.is_empty():
+		if not photo_special and not market and not avenue_faces.is_empty():
 			for face in faces:
 				if _same_wall(face,front): continue
 				var face_arcade := _arcade_edge(face.road)
@@ -3243,7 +4952,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 						var candidate := _arcade_cut(lower,face,float(depth))
 						if not candidate.is_empty():
 							lower = candidate
-							if not historic and photo_neighbor.is_empty(): portal_ceiling = minf(3.4,h-.26)
+							portal_ceiling = minf(3.4,h-.26)
 							face_depth = float(depth)
 							recessed = true
 							break
@@ -3251,58 +4960,56 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 		var has_arcade := portal
 		for entry in extra:
 			if bool(entry.portal): has_arcade = true
-		if has_arcade:
-			var lower_wall := _mat("monte_shaded_"+wall_key,base_color.darkened(.18)) if monte else wall
-			if not photo_neighbor.is_empty(): lower_wall = _mat("mapped_wall_historic_photo_neighbor_lower_"+str(photo_neighbor.kind),Color("#66999e") if int(photo_neighbor.kind)<=1 else _photo_neighbor_paint(int(photo_neighbor.kind),String(fp.id)).darkened(.12))
-			if photo_home or not photo_neighbor.is_empty(): lower_wall = real_facades.monte_block.legacy_material(String(fp.id),"base_color",lower_wall)
-			lower_wall.cull_mode = BaseMaterial3D.CULL_DISABLED
-			_extrude(lower,0.0,portal_ceiling,lower_wall,tile)
-		var ok := _extrude(poly,portal_ceiling if has_arcade else 0.0,h,wall,tile)
+		var back_ground_holes: Array = []
+		var back_upper_holes: Array = []
+		var back_ceiling := portal_ceiling if has_arcade else minf(3.10,h)
+		if not market and not preserve_home and String(fp.id)!=house_id and String(fp.id)!=alborada_poly_id:
+			var dressed: Array = [front] if not front.is_empty() else []
+			for entry in extra: dressed.append(entry.face)
+			for inner in _havana_inner_faces(poly,dressed):
+				_district_front(inner,lower,poly,h,0.0,0.0,back_ceiling,posmod(String(fp.id).hash(),997),String(fp.id),false,"popular",back_ground_holes,back_upper_holes,_district_condition(String(fp.id)))
+		var lower_wall := _mat("monte_shaded_"+wall_key,base_color.darkened(.18)) if monte and has_arcade else wall
+		lower_wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var ok := _district_recess_extrude(lower,0.0,back_ceiling,lower_wall,tile,back_ground_holes)
+		if h>back_ceiling+.01:
+			ok = _district_recess_extrude(poly,back_ceiling,h,wall,tile,back_upper_holes) and ok
 		if not ok:
 			continue
 		mapped_buildings += 1
 		height_sources[height_source] = int(height_sources.get(height_source,0))+1
 		kept_footprints.append(fp)
-		editable_buildings[String(fp.id)] = {"poly":poly,"center":center,"height":h,"height_source":height_source,"name":String(tags.get("name","Edificio")),"protected":market or String(fp.id)==alborada_poly_id or geographic_by_building.has(String(fp.id)),"front":front}
-		if (photo_home or not photo_neighbor.is_empty()) and RealFacades.MonteBlock.is_enabled(String(fp.id)):
-			editable_buildings[String(fp.id)]["facade_profile"] = "monte_pila_matadero_legacy_palette"
-		# Audit only ordinary generated decorative pieces, not special
-		# landmarks, signage, collision, or the player's saved structures.
-		if monte_history_enabled and not market and not preserve_home and edit.is_empty():
-			architecture_owner_poly = poly
-			architecture_owner_height = h
-			architecture_owner_id = String(fp.id)
+		editable_buildings[String(fp.id)] = {"poly":poly,"center":center,"height":h,"height_source":height_source,"name":String(tags.get("name","Edificio")),"protected":photo_special or market or String(fp.id)==alborada_poly_id or geographic_by_building.has(String(fp.id)),"front":front}
 		if local_dressing and h>=3.0 and h<=15.0 and posmod(String(fp.id).hash(),5)==0:
 			_havana_roof_cistern(poly,center,h)
 		if not front.is_empty():
-			if photo_home and portal:
-				_photo_home_front(front,h,portal_ceiling,portal_depth,lower,home_pin,String(fp.id))
+			if photo_home:
+				_photo_home_front(front,h,minf(portal_ceiling,h-.26),portal_depth if portal else 0.0,lower,Vector3(photo_target.door))
+				print("MyCity V10 fachada fotográfica dibujada: OSM ",fp.id," | portal ",portal)
 			elif not photo_neighbor.is_empty():
-				_photo_neighbor_front(front,h,portal_ceiling,portal_depth,lower,portal,int(photo_neighbor.kind),String(fp.id))
-			elif historic:
-				monte_history_count += 1
-				_historic_front(front,h,portal_ceiling,history_seed,portal,portal_depth,lower)
+				_photo_neighbor_front(front,h,portal_ceiling,portal_depth,lower,portal,int(photo_neighbor.kind))
 			else:
 				_detail_front(front,h,idx,portal,market,monte,portal_depth,PackedVector2Array() if preserve_home or market or avenue_faces.is_empty() else lower,local_dressing)
-			if portal and (monte or photo_home):
-				_monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color,history_seed if historic else -1,photo_home or not photo_neighbor.is_empty())
-			if photo_neighbor.is_empty() and not historic and not preserve_home and not market and _avenue_edge(front.road):
+				if monte and portal: _monte_portal(front,poly,portal_depth,portal_ceiling,idx,base_color)
+			if photo_special and portal:
+				var pn: Vector3 = front.normal
+				var pa: Vector3 = front.a
+				var pb: Vector3 = front.b
+				var strip := street_geometry.rect(pa-pn*portal_depth*.5,pb-pn*portal_depth*.5,portal_depth-.04)
+				for piece in Geometry2D.intersect_polygons(strip,poly):
+					_draw_street_polygon(piece,.072,_mat("old_stone",Color("#a5a095")),"district_portal_floor")
+			if not preserve_home and not market and _avenue_edge(front.road):
 				_avenue_bays(front,h,portal_ceiling,portal_depth,lower,idx,base_color,portal,local_dressing)
 			for entry in extra:
 				var side_front: Dictionary = entry.face
 				var side_portal := bool(entry.portal)
 				var side_arcade := bool(entry.arcade)
 				var side_depth := float(entry.depth)
-				if historic:
-					_historic_front(side_front,h,portal_ceiling,history_seed,side_portal,side_depth,lower)
-				else:
-					_detail_front(side_front,h,idx,side_portal,false,side_arcade,side_depth,lower,local_dressing)
+				_detail_front(side_front,h,idx,side_portal,false,side_arcade,side_depth,lower,local_dressing)
 				if side_portal:
-					_monte_portal(side_front,poly,side_depth,portal_ceiling,idx,base_color,history_seed if historic else -1)
-				if not historic and _avenue_edge(side_front.road): _avenue_bays(side_front,h,portal_ceiling,side_depth,lower,idx,base_color,side_portal,local_dressing)
+					_monte_portal(side_front,poly,side_depth,portal_ceiling,idx,base_color)
+				if _avenue_edge(side_front.road): _avenue_bays(side_front,h,portal_ceiling,side_depth,lower,idx,base_color,side_portal,local_dressing)
 			if market:
 				_market_side_details(poly,front,h)
-			architecture_owner_poly = PackedVector2Array()
 			var known: Array = geographic_by_building.get(String(fp.id),[])
 			var used: Array = []
 			for place in known:
@@ -3321,8 +5028,7 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 			if geography.normalized(name_value).contains("alborada"): name_value = ""
 			if String(fp.id)==house_id:
 				var gate := _landmark_bay(front,portal,portal_depth,lower,home_pin)
-				if not gate.is_empty() and not (photo_home and portal): _residential_gate(gate.p,front.normal,float(gate.width))
-				if photo_home: print("MyCity FACHADA FOTO | id=",fp.id," | ancho=",front.a.distance_to(front.b)," | alto=",h," | portal=",portal," | puerta=",gate.get("p",Vector3.INF))
+				if not gate.is_empty() and not photo_home: _residential_gate(gate.p,front.normal,float(gate.width))
 			if String(fp.id)==alborada_poly_id:
 				var shop := _landmark_bay(front,portal,portal_depth,lower,front.mid)
 				if not shop.is_empty():
@@ -3333,8 +5039,18 @@ func _make_mapped_buildings(public_anchor: Vector3) -> void:
 				var n: Vector3 = front.normal
 				var z: float = -portal_depth+.07 if portal else .08
 				_label(name_value.to_upper(),m+n*z+Vector3.UP*2.85,.010,atan2(n.x,n.z),Color("#f5ead0"))
-		architecture_owner_poly = PackedVector2Array()
-	if monte_history_enabled: print("MyCity MONTE HISTORICO | edificios nuevos=",monte_history_count," | segmentos=",monte_history_edges.size()," | piezas sin soporte omitidas=",architecture_rejected)
+	var joined := _havana_join_close_buildings()
+	var courtyards := _havana_courtyard_details()
+	print("MyCity V7: medianeras nuevas: ",joined," | zonas de patio ambientadas: ",courtyards)
+	var district_counts: Dictionary = {}
+	for record in editable_buildings.values():
+		if record.has("district_profile"):
+			var key := String(record.district_profile)
+			district_counts[key] = int(district_counts.get(key,0))+1
+	_district_audit_rhythm()
+	print("MyCity fachadas V7 (solares y patios): ",district_counts)
+	print("MyCity QA arquitectura: ",district_quality)
+	for warning_text in district_quality_examples: print("MyCity QA: ",warning_text)
 	if not market_drawn:
 		print("Cuatro Caminos: no verified market footprint or four safe corners in this OSM extract.")
 	if not geographic_rendered.has("5233654525"):
@@ -3762,7 +5478,7 @@ func _register_npc_door(threshold: Vector3,normal: Vector3,kind: String,width: f
 	invalidate_npc_doorways()
 
 func _monte_color(index: int) -> Color:
-	var palette: Array[Color] = [Color("#8fbdac"),Color("#dbada7"),Color("#70b7c8"),Color("#d8c096"),Color("#a5c9cb"),Color("#c4a18b"),Color("#e2d1b4")]
+	var palette: Array[Color] = [Color("#d8d3c5"),Color("#c49c91"),Color("#82a8c7"),Color("#d1b77d"),Color("#8dbbc3"),Color("#a4bba5"),Color("#c8c6bc")]
 	return palette[posmod(index,palette.size())]
 
 func _nearest_monte_street(p: Vector3,tangent: Vector3) -> Dictionary:
@@ -3875,7 +5591,7 @@ func _monte_portal(front: Dictionary,poly: PackedVector2Array,depth: float,ceili
 		_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling-.03),Vector3(length,.22,.27),trim,angle)
 		_cube((a+b)*.5-n*.07+Vector3.UP*(ceiling+.18),Vector3(length,.14,.21),trim,angle)
 
-func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool,monte: bool = false,portal_depth: float = 2.25,lower: PackedVector2Array = PackedVector2Array(),local_dressing: bool = false) -> void:
+func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool,monte: bool = false,portal_depth: float = 2.25,lower: PackedVector2Array = PackedVector2Array(),local_dressing: bool = false, skip_ground: Dictionary = {}) -> void:
 	var a: Vector3 = front.a
 	var b: Vector3 = front.b
 	var n: Vector3 = front.normal
@@ -3894,24 +5610,28 @@ func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool
 		var p := a+t*(float(i)+.5)*step
 		var q := p+n*offset
 		var door_width := minf(step*.58,1.5)
-		if not lower.is_empty() and not _wall_has_opening(lower,q,n): continue
-		_cube(q+Vector3.UP*1.38,Vector3(door_width,2.50,.065),door_mat,angle)
-		if not market:
-			_register_npc_door(q+n*.04,n,"home",door_width)
-		_cube(q+Vector3.UP*2.71,Vector3(minf(step*.74,1.85),.17,.12),stone,angle)
-		if local_dressing and h>=2.90 and door_width>=.85:
-			# Keep the original door and NPC entry. Add only thin decorative panels.
-			_havana_door_detail(q,t,n,door_width,angle,idx,i,door_mat,iron)
-		if monte:
-			var opening := minf(step*.58,1.5)
-			for side in [-1.0,1.0]:
-				_cube(q+t*float(side)*(opening*.5+.065)+n*.07+Vector3.UP*1.37,Vector3(.13,2.55,.14),stone,angle)
-			_cube(q+n*.07+Vector3.UP*.15,Vector3(opening+.20,.16,.16),stone,angle)
-		if portal and not monte:
-			var col := a+t*(float(i)+.12)*step+n*.04
-			_cube(col+Vector3.UP*1.65,Vector3(.34,3.30,.34),stone,angle,true)
-			_cube(col+Vector3.UP*.17,Vector3(.52,.32,.52),stone,angle)
-			_cube(col+Vector3.UP*3.20,Vector3(.52,.22,.52),stone,angle)
+		var ground_visible := lower.is_empty() or _wall_has_opening(lower,q,n)
+		if not ground_visible and skip_ground.is_empty(): continue
+		if not skip_ground.is_empty() and absf((p-Vector3(skip_ground.mid)).dot(t))<float(skip_ground.half)+step*.38:
+			ground_visible = false
+		if ground_visible:
+			_cube(q+Vector3.UP*1.38,Vector3(door_width,2.50,.065),door_mat,angle)
+			if not market:
+				_register_npc_door(q+n*.04,n,"home",door_width)
+			_cube(q+Vector3.UP*2.71,Vector3(minf(step*.74,1.85),.17,.12),stone,angle)
+			if local_dressing and h>=2.90 and door_width>=.85:
+				# Keep the original door and NPC entry. Add only thin decorative panels.
+				_havana_door_detail(q,t,n,door_width,angle,idx,i,door_mat,iron)
+			if monte:
+				var opening := minf(step*.58,1.5)
+				for side in [-1.0,1.0]:
+					_cube(q+t*float(side)*(opening*.5+.065)+n*.07+Vector3.UP*1.37,Vector3(.13,2.55,.14),stone,angle)
+				_cube(q+n*.07+Vector3.UP*.15,Vector3(opening+.20,.16,.16),stone,angle)
+			if portal and not monte:
+				var col := a+t*(float(i)+.12)*step+n*.04
+				_cube(col+Vector3.UP*1.65,Vector3(.34,3.30,.34),stone,angle,true)
+				_cube(col+Vector3.UP*.17,Vector3(.52,.32,.52),stone,angle)
+				_cube(col+Vector3.UP*3.20,Vector3(.52,.22,.52),stone,angle)
 		var floors := clampi(roundi(h/3.25),1,32)
 		var floor_height := h/float(floors)
 		for level in range(1,floors):
@@ -3949,7 +5669,7 @@ func _detail_front(front: Dictionary,h: float,idx: int,portal: bool,market: bool
 				for bar in [-.28,0.0,.28]:
 					_cube(p+t*w*float(bar)+n*.16+Vector3.UP*y,Vector3(.035,1.70,.045),iron,angle)
 				_cube(p+n*.17+Vector3.UP*y,Vector3(w*.82,.045,.05),iron,angle)
-		if not market:
+		if not market and ground_visible:
 			var wear_seed := posmod(idx*13+i*7,11)
 			var wear_x := minf(step*.22,.62)*(1.0 if wear_seed%2==0 else -1.0)
 			var worn := q+t*wear_x+Vector3.UP*(.32+float(wear_seed%4)*.32)
@@ -4177,7 +5897,7 @@ func _facade(lot: Dictionary,index: int,service: String) -> void:
 		incident_services["hospital" if service.begins_with("HOSPITAL") else "police"] = c+front*4.8
 	var angle := atan2(front.x,front.z)
 	var basis := Basis(Vector3.UP,angle)
-	var palette: Array[Color] = [Color("#9bafa3"),Color("#b4ab92"),Color("#8eabb1"),Color("#b69883"),Color("#c1b995"),Color("#92918b"),Color("#a8a18c")]
+	var palette: Array[Color] = [Color("#d8d3c5"),Color("#d2c6ad"),Color("#82a8c7"),Color("#c49c91"),Color("#d1b77d"),Color("#b9b5ab"),Color("#a4bba5")]
 	var monte := _arcade_edge(lot.edge)
 	var plaster := _mat("monte_wall"+str(index%7),_monte_color(index)) if monte else _mat("plaster"+str(index%7),palette[index%7])
 	var weathered := _mat("weathered",Color("#8d8574"))
@@ -4793,25 +6513,379 @@ func _update_signal_visuals(delta: float) -> void:
 		for i in range(3):
 			entry.lenses[i].material_override = signal_materials[i] if i==color else _mat("signal_dark",Color("#33383a"))
 
+func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,pin: Vector3) -> void:
+	var a: Vector3 = front.a
+	var b: Vector3 = front.b
+	var n: Vector3 = front.normal
+	var right := Vector3(n.z,0,-n.x)
+	var length := a.distance_to(b)
+	var mid := (a+b)*.5
+	var angle := atan2(n.x,n.z)
+	var basis := Basis(Vector3.UP,angle)
+	var count := clampi(roundi(length/2.9),1,48)
+	var step := length/float(count)
+	var gray := _mat("mapped_wall_historic_photo_cornice",Color("#535e60"))
+	var stone := _mat("mapped_wall_historic_photo_stone",Color("#898781"))
+	var dark := _mat("photo_home_dark",Color("#171e20"))
+	var yellow := _mat("photo_home_ochre",Color("#b98b14"))
+	var rose := _mat("photo_home_rose",Color("#936761"))
+	var blue := _mat("mapped_wall_historic_photo_blue",Color("#1e3d69"))
+	var iron := _mat("photo_home_iron",Color("#303633"))
+	var white := _mat("photo_home_gate",Color("#aeb1a4"))
+	var exposed := _mat("photo_home_exposed",Color("#6d6558"))
+	var gate := _landmark_bay(front,depth>0.0,depth,lower,pin)
+	var gate_x := 0.0
+	if not gate.is_empty(): gate_x = (Vector3(gate.p)-mid).dot(right)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 74123
+	# Tall round columns: grey/rose at the left; ochre at the shop.
+	# Both endpoints stay inside the original facade span.
+	var columns := maxi(2,count+1)
+	for i in range(columns if depth>0.0 else 0):
+		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
+		var p := mid+right*x-n*.36
+		var material := yellow if x>gate_x else gray
+		var foot := rose if x<=gate_x else yellow
+		_cube(p+Vector3.UP*.12,Vector3(.64,.24,.64),foot,angle,true)
+		_photo_home_shaft(p,.24,.31,.57,foot)
+		_photo_home_shaft(p,.31,.39,.49,foot)
+		_photo_home_shaft(p,.39,1.55,.47,foot)
+		_photo_home_shaft(p,1.55,ceiling-.45,.47,material)
+		_photo_home_shaft(p,ceiling-.45,ceiling-.36,.51,material)
+		_photo_home_shaft(p,ceiling-.36,ceiling-.28,.57,material)
+		_photo_home_shaft(p,ceiling-.28,ceiling-.18,.62,material)
+		_cube(p+Vector3.UP*(ceiling-.09),Vector3(.68,.18,.66),material,angle)
+		# Small worn spots on the visible face of each column.
+		for k in range(4):
+			var y := rng.randf_range(.40,1.45 if x<=gate_x else 2.5)
+			var dx := rng.randf_range(-.10,.10)
+			var face := sqrt(maxf(.0,.235*.235-dx*dx))
+			_cube(p+n*(face+.002)+right*dx+Vector3.UP*y,Vector3(rng.randf_range(.025,.07),rng.randf_range(.045,.12),.006),stone,angle,false,true)
+	# Recessed wall: blue residential bay and yellow grilled shop bay.
+	for i in range(count):
+		var x := -length*.5+(float(i)+.5)*step
+		var q := mid+right*x+n*(-depth+.07 if depth>0.0 else .045)
+		if not _wall_has_opening(lower,q,n): continue
+		var w := minf(step*.58,1.5)
+		var is_gate := absf(x-gate_x)<step*.48
+		_register_npc_door(q+n*.04,n,"home",w)
+		if is_gate and w>=.72: npc_doorways[-1]["photo_home"] = true
+		var is_shop := x>gate_x+step*.48 and x<gate_x+step*1.55
+		var paint := yellow if is_shop else (blue if is_gate else gray)
+		_cube(q+n*.011+Vector3.UP*1.76,Vector3(step-.055,3.55,.035),paint,angle)
+		var opening := minf(step*.78,2.25) if is_shop else w
+		_cube(q+n*.038+Vector3.UP*1.53,Vector3(opening,2.90,.055),dark,angle)
+		if is_shop:
+			_cube(q+n*.076+Vector3.UP*1.55,Vector3(opening-.13,2.72,.025),dark,angle)
+			# Solid lower door panels and display counter behind the grille.
+			_cube(q+n*.094+right*opening*.19+Vector3.UP*.60,Vector3(opening*.47,.90,.024),gray,angle)
+			_cube(q+n*.091+right*opening*.18+Vector3.UP*1.14,Vector3(opening*.43,.12,.035),white,angle)
+			for k in range(9):
+				_cube(q+n*.11+right*(float(k)/8.0-.5)*(opening-.10)+Vector3.UP*1.55,Vector3(.034,2.72,.045),white,angle)
+			for y in [.23,1.05,2.25,2.90]:
+				_cube(q+n*.11+Vector3.UP*float(y),Vector3(opening,.045,.045),white,angle)
+			_cube(q+n*.065+Vector3.UP*3.13,Vector3(opening,.36,.055),yellow,angle)
+			var sign := _label("KING KONG",q+n*.11+Vector3.UP*3.23,minf(.006,opening/310.0),angle,Color("#2c2419"))
+			sign.outline_size = 0
+			var motto := _label("PALANTE Y PALANTE",q+n*.11+Vector3.UP*3.07,minf(.0035,opening/475.0),angle,Color("#2c2419"))
+			motto.outline_size = 0
+		elif is_gate:
+			# Maintain the actual residential entry at its original threshold.
+			_cube(q+n*.075+Vector3.UP*1.53,Vector3(w-.09,2.82,.026),dark,angle)
+			for k in range(5):
+				_cube(q+n*.105+right*(float(k)/4.0-.5)*(w-.09)+Vector3.UP*1.55,Vector3(.036,2.81,.04),iron,angle)
+			for y in [.19,.90,1.63,2.30,2.91]:
+				_cube(q+n*.11+Vector3.UP*float(y),Vector3(w,.04,.04),iron,angle)
+		else:
+			_cube(q+n*.07+Vector3.UP*1.53,Vector3(w-.08,2.80,.04),gray,angle)
+		# Narrow metallic shutter beside the residence, kept out of its threshold.
+		if is_gate and step>=2.5:
+			var sw := minf(.51,step*.18)
+			var sx := w*.5+sw*.5+.10
+			if sx+sw*.5<step*.49:
+				_cube(q+right*sx+n*.075+Vector3.UP*1.35,Vector3(sw,2.48,.045),white,angle)
+				for slat in range(12):
+					_cube(q+right*sx+n*.103+Vector3.UP*(.18+float(slat)*.20),Vector3(sw-.03,.026,.025),gray,angle)
+		# Deep dark high transoms shown in the reference.
+		_cube(q+n*.06+Vector3.UP*(ceiling-.70),Vector3(minf(step*.59,1.65),.73,.065),dark,angle)
+		for k in range(5):
+			var xx := rng.randf_range(-step*.43,step*.43)
+			_cube(q+n*.045+right*xx+Vector3.UP*rng.randf_range(.20,.57),Vector3(rng.randf_range(.09,.24),rng.randf_range(.08,.21),.015),exposed,angle,false,true)
+	# Heavy layered entablature, rounded upper opening corners.
+	for band in [[ceiling-.06,.18,.32],[ceiling+.10,.16,.38],[ceiling+.29,.20,.27],[ceiling+.51,.17,.44],[ceiling+.67,.14,.26]]:
+		_cube(mid-n*.07+Vector3.UP*float(band[0]),Vector3(length,float(band[1]),float(band[2])),gray if float(band[0])<ceiling+.3 else stone,angle)
+	for i in range(columns-1 if depth>0.0 else 0):
+		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
+		var next_x := lerpf(-length*.5+.32,length*.5-.32,float(i+1)/float(columns-1))
+		var arch_center := mid+right*(x+next_x)*.5-n*.09
+		_photo_home_arch(arch_center,right,n,next_x-x-.40,ceiling,gray)
+	# Rooftop balustrade with stepped masonry piers, anchored to the slab.
+	var roof := h
+	var pier_count := maxi(2,mini(columns,6))
+	_cube(mid-n*.24+Vector3.UP*(roof+.10),Vector3(length-.16,.20,.36),stone,angle)
+	for i in range(pier_count):
+		var x := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))
+		var p := mid+right*x-n*.24
+		_cube(p+Vector3.UP*(roof+.58),Vector3(.49,.96,.46),stone,angle)
+		_cube(p+Vector3.UP*(roof+1.03),Vector3(.64,.17,.53),gray,angle)
+		_cube(p+Vector3.UP*(roof+1.16),Vector3(.47,.12,.41),stone,angle)
+		_cube(p+Vector3.UP*(roof+1.25),Vector3(.31,.08,.29),gray,angle)
+	for i in range(pier_count-1):
+		var x1 := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))+.28
+		var x2 := lerpf(-length*.5+.35,length*.5-.35,float(i+1)/float(pier_count-1))-.28
+		if x2<=x1: continue
+		var p := mid+right*(x1+x2)*.5-n*.22
+		for y in [.25,.84]:
+			_cube(p+Vector3.UP*(roof+float(y)),Vector3(x2-x1,.045,.055),iron,angle)
+		var bars := maxi(2,ceili((x2-x1)/.20))
+		for k in range(bars+1):
+			_cube(mid+right*lerpf(x1,x2,float(k)/float(bars))-n*.22+Vector3.UP*(roof+.55),Vector3(.025,.60,.025),iron,angle)
+	# Weathered cornice streaks rather than high-frequency mottling.
+	for i in range(24):
+		var x := rng.randf_range(-length*.47,length*.47)
+		_cube(mid+right*x+n*.105+Vector3.UP*(ceiling+.37),Vector3(rng.randf_range(.08,.35),rng.randf_range(.025,.09),.012),exposed,angle,false,true)
 
-# The pilot uses only connected Monte road segments between the two real
-# named intersections in the current OSM extract. No invented GPS fallback.
+
+func _photo_home_shaft(p: Vector3,bottom: float,top: float,width: float,mat: StandardMaterial3D) -> void:
+	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
+	var origin := Vector3(float(tile.x)*96.0,0,float(tile.y)*96.0)
+	var material := _textured(mat,p)
+	var key := str(tile)+":"+str(material.get_instance_id())
+	if not monte_columns.has(key): monte_columns[key] = {"origin":origin,"material":material,"transforms":[]}
+	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(width,top-bottom,width)),p+Vector3.UP*((top+bottom)*.5)-origin))
+
+
+# Choose the photo building using the same threshold scoring as the
+# arrival entrance, not just the distance to an arbitrary facade edge.
+
+func _photo_reference_pin() -> Vector3:
+	var pin := geography.project(23.1223007,-82.3668138)
+	var saved := _private_home_pin()
+	if saved.has("point") and pin.distance_to(Vector3(saved.point))<1.5: pin = saved.point
+	return pin
+
+func _photo_home_target(pin: Vector3) -> Dictionary:
+	var edge := _nearest_monte_street(pin,Vector3(sin(deg_to_rad(34.0)),0,-cos(deg_to_rad(34.0))))
+	if edge.is_empty(): edge = _nearest_street(pin)
+	if edge.is_empty(): return {}
+	var ra: Vector3 = edge.a
+	var rb: Vector3 = edge.b
+	var axis := (rb-ra).normalized()
+	var road := Geometry3D.get_closest_point_to_segment(pin,ra,rb)
+	var toward := Vector3(-axis.z,0,axis.x)
+	if toward.dot(pin-road)<0.0: toward = -toward
+	var chosen: Dictionary = {}
+	var best := INF
+	for fp in geography.footprints_near(pin,22.0):
+		if _overlaps_game_lot(fp) or _stadium_reserved(fp.poly): continue
+		if parks!=null and parks.suppress_building(fp): continue
+		if market_drawn and not market_reservation.is_empty() and not Geometry2D.intersect_polygons(fp.poly,market_reservation).is_empty(): continue
+		var poly: PackedVector2Array = fp.poly
+		var front := _front_edge(poly,true)
+		if front.is_empty(): front = _front_edge(poly)
+		if front.is_empty(): continue
+		var n: Vector3 = front.normal
+		if n.dot(-toward)<.65: continue
+		var a: Vector3 = front.a
+		var b: Vector3 = front.b
+		var length := a.distance_to(b)
+		var count := clampi(roundi(length/2.9),1,48)
+		var step := length/float(count)
+		if minf(step*.58,1.5)<.72: continue
+		var depths: Array[float] = []
+		depths.assign([2.85,2.25,1.95,1.65] if _arcade_edge(front.road) else [2.25,1.95,1.65])
+		var depth := 0.0
+		var lower := PackedVector2Array()
+		for d in depths:
+			lower = _arcade_cut(poly,front,d)
+			if not lower.is_empty():
+				depth = d
+				break
+		if depth<=0.0:
+			# A shallow parcel still receives the photo facade, without inventing a portal.
+			lower = poly
+		for i in range(count):
+			var q := a.lerp(b,(float(i)+.5)/float(count))+n*(-depth+.07 if depth>0.0 else .045)
+			if not _wall_has_opening(lower,q,n): continue
+			var door := q+n*.04
+			if (door-road).dot(toward)<0.0: continue
+			var along := absf((door-pin).dot(axis))
+			var across := absf((door-pin).dot(toward))
+			if along>6.0 or across>14.0: continue
+			var score := along*3.0+across+(1.2 if depth<=0.0 else 0.0)
+			if score<best:
+				best = score
+				chosen = {"id":String(fp.id),"front":front,"depth":depth,"door":door}
+	return chosen
+
+
+# Segment the curved soffit into a small shared mesh, rather than stair
+# step blocks. Its top joins the existing solid roof and its ends sit
+# over the column capitals. No additional gameplay colliders.
+
+func _photo_home_arch(center: Vector3,t: Vector3,n: Vector3,width: float,ceiling: float,mat: StandardMaterial3D) -> void:
+	if width<.60: return
+	var tile := Vector2i(floori(center.x/96.0),floori(center.z/96.0))
+	var key := "photo_arch:"+str(tile)+":"+str(mat.get_instance_id())
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if not map_surfaces.has(key):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(mat)
+		map_surfaces[key] = surface
+	var st: SurfaceTool = map_surfaces[key]
+	var radius := minf(.35,width*.22)
+	var half := width*.5
+	var span := 20
+	var inset := n*.45
+	for i in range(span):
+		var x0 := lerpf(-half,half,float(i)/float(span))
+		var x1 := lerpf(-half,half,float(i+1)/float(span))
+		var h0 := ceiling-.13-radius+sqrt(maxf(0.0,radius*radius-pow(maxf(0.0,absf(x0)-half+radius),2.0)))
+		var h1 := ceiling-.13-radius+sqrt(maxf(0.0,radius*radius-pow(maxf(0.0,absf(x1)-half+radius),2.0)))
+		var a := center+t*x0+Vector3.UP*h0
+		var b := center+t*x1+Vector3.UP*h1
+		var c := center+t*x1+Vector3.UP*(ceiling+.04)
+		var d := center+t*x0+Vector3.UP*(ceiling+.04)
+		for v in [a,b,c,a,c,d]:
+			st.set_normal(n)
+			st.add_vertex(v)
+		for v in [a-inset,c-inset,b-inset,a-inset,d-inset,c-inset]:
+			st.set_normal(-n)
+			st.add_vertex(v)
+		for v in [a,b,b-inset,a,b-inset,a-inset]:
+			st.set_normal(Vector3.DOWN)
+			st.add_vertex(v)
+
+# Photo reference: contiguous same-side frontage, never the residence.
+
+func _photo_neighbor_targets(home: Dictionary,house_id: String) -> Dictionary:
+	var result := {}
+	if home.is_empty(): return result
+	var face: Dictionary = home.front
+	var n: Vector3 = face.normal
+	var right := Vector3(n.z,0,-n.x)
+	var origin: Vector3 = face.mid
+	var end := maxf((Vector3(face.a)-origin).dot(right),(Vector3(face.b)-origin).dot(right))
+	var candidates: Array = []
+	for fp in geography.footprints_near(origin,100.0):
+		if String(fp.id)==house_id or _overlaps_game_lot(fp) or _stadium_reserved(fp.poly): continue
+		if parks!=null and parks.suppress_building(fp): continue
+		var poly: PackedVector2Array = fp.poly
+		var best := INF
+		var chosen: Dictionary = {}
+		for i in range(poly.size()):
+			var a := Vector3(poly[i].x,0,poly[i].y)
+			var j := (i+1)%poly.size()
+			var b := Vector3(poly[j].x,0,poly[j].y)
+			if a.distance_to(b)<2.8: continue
+			var m := (a+b)*.5
+			var axis := (b-a).normalized()
+			if absf(axis.dot(right))<.85: continue
+			var normal := Vector3(-axis.z,0,axis.x)
+			var center: Vector3 = fp.center
+			if normal.dot(m-center)<0: normal = -normal
+			if normal.dot(n)<.80: continue
+			var across := absf((m-origin).dot(n))
+			if across>12.0: continue
+			var left := minf((a-origin).dot(right),(b-origin).dot(right))
+			var far := maxf((a-origin).dot(right),(b-origin).dot(right))
+			if far<=end+1.0 or left<end-8.0: continue
+			var score := across+maxf(0.0,end-left)*.5
+			if score<best:
+				best = score
+				chosen = {"id":String(fp.id),"front":{"a":a,"b":b,"mid":m,"normal":normal,"road":face.road},"left":left,"far":far}
+		if not chosen.is_empty(): candidates.append(chosen)
+	candidates.sort_custom(func(a,b): return float(a.left)<float(b.left))
+	for c in candidates:
+		if result.size()>=4: break
+		if float(c.far)<=end+1.0: continue
+		if float(c.left)-end>18.0: break
+		result[c.id] = {"front":c.front,"kind":result.size()}
+		print("MyCity FOTO VECINO | id=",c.id," | tipo=",result[c.id].kind," | ancho=",Vector3(c.front.a).distance_to(Vector3(c.front.b)))
+		end = float(c.far)
+	print("MyCity FOTO VECINOS | total=",result.size())
+	return result
+
+
+func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,portal: bool,kind: int) -> void:
+	var n: Vector3 = front.normal
+	var t := Vector3(n.z,0,-n.x)
+	var mid: Vector3 = front.mid
+	var length := Vector3(front.a).distance_to(Vector3(front.b))
+	var angle := atan2(n.x,n.z)
+	var count := clampi(roundi(length/(5.5 if kind==0 else 2.8)),1,20)
+	var step := length/float(count)
+	var blue := _mat("mapped_wall_photo_neighbor_blue",Color("#75a4aa"))
+	var ochre := _mat("mapped_wall_photo_neighbor_ochre",Color("#bba57b"))
+	var stone := _mat("mapped_wall_photo_neighbor_stone",Color("#b1aa9d"))
+	var dark := _mat("photo_neighbor_dark",Color("#333b3e"))
+	var metal := _mat("photo_neighbor_shutter",Color("#85837b"))
+	var iron := _mat("photo_neighbor_iron",Color("#373a37"))
+	var wood := _mat("photo_neighbor_wood",Color("#78564b"))
+	var offset := -depth+.07 if portal else .07
+	var ground := minf(ceiling,h-2.2)
+	if portal:
+		for i in range(count+1):
+			var x := lerpf(-length*.5+.34,length*.5-.34,float(i)/float(count))
+			var p := mid+t*x-n*.33
+			if depth<.5: continue
+			_cube(p+Vector3.UP*(ground*.5),Vector3(.52,ground,.52),blue if kind<=1 else stone,angle,true)
+			if kind>0: _cube(p+Vector3.UP*(ground-.14),Vector3(.67,.26,.65),stone,angle)
+	for i in range(count):
+		var p := mid+t*((float(i)+.5)*step-length*.5)
+		var q := p+n*offset
+		if _wall_has_opening(lower,q,n):
+			var w := step*.84
+			_cube(q+Vector3.UP*(ground*.5),Vector3(step-.04,ground-.06,.06),blue if kind<=1 else stone,angle)
+			_cube(q+n*.07+Vector3.UP*1.48,Vector3(w,2.78,.09),metal if kind==0 or i%2==0 else wood,angle)
+			_register_npc_door(q+n*.13,n,"shop",minf(w,1.5))
+			if kind==0 or i%2==0:
+				for k in range(13):
+					_cube(q+n*.13+Vector3.UP*(.18+float(k)*.20),Vector3(w-.03,.035,.025),dark,angle)
+			if ground>3.7:
+				_cube(q+n*.10+Vector3.UP*(ground-.55),Vector3(w,.64,.075),dark,angle)
+		var upper := h-ground
+		var y := ground+upper*.48 if kind!=0 else h-1.15
+		var ww := step*.76 if kind==0 else minf(step*.55,1.45)
+		var wh := minf(upper*.70,2.5) if kind!=0 else .95
+		_cube(p+n*.07+Vector3.UP*y,Vector3(ww,wh,.09),dark,angle)
+		if kind==0:
+			for k in range(4):
+				_cube(p+n*.13+Vector3.UP*(y-wh*.5+float(k)*wh/3.0),Vector3(ww,.045,.05),metal,angle)
+		else:
+			_cube(p+n*.13+Vector3.UP*y,Vector3(ww-.10,wh-.12,.06),wood,angle)
+			for side in [-1.0,1.0]:
+				_cube(p+t*float(side)*(ww*.5+.07)+n*.14+Vector3.UP*y,Vector3(.13,wh+.18,.16),stone,angle)
+			_cube(p+n*.13+Vector3.UP*(y+wh*.5+.10),Vector3(ww+.32,.18,.22),stone,angle)
+			var floor_y := y-wh*.5
+			_cube(p+n*.32+Vector3.UP*floor_y,Vector3(step*.88,.16,.75),stone,angle)
+			for k in range(7):
+				_cube(p+t*(float(k)/6.0-.5)*step*.80+n*.68+Vector3.UP*(floor_y+.47),Vector3(.035,.84,.04),iron,angle)
+			_cube(p+n*.68+Vector3.UP*(floor_y+.90),Vector3(step*.84,.05,.06),iron,angle)
+	_cube(mid+n*.06+Vector3.UP*(ground+.12),Vector3(length,.23,.23),ochre if kind==0 else stone,angle)
+	_cube(mid+n*.10+Vector3.UP*(h-.12),Vector3(length,.24,.28),ochre if kind==0 else stone,angle)
+
 func _historic_edge_key(edge: Dictionary) -> String:
 	var a := String(edge.get("a_id",""))
 	var b := String(edge.get("b_id",""))
 	return a+":"+b if a<b else b+":"+a
 
+
 func _historic_monte_edge(edge: Dictionary) -> bool:
 	return monte_history_edges.has(_historic_edge_key(edge))
 
+
 func _historic_calzada(edge: Dictionary) -> bool:
 	return bool(edge.get("driveable",false)) and (_is_monte_edge(edge) or geography._named_edge(edge,"cerro") or geography._named_edge(edge,"monte"))
+
 
 func _historic_crossing(id: String,term: String) -> bool:
 	for edge in geography.junctions.get(id,[]):
 		if not bool(edge.driveable): continue
 		if _market_named(edge,term) or (term=="belascoain" and _market_named(edge,"padre varela")): return true
 	return false
+
 
 func _historic_crossing_near(id: String,term: String) -> bool:
 	if _historic_crossing(id,term): return true
@@ -4822,6 +6896,7 @@ func _historic_crossing_near(id: String,term: String) -> bool:
 		var nearest := Geometry3D.get_closest_point_to_segment(p,edge.a,edge.b)
 		if nearest.distance_to(p)<=12.0: return true
 	return false
+
 
 func _historic_monte_scope() -> void:
 	monte_history_edges.clear()
@@ -4905,9 +6980,11 @@ func _historic_monte_scope() -> void:
 	print("MyCity CORREDOR Castillo-Belascoain | metros=",roundi(best)," | segmentos=",monte_history_edges.size()," | Matadero=",crosses_matadero)
 	if not crosses_matadero: push_warning("MyCity Monte historico: Matadero no pudo confirmarse en la ruta del mapa local.")
 
+
 func _historic_paint(seed_value: int) -> Color:
 	var colors: Array[Color] = [Color("#c5c5b6"),Color("#a9b9b1"),Color("#d4c1a1"),Color("#8caab5"),Color("#bdafa0"),Color("#d1c6ad"),Color("#afc0c0"),Color("#b59b87"),Color("#a5a79d"),Color("#cdcfc6"),Color("#bb9b98"),Color("#b0b2a1"),Color("#c4bb97"),Color("#9caeb4"),Color("#c9b3a0"),Color("#c1c8bb")]
 	return colors[seed_value%colors.size()]
+
 
 func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,portal: bool,depth: float,lower: PackedVector2Array) -> void:
 	var a: Vector3 = front.a
@@ -5040,6 +7117,7 @@ func _historic_front(front: Dictionary,h: float,ceiling: float,seed_value: int,p
 
 # Shallow, wall-mounted window assemblies using shared city materials.
 # These are exterior visuals; the existing building shell stays solid.
+
 func _historic_window(p: Vector3,t: Vector3,n: Vector3,y: float,w: float,h: float,angle: float,seed_value: int,wood: StandardMaterial3D,trim: StandardMaterial3D,iron: StandardMaterial3D,dark: StandardMaterial3D,ground_floor: bool) -> void:
 	if w<.45 or h<.65: return
 	var center := p+Vector3.UP*y
@@ -5081,6 +7159,7 @@ func _historic_window(p: Vector3,t: Vector3,n: Vector3,y: float,w: float,h: floa
 # Conservative envelope check for ordinary facade pieces. The centre
 # must be on/near the source footprint, and long ornaments must remain
 # attached along their span. Allow normal balcony projections and parapets.
+
 func _architecture_attached(at: Vector3,size: Vector3,angle: float) -> bool:
 	if not at.is_finite() or not size.is_finite(): return false
 	if at.y+size.y*.5>architecture_owner_height+1.65: return false
@@ -5099,6 +7178,7 @@ func _architecture_attached(at: Vector3,size: Vector3,angle: float) -> bool:
 
 # F12 looks along the current camera ray. This is a read-only diagnostic
 # even for cosmetic objects without physics. It does not delete anything.
+
 func _architecture_inspect_view() -> void:
 	var camera := get_viewport().get_camera_3d()
 	if not is_instance_valid(camera): return
@@ -5147,508 +7227,3 @@ func _architecture_inspect_view() -> void:
 
 # Photo-specific house frontage. Keep the mapped footprint, original
 # doorway lattice, portal depth and mission thresholds. No street moves.
-func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,pin: Vector3,profile_id: String="") -> void:
-	var a: Vector3 = front.a
-	var b: Vector3 = front.b
-	var n: Vector3 = front.normal
-	var right := Vector3(n.z,0,-n.x)
-	var length := a.distance_to(b)
-	var mid := (a+b)*.5
-	var angle := atan2(n.x,n.z)
-	var basis := Basis(Vector3.UP,angle)
-	var count := clampi(roundi(length/2.9),1,48)
-	var step := length/float(count)
-	var gray := _mat("mapped_wall_historic_photo_cornice",Color("#535e60"))
-	var stone := _mat("mapped_wall_historic_photo_stone",Color("#898781"))
-	gray = real_facades.monte_block.legacy_material(profile_id,"trim_color",gray)
-	stone = real_facades.monte_block.legacy_material(profile_id,"base_color",stone)
-	var dark := _mat("photo_home_dark",Color("#171e20"))
-	var yellow := _mat("photo_home_ochre",Color("#b98b14"))
-	var rose := _mat("photo_home_rose",Color("#936761"))
-	var blue := _mat("mapped_wall_historic_photo_blue",Color("#1e3d69"))
-	blue = real_facades.monte_block.legacy_material(profile_id,"joinery_color",blue)
-	var iron := _mat("photo_home_iron",Color("#303633"))
-	var white := _mat("photo_home_gate",Color("#aeb1a4"))
-	var exposed := _mat("photo_home_exposed",Color("#6d6558"))
-	var gate := _landmark_bay(front,true,depth,lower,pin)
-	var gate_x := 0.0
-	if not gate.is_empty(): gate_x = (Vector3(gate.p)-mid).dot(right)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 74123
-	# Tall round columns: grey/rose at the left; ochre at the shop.
-	# Both endpoints stay inside the original facade span.
-	var columns := maxi(2,count+1)
-	for i in range(columns):
-		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
-		var p := mid+right*x-n*.36
-		var material := yellow if x>gate_x else gray
-		var foot := rose if x<=gate_x else yellow
-		_cube(p+Vector3.UP*.12,Vector3(.64,.24,.64),foot,angle,true)
-		_photo_home_shaft(p,.24,.31,.57,foot)
-		_photo_home_shaft(p,.31,.39,.49,foot)
-		_photo_home_shaft(p,.39,1.55,.47,foot)
-		_photo_home_shaft(p,1.55,ceiling-.45,.47,material)
-		_photo_home_shaft(p,ceiling-.45,ceiling-.36,.51,material)
-		_photo_home_shaft(p,ceiling-.36,ceiling-.28,.57,material)
-		_photo_home_shaft(p,ceiling-.28,ceiling-.18,.62,material)
-		_cube(p+Vector3.UP*(ceiling-.09),Vector3(.68,.18,.66),material,angle)
-		# Small worn spots on the visible face of each column.
-		for k in range(4):
-			var y := rng.randf_range(.40,1.45 if x<=gate_x else 2.5)
-			var dx := rng.randf_range(-.10,.10)
-			var face := sqrt(maxf(.0,.235*.235-dx*dx))
-			_cube(p+n*(face+.002)+right*dx+Vector3.UP*y,Vector3(rng.randf_range(.025,.07),rng.randf_range(.045,.12),.006),stone,angle,false,true)
-	# Recessed wall: blue residential bay and yellow grilled shop bay.
-	for i in range(count):
-		var x := -length*.5+(float(i)+.5)*step
-		var q := mid+right*x-n*(depth-.07)
-		if not _wall_has_opening(lower,q,n): continue
-		var w := minf(step*.58,1.5)
-		_register_npc_door(q+n*.04,n,"home",w)
-		var is_gate := absf(x-gate_x)<step*.48
-		var is_shop := x>gate_x+step*.48 and x<gate_x+step*1.55
-		var paint := yellow if is_shop else (blue if is_gate else gray)
-		_cube(q+n*.011+Vector3.UP*1.76,Vector3(step-.055,3.55,.035),paint,angle)
-		var opening := minf(step*.78,2.25) if is_shop else w
-		_cube(q+n*.038+Vector3.UP*1.53,Vector3(opening,2.90,.055),dark,angle)
-		if is_shop:
-			_cube(q+n*.076+Vector3.UP*1.55,Vector3(opening-.13,2.72,.025),dark,angle)
-			# Solid lower door panels and display counter behind the grille.
-			_cube(q+n*.094+right*opening*.19+Vector3.UP*.60,Vector3(opening*.47,.90,.024),gray,angle)
-			_cube(q+n*.091+right*opening*.18+Vector3.UP*1.14,Vector3(opening*.43,.12,.035),white,angle)
-			for k in range(9):
-				_cube(q+n*.11+right*(float(k)/8.0-.5)*(opening-.10)+Vector3.UP*1.55,Vector3(.034,2.72,.045),white,angle)
-			for y in [.23,1.05,2.25,2.90]:
-				_cube(q+n*.11+Vector3.UP*float(y),Vector3(opening,.045,.045),white,angle)
-			_cube(q+n*.065+Vector3.UP*3.13,Vector3(opening,.36,.055),yellow,angle)
-			var sign := _label("KING KONG",q+n*.11+Vector3.UP*3.23,minf(.006,opening/310.0),angle,Color("#2c2419"))
-			sign.outline_size = 0
-			var motto := _label("PALANTE Y PALANTE",q+n*.11+Vector3.UP*3.07,minf(.0035,opening/475.0),angle,Color("#2c2419"))
-			motto.outline_size = 0
-		elif is_gate:
-			# Maintain the actual residential entry at its original threshold.
-			_cube(q+n*.075+Vector3.UP*1.53,Vector3(w-.09,2.82,.026),dark,angle)
-			for k in range(5):
-				_cube(q+n*.105+right*(float(k)/4.0-.5)*(w-.09)+Vector3.UP*1.55,Vector3(.036,2.81,.04),iron,angle)
-			for y in [.19,.90,1.63,2.30,2.91]:
-				_cube(q+n*.11+Vector3.UP*float(y),Vector3(w,.04,.04),iron,angle)
-		else:
-			_cube(q+n*.07+Vector3.UP*1.53,Vector3(w-.08,2.80,.04),gray,angle)
-		# Narrow metallic shutter beside the residence, kept out of its threshold.
-		if is_gate and step>=2.5:
-			var sw := minf(.51,step*.18)
-			var sx := w*.5+sw*.5+.10
-			if sx+sw*.5<step*.49:
-				_cube(q+right*sx+n*.075+Vector3.UP*1.35,Vector3(sw,2.48,.045),white,angle)
-				for slat in range(12):
-					_cube(q+right*sx+n*.103+Vector3.UP*(.18+float(slat)*.20),Vector3(sw-.03,.026,.025),gray,angle)
-		# Deep dark high transoms shown in the reference.
-		_cube(q+n*.06+Vector3.UP*(ceiling-.70),Vector3(minf(step*.59,1.65),.73,.065),dark,angle)
-		for k in range(5):
-			var xx := rng.randf_range(-step*.43,step*.43)
-			_cube(q+n*.045+right*xx+Vector3.UP*rng.randf_range(.20,.57),Vector3(rng.randf_range(.09,.24),rng.randf_range(.08,.21),.015),exposed,angle,false,true)
-	# Heavy layered entablature, rounded upper opening corners.
-	for band in [[ceiling-.06,.18,.32],[ceiling+.10,.16,.38],[ceiling+.29,.20,.27],[ceiling+.51,.17,.44],[ceiling+.67,.14,.26]]:
-		_cube(mid-n*.07+Vector3.UP*float(band[0]),Vector3(length,float(band[1]),float(band[2])),gray if float(band[0])<ceiling+.3 else stone,angle)
-	for i in range(columns-1):
-		var x := lerpf(-length*.5+.32,length*.5-.32,float(i)/float(columns-1))
-		var next_x := lerpf(-length*.5+.32,length*.5-.32,float(i+1)/float(columns-1))
-		var arch_center := mid+right*(x+next_x)*.5-n*.09
-		_photo_home_arch(arch_center,right,n,next_x-x-.40,ceiling,gray)
-	# Rooftop balustrade with stepped masonry piers, anchored to the slab.
-	var roof := h
-	var pier_count := maxi(2,mini(columns,6))
-	_cube(mid-n*.24+Vector3.UP*(roof+.10),Vector3(length-.16,.20,.36),stone,angle)
-	for i in range(pier_count):
-		var x := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))
-		var p := mid+right*x-n*.24
-		_cube(p+Vector3.UP*(roof+.58),Vector3(.49,.96,.46),stone,angle)
-		_cube(p+Vector3.UP*(roof+1.03),Vector3(.64,.17,.53),gray,angle)
-		_cube(p+Vector3.UP*(roof+1.16),Vector3(.47,.12,.41),stone,angle)
-		_cube(p+Vector3.UP*(roof+1.25),Vector3(.31,.08,.29),gray,angle)
-	for i in range(pier_count-1):
-		var x1 := lerpf(-length*.5+.35,length*.5-.35,float(i)/float(pier_count-1))+.28
-		var x2 := lerpf(-length*.5+.35,length*.5-.35,float(i+1)/float(pier_count-1))-.28
-		if x2<=x1: continue
-		var p := mid+right*(x1+x2)*.5-n*.22
-		for y in [.25,.84]:
-			_cube(p+Vector3.UP*(roof+float(y)),Vector3(x2-x1,.045,.055),iron,angle)
-		var bars := maxi(2,ceili((x2-x1)/.20))
-		for k in range(bars+1):
-			_cube(mid+right*lerpf(x1,x2,float(k)/float(bars))-n*.22+Vector3.UP*(roof+.55),Vector3(.025,.60,.025),iron,angle)
-	# Weathered cornice streaks rather than high-frequency mottling.
-	for i in range(24):
-		var x := rng.randf_range(-length*.47,length*.47)
-		_cube(mid+right*x+n*.105+Vector3.UP*(ceiling+.37),Vector3(rng.randf_range(.08,.35),rng.randf_range(.025,.09),.012),exposed,angle,false,true)
-
-func _photo_home_shaft(p: Vector3,bottom: float,top: float,width: float,mat: StandardMaterial3D) -> void:
-	var tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
-	var origin := Vector3(float(tile.x)*96.0,0,float(tile.y)*96.0)
-	var material := _textured(mat,p)
-	var key := str(tile)+":"+str(material.get_instance_id())
-	if not monte_columns.has(key): monte_columns[key] = {"origin":origin,"material":material,"transforms":[]}
-	monte_columns[key].transforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(width,top-bottom,width)),p+Vector3.UP*((top+bottom)*.5)-origin))
-
-
-# Choose the photo building using the same threshold scoring as the
-# arrival entrance, not just the distance to an arbitrary facade edge.
-func _photo_home_target(pin: Vector3) -> Dictionary:
-	var edge := _nearest_monte_street(pin,Vector3(sin(deg_to_rad(34.0)),0,-cos(deg_to_rad(34.0))))
-	if edge.is_empty(): edge = _nearest_street(pin)
-	if edge.is_empty(): return {}
-	var ra: Vector3 = edge.a
-	var rb: Vector3 = edge.b
-	var axis := (rb-ra).normalized()
-	var road := Geometry3D.get_closest_point_to_segment(pin,ra,rb)
-	var toward := Vector3(-axis.z,0,axis.x)
-	if toward.dot(pin-road)<0.0: toward = -toward
-	var chosen: Dictionary = {}
-	var best := INF
-	for fp in geography.footprints_near(pin,22.0):
-		if _overlaps_game_lot(fp) or _stadium_reserved(fp.poly): continue
-		if parks!=null and parks.suppress_building(fp): continue
-		if market_drawn and not market_reservation.is_empty() and not Geometry2D.intersect_polygons(fp.poly,market_reservation).is_empty(): continue
-		var poly: PackedVector2Array = fp.poly
-		var front := _front_edge(poly,true)
-		if front.is_empty(): front = _front_edge(poly)
-		if front.is_empty(): continue
-		var n: Vector3 = front.normal
-		if n.dot(-toward)<.65: continue
-		var a: Vector3 = front.a
-		var b: Vector3 = front.b
-		var length := a.distance_to(b)
-		var count := clampi(roundi(length/2.9),1,48)
-		var step := length/float(count)
-		if minf(step*.58,1.5)<.72: continue
-		var depths: Array = [2.85,2.25,1.95,1.65] if _arcade_edge(front.road) else [2.25,1.95,1.65]
-		var depth := 0.0
-		var lower := PackedVector2Array()
-		for d in depths:
-			lower = _arcade_cut(poly,front,d)
-			if not lower.is_empty():
-				depth = d
-				break
-		if depth<=0.0: continue
-		for i in range(count):
-			var q := a.lerp(b,(float(i)+.5)/float(count))-n*(depth-.07)
-			if not _wall_has_opening(lower,q,n): continue
-			var door := q+n*.04
-			if (door-road).dot(toward)<0.0: continue
-			var along := absf((door-pin).dot(axis))
-			var across := absf((door-pin).dot(toward))
-			if along>6.0 or across>14.0: continue
-			var score := along*3.0+across
-			if score<best:
-				best = score
-				chosen = {"id":String(fp.id),"front":front,"depth":depth,"door":door}
-	return chosen
-
-
-# Segment the curved soffit into a small shared mesh, rather than stair
-# step blocks. Its top joins the existing solid roof and its ends sit
-# over the column capitals. No additional gameplay colliders.
-func _photo_home_arch(center: Vector3,t: Vector3,n: Vector3,width: float,ceiling: float,mat: StandardMaterial3D) -> void:
-	if width<.60: return
-	var tile := Vector2i(floori(center.x/96.0),floori(center.z/96.0))
-	var key := "photo_arch:"+str(tile)+":"+str(mat.get_instance_id())
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	if not map_surfaces.has(key):
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		surface.set_material(mat)
-		map_surfaces[key] = surface
-	var st: SurfaceTool = map_surfaces[key]
-	var radius := minf(.35,width*.22)
-	var half := width*.5
-	var span := 20
-	var inset := n*.45
-	for i in range(span):
-		var x0 := lerpf(-half,half,float(i)/float(span))
-		var x1 := lerpf(-half,half,float(i+1)/float(span))
-		var h0 := ceiling-.13-radius+sqrt(maxf(0.0,radius*radius-pow(maxf(0.0,absf(x0)-half+radius),2.0)))
-		var h1 := ceiling-.13-radius+sqrt(maxf(0.0,radius*radius-pow(maxf(0.0,absf(x1)-half+radius),2.0)))
-		var a := center+t*x0+Vector3.UP*h0
-		var b := center+t*x1+Vector3.UP*h1
-		var c := center+t*x1+Vector3.UP*(ceiling+.04)
-		var d := center+t*x0+Vector3.UP*(ceiling+.04)
-		for v in [a,b,c,a,c,d]:
-			st.set_normal(n)
-			st.add_vertex(v)
-		for v in [a-inset,c-inset,b-inset,a-inset,d-inset,c-inset]:
-			st.set_normal(-n)
-			st.add_vertex(v)
-		for v in [a,b,b-inset,a,b-inset,a-inset]:
-			st.set_normal(Vector3.DOWN)
-			st.add_vertex(v)
-
-# Photo reference: contiguous same-side frontage, never the residence.
-func _photo_neighbor_targets(home: Dictionary,house_id: String) -> Dictionary:
-	var result := {}
-	if home.is_empty(): return result
-	var face: Dictionary = home.front
-	var n: Vector3 = face.normal
-	var right := Vector3(n.z,0,-n.x)
-	var origin: Vector3 = face.mid
-	var end := maxf((Vector3(face.a)-origin).dot(right),(Vector3(face.b)-origin).dot(right))
-	var candidates: Array = []
-	for fp in geography.footprints_near(origin,100.0):
-		if String(fp.id)==house_id or _overlaps_game_lot(fp) or _stadium_reserved(fp.poly): continue
-		if parks!=null and parks.suppress_building(fp): continue
-		var poly: PackedVector2Array = fp.poly
-		var best := INF
-		var chosen: Dictionary = {}
-		for i in range(poly.size()):
-			var a := Vector3(poly[i].x,0,poly[i].y)
-			var j := (i+1)%poly.size()
-			var b := Vector3(poly[j].x,0,poly[j].y)
-			if a.distance_to(b)<2.8: continue
-			var m := (a+b)*.5
-			var axis := (b-a).normalized()
-			if absf(axis.dot(right))<.85: continue
-			var normal := Vector3(-axis.z,0,axis.x)
-			var center: Vector3 = fp.center
-			if normal.dot(m-center)<0: normal = -normal
-			if normal.dot(n)<.80: continue
-			var across := absf((m-origin).dot(n))
-			if across>12.0: continue
-			var left := minf((a-origin).dot(right),(b-origin).dot(right))
-			var far := maxf((a-origin).dot(right),(b-origin).dot(right))
-			if far<=end+1.0 or left<end-8.0: continue
-			var score := across+maxf(0.0,end-left)*.5
-			if score<best:
-				best = score
-				chosen = {"id":String(fp.id),"front":{"a":a,"b":b,"mid":m,"normal":normal,"road":face.road},"left":left,"far":far}
-		if not chosen.is_empty(): candidates.append(chosen)
-	candidates.sort_custom(func(a,b): return float(a.left)<float(b.left))
-	for c in candidates:
-		if result.size()>=4: break
-		if float(c.far)<=end+1.0: continue
-		if float(c.left)-end>18.0: break
-		var shape := _photo_neighbor_shape(String(c.id),c.front)
-		result[c.id] = {"front":shape.front,"poly":shape.poly,"kind":result.size()}
-		print("MyCity FOTO VECINO | id=",c.id," | tipo=",result[c.id].kind," | ancho=",Vector3(shape.front.a).distance_to(Vector3(shape.front.b)))
-		end = float(c.far)
-	print("MyCity FOTO VECINOS | total=",result.size())
-	return result
-
-# Flatten only the shallow sidewalk notches of these four unedited lots.
-# Starting with the already clipped polygon guarantees a subset of the safe
-# footprint. No street, sidewalk, saved edit or residence is displaced.
-func _photo_neighbor_shape(id: String,selected: Dictionary) -> Dictionary:
-	var current: Dictionary = {}
-	for fp in geography.footprints_near(selected.mid,40.0):
-		if String(fp.id)==id:
-			current = fp
-			break
-	if current.is_empty(): return {"front":selected,"poly":PackedVector2Array()}
-	var poly: PackedVector2Array = current.poly
-	var unchanged := {"front":selected,"poly":poly}
-	if not map_edits.get(id,{}).is_empty(): return unchanged
-	var original: Dictionary = original_footprints.get(id,current)
-	var raw: PackedVector2Array = original.poly
-	var source: Dictionary = {}
-	var longest := 0.0
-	var reference_n: Vector3 = selected.normal
-	for i in range(raw.size()):
-		var a := Vector3(raw[i].x,0,raw[i].y)
-		var b := Vector3(raw[(i+1)%raw.size()].x,0,raw[(i+1)%raw.size()].y)
-		var width := a.distance_to(b)
-		if width<2.8: continue
-		var mid := (a+b)*.5
-		var axis := (b-a).normalized()
-		var n := Vector3(-axis.z,0,axis.x)
-		if n.dot(mid-Vector3(original.center))<0.0: n = -n
-		if n.dot(reference_n)<.98 or absf((mid-Vector3(selected.mid)).dot(n))>1.8: continue
-		if width>longest:
-			longest = width
-			source = {"a":a,"b":b,"mid":mid,"normal":n,"road":selected.road}
-	if source.is_empty(): return unchanged
-	var n: Vector3 = source.normal
-	var t := Vector3(n.z,0,-n.x)
-	var origin: Vector3 = source.mid
-	var inset := 0.0
-	for v in poly:
-		var delta := Vector3(v.x,0,v.y)-origin
-		var across := delta.dot(n)
-		if across>=-1.8 and across<=.10 and absf(delta.dot(t))<=longest*.5+.20:
-			inset = maxf(inset,-across)
-	inset += .08
-	var safe := _clip_inward(poly,source,inset)
-	if safe.size()<3 or Geometry2D.triangulate_polygon(safe).is_empty(): return unchanged
-	var chosen: Dictionary = {}
-	var width := 0.0
-	for i in range(safe.size()):
-		var a := Vector3(safe[i].x,0,safe[i].y)
-		var b := Vector3(safe[(i+1)%safe.size()].x,0,safe[(i+1)%safe.size()].y)
-		if absf((a-origin).dot(n)+inset)>.01 or absf((b-origin).dot(n)+inset)>.01: continue
-		if a.distance_to(b)>width:
-			width = a.distance_to(b)
-			chosen = {"a":a,"b":b,"mid":(a+b)*.5,"normal":n,"road":source.road}
-	if chosen.is_empty() or width<Vector3(selected.a).distance_to(selected.b): return unchanged
-	print("MyCity FOTO RETRANQUEO | id=",id," | metros=",inset," | ancho continuo=",width)
-	return {"front":chosen,"poly":safe}
-
-# Palette sampled by eye from the supplied street photograph. All materials
-# are shared by tile; bars, shutters and reliefs use the existing detail LOD.
-func _photo_neighbor_paint(kind: int,profile_id: String="") -> Color:
-	var fallback: Color = [Color("#c7b77d"),Color("#91b8bc"),Color("#c9c3aa"),Color("#bdb38c")][clampi(kind,0,3)]
-	return real_facades.monte_block.legacy_color(profile_id,"wall_color",fallback)
-
-func _photo_neighbor_front(front: Dictionary,h: float,ceiling: float,depth: float,lower: PackedVector2Array,portal: bool,kind: int,profile_id: String="") -> void:
-	var n: Vector3 = front.normal
-	var t := Vector3(n.z,0,-n.x)
-	var mid: Vector3 = front.mid
-	var length := Vector3(front.a).distance_to(front.b)
-	var angle := atan2(n.x,n.z)
-	var count := clampi(roundi(length/(4.5 if kind==0 else 2.55)),1,14)
-	var step := length/float(count)
-	var blue := _mat("mapped_wall_historic_neighbor_blue",Color("#71a6ad"))
-	var trim := _mat("mapped_wall_historic_neighbor_limestone",Color("#d0c9b0"))
-	blue = real_facades.monte_block.legacy_material(profile_id,"base_color",blue)
-	trim = real_facades.monte_block.legacy_material(profile_id,"trim_color",trim)
-	var ochre := _mat("mapped_wall_historic_neighbor_yellow",_photo_neighbor_paint(0,profile_id))
-	var dark := _mat("photo_neighbor_recess",Color("#29383a"))
-	var shutter := _mat("photo_neighbor_shutter_silver",Color("#92968d"))
-	var ribs := _mat("photo_neighbor_shutter_ribs",Color("#555d59"))
-	var iron := _mat("photo_neighbor_aged_iron",Color("#39392f"))
-	var rust := _mat("photo_neighbor_iron_rust",Color("#69563f"))
-	var wood := _mat("historic_joinery_neighbor_teal",Color("#455f5b"))
-	var rose := _mat("historic_joinery_neighbor_rose",Color("#806052"))
-	wood = real_facades.monte_block.legacy_material(profile_id,"joinery_color",wood)
-	rose = real_facades.monte_block.legacy_material(profile_id,"joinery_color",rose)
-	var pier := blue if kind<=1 else trim
-	var back := -depth+.07 if portal else .07
-	# Rectangular load-bearing piers, kept inside the mapped frontage.
-	if portal:
-		for i in range(count+1):
-			var x := lerpf(-length*.5+.28,length*.5-.28,float(i)/float(count))
-			var p := mid+t*x-n*.35
-			var width := .56 if kind==0 else .44
-			_cube(p+Vector3.UP*(ceiling*.5),Vector3(width,ceiling,.56),pier,angle,true)
-			if kind>0:
-				_cube(p+Vector3.UP*.15,Vector3(width+.12,.30,.66),pier,angle)
-				_cube(p+Vector3.UP*(ceiling-.14),Vector3(width+.20,.28,.70),trim,angle)
-	for i in range(count):
-		var p := mid+t*((float(i)+.5)*step-length*.5)
-		var q := p+n*back
-		var w := step-.62
-		if _wall_has_opening(lower,q,n):
-			if kind==0:
-				# The shop has two rows of broad rolling shutters behind a
-				# tall shaded portico, not colonial windows on a blank box.
-				_photo_neighbor_shutter(q,n,w,2.65,1.43,angle,shutter,ribs)
-				_photo_neighbor_shutter(q,n,w,1.65,4.72,angle,shutter,ribs)
-				_cube(q+n*.03+Vector3.UP*3.18,Vector3(step-.02,.42,.22),blue,angle)
-			else:
-				var door_w := minf(w,1.55)
-				_cube(q+n*.04+Vector3.UP*1.88,Vector3(door_w,3.52,.09),dark,angle)
-				_cube(q+n*.10+Vector3.UP*1.83,Vector3(door_w-.12,3.34,.07),wood if kind==1 else rose,angle)
-				_cube(q+n*.15+Vector3.UP*1.83,Vector3(.055,3.32,.04),trim,angle)
-				for y in [.65,1.9,3.15]:
-					_cube(q+n*.16+Vector3.UP*float(y),Vector3(door_w-.20,.055,.035),trim,angle)
-				_cube(q+n*.08+Vector3.UP*3.87,Vector3(door_w+.20,.30,.16),dark,angle)
-			_register_npc_door(q+n*.16,n,"shop" if kind==0 else "home",minf(w,1.5))
-		if kind==0: continue
-		# Full-height balcony doors with raised jambs and a small pediment.
-		var floor_y := ceiling+.12
-		var top := h-.98
-		var wh := top-floor_y
-		var ww := minf(step*.57,1.40)
-		var y := floor_y+wh*.5
-		_cube(p+n*.055+Vector3.UP*y,Vector3(ww,wh,.08),dark,angle)
-		_cube(p+n*.11+Vector3.UP*y,Vector3(ww-.12,wh-.10,.06),wood if (i+kind)%3!=0 else rose,angle)
-		_cube(p+n*.155+Vector3.UP*y,Vector3(.045,wh-.12,.035),trim,angle)
-		for side in [-1.0,1.0]:
-			_cube(p+t*float(side)*(ww*.5+.08)+n*.13+Vector3.UP*y,Vector3(.14,wh+.20,.20),trim,angle)
-		_cube(p+n*.13+Vector3.UP*(top+.08),Vector3(ww+.38,.17,.27),trim,angle)
-		_photo_neighbor_relief(p+Vector3.UP*(top+.18),t,n,ww+.30,trim)
-		for k in range(6):
-			_cube(p+n*.155+Vector3.UP*(top-.24-float(k)*.13),Vector3(ww-.18,.025,.035),dark,angle)
-		# Shallow cross/diamond relief reads as stucco ornament at street
-		# distance without meshes, decals or one node per decorative piece.
-		_cube(p+n*.15+Vector3.UP*(top+.39),Vector3(.24,.10,.12),trim,angle)
-		_cube(p+n*.15+Vector3.UP*(top+.39),Vector3(.09,.25,.13),trim,angle)
-	if kind==0:
-		# Broad ochre fascia and continuous narrow clerestory, as photographed.
-		var y := h-.82
-		_cube(mid+n*.05+Vector3.UP*y,Vector3(length-.30,.58,.09),dark,angle)
-		for k in range(1,maxi(2,ceili(length/.85))):
-			var x := -length*.5+float(k)*length/float(maxi(2,ceili(length/.85)))
-			_cube(mid+t*x+n*.11+Vector3.UP*y,Vector3(.045,.58,.045),shutter,angle)
-		_cube(mid+n*.11+Vector3.UP*(y-.34),Vector3(length,.12,.20),ochre,angle)
-		_cube(mid-n*(depth*.5)+Vector3.UP*(ceiling-.10),Vector3(length,.20,depth),blue,angle)
-		for i in range(count+1):
-			var x := lerpf(-length*.5+.30,length*.5-.30,float(i)/float(count))
-			_cube(mid+t*x-n*(depth*.5)+Vector3.UP*(ceiling-.23),Vector3(.16,.24,depth),ribs,angle)
-	else:
-		# One continuous iron balcony, not isolated window railings.
-		var floor_y := ceiling+.12
-		var width := length-.18
-		_cube(mid+n*.31+Vector3.UP*floor_y,Vector3(width,.18,.79),trim,angle)
-		_cube(mid+n*.34+Vector3.UP*(floor_y-.16),Vector3(width,.15,.66),rust,angle)
-		var rail_n := .68
-		for y in [.17,1.05]:
-			_cube(mid+n*rail_n+Vector3.UP*(floor_y+float(y)),Vector3(width,.055,.055),iron,angle)
-		var bars := clampi(ceili(width/.24),8,96)
-		for i in range(bars+1):
-			var x := (float(i)/float(bars)-.5)*width
-			_cube(mid+t*x+n*rail_n+Vector3.UP*(floor_y+.60),Vector3(.026,.91,.035),iron,angle)
-			if i%2==1:
-				_cube(mid+t*x+n*rail_n+Vector3.UP*(floor_y+.57),Vector3(.14,.035,.04),rust,angle)
-		# Return rails and regularly spaced corbels attach the balcony.
-		for side in [-1.0,1.0]:
-			_cube(mid+t*float(side)*width*.5+n*.35+Vector3.UP*(floor_y+1.05),Vector3(.05,.055,.68),iron,angle)
-		for i in range(count+1):
-			var x := lerpf(-width*.5+.12,width*.5-.12,float(i)/float(count))
-			_cube(mid+t*x+n*.29+Vector3.UP*(floor_y-.31),Vector3(.20,.32,.52),trim,angle)
-	# Layered cornice, weathered parapet and small roofline posts.
-	_cube(mid+n*.09+Vector3.UP*(h-.42),Vector3(length,.16,.30),trim if kind>0 else ochre,angle)
-	_cube(mid+n*.12+Vector3.UP*(h-.22),Vector3(length,.20,.40),trim if kind>0 else ochre,angle)
-	_cube(mid+n*.12+Vector3.UP*(h-.08),Vector3(length,.10,.46),trim,angle)
-	if kind>0:
-		for i in range(count+1):
-			var x := lerpf(-length*.5+.18,length*.5-.18,float(i)/float(count))
-			_cube(mid+t*x+Vector3.UP*(h+.14),Vector3(.21,.36,.27),trim,angle)
-	# A handful of placed chips/damp streaks replaces dense noisy plaster.
-	var stain := _mat("photo_neighbor_damp",Color("#79786a"))
-	for i in range(count):
-		var p := mid+t*((float(i)+.23)*step-length*.5)+n*.025
-		_cube(p+Vector3.UP*(h-.63),Vector3(minf(.26,step*.12),.30,.025),stain,angle)
-
-func _photo_neighbor_shutter(at: Vector3,n: Vector3,width: float,height: float,y: float,angle: float,metal: StandardMaterial3D,ribs: StandardMaterial3D) -> void:
-	_cube(at+n*.075+Vector3.UP*y,Vector3(width,height,.09),metal,angle)
-	var count := maxi(4,ceili(height/.22))
-	for i in range(count):
-		# Keep grooves clearly in front of the panel at grazing street views.
-		_cube(at+n*.18+Vector3.UP*(y-height*.5+(float(i)+.5)*height/float(count)),Vector3(width-.04,.035,.035),ribs,angle)
-
-# Low-poly elliptical stucco arch with real projecting edges, pooled in the
-# tile/material mesh. No textures of the photo and no per-window scene nodes.
-func _photo_neighbor_relief(center: Vector3,t: Vector3,n: Vector3,width: float,material: StandardMaterial3D) -> void:
-	var tile := Vector2i(floori(center.x/96.0),floori(center.z/96.0))
-	var mat := _textured(material,center)
-	var key := "photo_relief:"+str(tile)+":"+str(mat.get_instance_id())
-	if not map_surfaces.has(key):
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		surface.set_material(mat)
-		map_surfaces[key] = surface
-	var st: SurfaceTool = map_surfaces[key]
-	var radius := width*.5
-	for i in range(12):
-		var theta0 := PI*float(i)/12.0
-		var theta1 := PI*float(i+1)/12.0
-		var a := center+t*cos(theta0)*radius+Vector3.UP*sin(theta0)*.36+n*.24
-		var b := center+t*cos(theta1)*radius+Vector3.UP*sin(theta1)*.36+n*.24
-		var c := center+t*cos(theta1)*(radius-.10)+Vector3.UP*sin(theta1)*.25+n*.24
-		var d := center+t*cos(theta0)*(radius-.10)+Vector3.UP*sin(theta0)*.25+n*.24
-		for v in [a,b,c,a,c,d]:
-			st.set_normal(n)
-			st.add_vertex(v)
-		for edge in [[a,b],[c,d]]:
-			var p: Vector3 = edge[0]
-			var q: Vector3 = edge[1]
-			var normal := (q-p).cross(n).normalized()
-			for v in [p,p-n*.16,q,p-n*.16,q-n*.16,q]:
-				st.set_normal(normal)
-				st.add_vertex(v)
