@@ -579,6 +579,12 @@ func _context(p: Vector3,screen: Vector2i) -> void:
 		menu.add_item("Cambiar pintura de fachada",5)
 		menu.add_item("Alternar portal / columnas",8)
 		menu.add_item("Adjuntar foto de fachada",6)
+		menu.add_item("Copiar identificador",9)
+		if not bool(fp.protected):
+			menu.add_separator("Altura real confirmada")
+			menu.add_item("Corregir a 2 pisos",13)
+			menu.add_item("Corregir a 3 pisos",14)
+			menu.add_item("Corregir a 4 pisos",15)
 	elif selected_type=="lot":
 		menu.add_item("Adjuntar foto para corregir",6)
 		menu.add_item("Copiar identificador",9)
@@ -671,6 +677,11 @@ func _menu_action(id: int) -> void:
 			message = "GPS copiado: "+world.geography.coordinate_text(click_world)
 		12:
 			_open_gps_at(click_world)
+		13,14,15:
+			if selected_type=="mapped":
+				var fp: Dictionary = world.editable_buildings[selected_id]
+				if not bool(fp.protected):
+					_set_edit("architecture_levels",id-11)
 		0: pass
 
 func _set_edit(key: String,value: Variant) -> void:
