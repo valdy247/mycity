@@ -2804,7 +2804,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = ["havana-inhabited-v6a",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-inhabited-v6b",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3595,6 +3595,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 		var p := a+t*(float(i)+.5)*step
 		var gap := _havana_gap(p,n,id,nearby) if interior else {"width":12.0,"id":""}
 		if interior and float(gap.width)<1.15: continue
+		if interior: s = posmod(s+hash(Vector3(face.mid)),997)
 		var q := p+n*(ground_offset+.045)
 		var w := minf(step*(.68 if family in ["modern","commercial"] else .52),2.15 if family in ["modern","commercial"] else 1.48)
 		var door_h := minf(2.85 if family in ["colonial","republican","deco"] else 2.45,ceiling-.25)
@@ -3657,7 +3658,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 			if condition>=2 and posmod(s,3)!=0 and _wall_has_opening(ground,patch_pos,n):
 				var repair := _mat("plaster_repair_"+str(posmod(s,4)),[Color("#968d7b"),Color("#b7a898"),Color("#c6c0b2"),Color("#a89b83")][posmod(s,4)])
 				_cube(patch_pos+n*.012+Vector3.UP*(.45+float(posmod(s,3))*.28),Vector3(minf(.26,step*.12),.22+float(posmod(s,4))*.12,.025),repair,angle, false,true)
-		if interior: _havana_gap_life(p,t,n,step,gap,s)
+		if interior: _havana_gap_life(p,t,n,step,gap,s,id)
 		var remaining := h-ceiling
 		var floors := clampi(roundi(remaining/3.1),0,24)
 		if remaining<2.25 or floors==0: continue
@@ -4058,15 +4059,19 @@ func _havana_gap_clear(shape: PackedVector2Array,p: Vector3,radius: float) -> bo
 
 # Each occupied bay contributes a small, independently seeded patch of life.
 # Keep the centre of the passage open; wider courts get more domestic objects.
-func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictionary,s: int) -> void:
+func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictionary,s: int,id: String) -> void:
 	var width := float(gap.width)
 	if String(gap.id).is_empty() or width<1.65 or step<1.75: return
 	var depth := minf(width*.38,1.15)
 	var floor_shape := street_geometry.rect(p+n*.12,p+n*depth,step*.88)
 	if not _havana_gap_clear(floor_shape,p,step+depth+2.0): return
+	# Use the whole space where its opposing edge is clear; otherwise keep
+	# the safe wall strip. One uniform floor height preserves pedestrian access.
+	var full_floor := street_geometry.rect(p+n*.12,p+n*(width-.12),step*.90)
+	if id.naturalnocasecmp_to(String(gap.id))<0 and _havana_gap_clear(full_floor,p,step+width+2.0): floor_shape = full_floor
 	var kind := "pasillo" if width<2.6 else ("pasaje" if width<5.0 else "solar")
 	var cement := _mat("havana_"+kind+"_cement",Color("#9e998a") if kind=="pasillo" else Color("#aaa293"))
-	_draw_street_polygon(floor_shape,.024,cement,"havana_gap_"+kind)
+	_draw_street_polygon(floor_shape,.024 if id.naturalnocasecmp_to(String(gap.id))<0 else .026,cement,"havana_gap_"+kind)
 	var angle := atan2(n.x,n.z)
 	var damp := _mat("havana_gap_damp",Color("#77776b"))
 	var metal := _mat("havana_gap_pipe",Color("#65685f"))
@@ -4093,7 +4098,7 @@ func _havana_gap_life(p: Vector3,t: Vector3,n: Vector3,step: float,gap: Dictiona
 		var span := minf(step*.65,2.4)
 		_cube(line_center+Vector3.UP*2.56,Vector3(span,.025,.025),metal,angle,false,true)
 		for sign_value in [-1.0,1.0]:
-			_cube(line_center+t*span*.5*float(sign_value)+Vector3.UP*2.56,Vector3(.035,.035,minf(depth*.72,.70)),metal,angle,false,true)
+			_cube(p+n*minf(depth*.72,.70)*.5+t*span*.5*float(sign_value)+Vector3.UP*2.56,Vector3(.035,.035,minf(depth*.72,.70)),metal,angle,false,true)
 		for j in range(3):
 			var cloth := _mat("havana_gap_cloth_"+str(posmod(s+j,4)),fabric_colors[posmod(s+j,4)])
 			_cube(line_center+t*(float(j)-1.0)*span*.29+Vector3.UP*(2.30-float(posmod(s+j,3))*.05),Vector3(span*.23,.50+float(posmod(s+j,3))*.10,.035),cloth,angle,false,true)
