@@ -2752,7 +2752,7 @@ func _corrected_shop_sign(at: Vector3,normal: Vector3,width: float) -> void:
 # premises and the private residence lookup still execute every time.
 func _compiled_key() -> String:
 	if derived_key.is_empty() or OS.get_cmdline_user_args().has("--no-compiled-cache"): return ""
-	var inputs: Array = [derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
+	var inputs: Array = ["havana-family-v4",derived_key,geography.footprints,map_edits,market_block,market_reservation,stadium_reservation,parks.areas if parks!=null else [],real_facades.selected,geographic_by_building,geographic_rendered,incident_services,detail_stream_enabled]
 	for lot in slots: inputs.append(_lot_polygon(lot))
 	for path in ["res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
 		var digest := FileAccess.get_sha256(path)
@@ -3189,7 +3189,7 @@ func _district_family(id: String,avenue: bool) -> String:
 	if bucket<90: return "deco"
 	return "modern"
 
-func _district_projection_clear(p: Vector3,t: Vector3,n: Vector3,width: float,depth: float) -> bool:
+func _district_projection_clear(p: Vector3,n: Vector3,width: float,depth: float) -> bool:
 	var shape := street_geometry.rect(p+n*.02,p+n*depth,width)
 	for road_poly in street_geometry.near(street_geometry.road_index,shape):
 		if not Geometry2D.intersect_polygons(shape,road_poly).is_empty(): return false
@@ -3259,6 +3259,17 @@ func _district_balcony(q: Vector3,t: Vector3,n: Vector3,y: float,w: float,s: int
 		_cube(q+t*w*.25+n*.23+Vector3.UP*(y+.20),Vector3(.22,.22,.20),pot,angle,false,true)
 		_cube(q+t*w*.25+n*.23+Vector3.UP*(y+.39),Vector3(.28,.22,.25),leaves,angle,false,true)
 
+func _district_awning(q: Vector3,t: Vector3,n: Vector3,w: float,y: float,s: int) -> void:
+	var angle := atan2(n.x,n.z)
+	var cloth := _mat("district_awning_"+str(posmod(s,3)),[Color("#50736e"),Color("#507d92"),Color("#9e6f51")][posmod(s,3)])
+	var ivory := _mat("district_awning_ivory",Color("#c8c3b0"))
+	# Short canvas canopy seated into the wall, above walking clearance.
+	for k in range(7):
+		var p := q+t*((float(k)+.5)/7.0-.5)*w
+		var mat := cloth if k%2==0 else ivory
+		_cube(p+n*.21+Vector3.UP*y,Vector3(w/7.0+.006,.09,.42),mat,angle)
+		_cube(p+n*.42+Vector3.UP*(y-.08),Vector3(w/7.0+.006,.15,.045),mat,angle)
+
 func _district_ac(q: Vector3,n: Vector3,y: float,angle: float) -> void:
 	var housing := _mat("district_ac",Color("#b3b5ae"))
 	var vent := _mat("district_ac_vent",Color("#747b77"))
@@ -3300,6 +3311,13 @@ func _district_roof_details(poly: PackedVector2Array,center: Vector3,h: float,se
 		_cube(p+Vector3.UP*rise*.5,Vector3(length-.42,rise,.20),parapet,atan2(n.x,n.z))
 	var p := Vector3(center.x,h,center.z)
 	if not _district_inside(poly,p,Vector3.RIGHT,Vector3.BACK,1.1,1.1): return
+	if seed_value%7==0 and _district_inside(poly,p,Vector3.RIGHT,Vector3.BACK,1.35,1.10):
+		var wall := _mat("mapped_wall_roof_annex_"+str(posmod(seed_value,20)),_district_palette(seed_value).darkened(.09))
+		var lid := _mat("district_roof_annex_lid",Color("#98958a"))
+		_cube(p+Vector3.UP*1.06,Vector3(2.40,2.12,1.90),wall,0.0,false,true)
+		_cube(p+Vector3.UP*2.14,Vector3(2.62,.16,2.12),lid,0.0,false,true)
+		_cube(p+Vector3(0,1.02,.965),Vector3(.66,1.86,.035),_mat("district_roof_door",Color("#54554b")),0.0,false,true)
+		return
 	if seed_value%3==0:
 		_havana_roof_cistern(poly,center,h)
 	elif seed_value%3==1:
@@ -3310,7 +3328,7 @@ func _district_roof_details(poly: PackedVector2Array,center: Vector3,h: float,se
 		_cube(p+Vector3.UP*1.03,Vector3(.86,.08,.76),tank,0.0,false,true)
 	if seed_value%4==0:
 		var aerial := _mat("district_aerial",Color("#666a66"))
-		var at := p+Vector3(.70,0,.70)
+		var at := p+Vector3(.55,0,.55)
 		_cube(at+Vector3.UP*.75,Vector3(.05,1.5,.05),aerial,0.0,false,true)
 		_cube(at+Vector3.UP*1.42,Vector3(.90,.045,.045),aerial,0.0,false,true)
 		for k in range(3):
@@ -3322,7 +3340,7 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 	var n: Vector3 = face.normal
 	var t := (b-a).normalized()
 	var length := a.distance_to(b)
-	if length<2.8: return
+	if length<1.55: return
 	var angle := atan2(n.x,n.z)
 	var rhythm := 2.65 if family=="popular" else (3.65 if family=="modern" or family=="commercial" else 3.15)
 	var count := maxi(1,roundi(length/(rhythm+float(posmod(seed_value,4))*.12)))
@@ -3374,6 +3392,8 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 					_cube(q+n*.055+Vector3.UP*(lift+door_h*.56),Vector3(w*.72,door_h*.27,.028),dark,angle)
 				_cube(q+n*.06+Vector3.UP*(lift+door_h+.08),Vector3(w+.18,.13,.15),stone,angle)
 				_district_joinery(q,t,n,lift+door_h*.5,w,door_h,s,family,join,stone,iron,false)
+				if family=="commercial" and not covered and posmod(s,4)==0 and ceiling>=3.05 and w+.18<step and _district_projection_clear(q,n,w+.18,.45):
+					_district_awning(q,t,n,w+.15,ceiling-.14,s)
 				if not garage and posmod(s,4)==0:
 					var number_at := q+t*(w*.5+.15)
 					if _wall_has_opening(ground,number_at,n):
@@ -3401,15 +3421,14 @@ func _district_front(face: Dictionary,ground: PackedVector2Array,upper: PackedVe
 			_cube(top_q+n*.065+Vector3.UP*y,Vector3(.055,wh,.075),join,angle)
 			_district_joinery(top_q,t,n,y,w,wh,s+level,family,join,stone,iron,true)
 			var balcony := (posmod(s+level,3)==0 or (covered and posmod(s+level,5)<3)) and level<4
-			if balcony and w+.35<step and _district_projection_clear(top_q,t,n,w+.30,.48):
+			if balcony and w+.35<step and _district_projection_clear(top_q,n,w+.30,.52):
 				_district_balcony(top_q,t,n,y-wh*.5,w,s+level,family,stone,iron)
 			elif posmod(s+level,9)==0 and level<4:
 				var unit_at := top_q+t*(w*.5+.28)
-				if _wall_has_opening(upper,unit_at,n) and _wall_has_opening(upper,unit_at+t*.25,n) and _district_projection_clear(unit_at,t,n,.50,.25):
+				if _wall_has_opening(upper,unit_at,n) and _wall_has_opening(upper,unit_at+t*.25,n) and _district_projection_clear(unit_at,n,.50,.29):
 					_district_ac(unit_at,n,y-wh*.38,angle)
 			_district_weather(upper,top_q,t,n,y-wh*.5,w,step,s+level,seed_value)
 	# Keep cornices short of shared corners; no detached roofs or billboard walls.
-	var top_mid: Vector3 = face.mid
 	# Per-bay cornices follow stepped boundaries, not a detached straight beam.
 	for i in range(count):
 		var p := a+t*(float(i)+.5)*step
@@ -3623,6 +3642,38 @@ func _district_ruin_shell(poly: PackedVector2Array,h: float,seed_value: int) -> 
 				_cube(q+Vector3.UP*(rh*.5),Vector3(.38+float(k)*.08,rh,.33),stone if k!=1 else exposed,angle+float(posmod(s+k,7))*.18)
 	# No continuous roof is placed on a collapsed shell.
 
+# Add adjacent, aligned street-facing pieces missed by road sampling.
+# Do not invent a wall or decorate an enclosed party wall.
+func _district_complete_faces(poly: PackedVector2Array,faces: Array) -> Array:
+	var result := faces.duplicate()
+	for i in range(poly.size()):
+		var a := Vector3(poly[i].x,0,poly[i].y)
+		var b := Vector3(poly[(i+1)%poly.size()].x,0,poly[(i+1)%poly.size()].y)
+		if a.distance_to(b)<1.55: continue
+		var t := (b-a).normalized()
+		var n := Vector3(-t.z,0,t.x)
+		var mid := (a+b)*.5
+		var probe := mid+n*.10
+		if Geometry2D.is_point_in_polygon(Vector2(probe.x,probe.z),poly): n = -n
+		var candidate := {"a":a,"b":b,"mid":mid,"normal":n}
+		var exists := false
+		for old in result:
+			if _same_wall(candidate,old): exists = true
+		if exists: continue
+		for old in faces:
+			var on: Vector3 = old.normal
+			var om: Vector3 = old.mid
+			var oa: Vector3 = old.a
+			var ob: Vector3 = old.b
+			if n.dot(on)<.94 or absf((mid-om).dot(n))>1.5: continue
+			if minf(minf(a.distance_to(oa),a.distance_to(ob)),minf(b.distance_to(oa),b.distance_to(ob)))>2.0: continue
+			if not _wall_has_opening(poly,mid+n*.045,n): continue
+			candidate["road"] = old.road
+			candidate["score"] = float(old.get("score",12.0))+1.0
+			result.append(candidate)
+			break
+	return result
+
 func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: String,faces: Array,manual_levels: int = 0) -> bool:
 	var id := String(fp.id)
 	var poly: PackedVector2Array = fp.poly
@@ -3631,10 +3682,11 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 	var paint := _district_palette(seed_value)
 	var wall := _mat("mapped_wall_district_"+str(posmod(seed_value,20)),paint)
 	wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+	faces = _district_complete_faces(poly,faces)
 	var main: Dictionary = {}
 	for face in faces:
 		if not _district_calzada(face.road): continue
-		if main.is_empty() or float(face.score)<float(main.score): main = face
+		if main.is_empty() or float(face.get("score",12.0))<float(main.get("score",12.0)): main = face
 	var style := "residential" if main.is_empty() else _district_profile(id)
 	var family := _district_family(id,not main.is_empty())
 	# Missing height tags were producing long rows of one-storey houses.
@@ -3781,7 +3833,28 @@ func _district_build(fp: Dictionary,tile: Vector2i,h: float,height_source: Strin
 			var primary := _same_wall(face,main)
 			var ground_offset := -depth if primary else 0.0
 			var upper_offset := -depth if primary and style=="open" else 0.0
-			_district_front(face,lower,upper,h,ground_offset,upper_offset,ceiling,seed_value,id,covered and primary,family)
+			# Same-plane polygon fragments use the same setback and arcade.
+			var shared_arcade := primary
+			if not primary and depth>0.0 and not main.is_empty():
+				var fn: Vector3 = face.normal
+				var mn: Vector3 = main.normal
+				var fm: Vector3 = face.mid
+				var mm: Vector3 = main.mid
+				if fn.dot(mn)>.96 and absf((fm-mm).dot(mn))<.25:
+					shared_arcade = true
+					ground_offset = -depth
+					if style=="open": upper_offset = -depth
+					if covered:
+						var fa: Vector3 = face.a
+						var fb: Vector3 = face.b
+						var ft := (fb-fa).normalized()
+						var fl := fa.distance_to(fb)
+						var cols := maxi(1,roundi(fl/3.25))
+						for j in range(cols):
+							var p := fa+ft*(float(j)+.5)*fl/float(cols)-fn*.43
+							if _district_inside(poly,p,ft,fn,.30,.30) and not Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),lower):
+								_monte_column(p,ceiling,_mat("district_column_"+str(posmod(seed_value,20)),paint.lightened(.06)),atan2(fn.x,fn.z))
+			_district_front(face,lower,upper,h,ground_offset,upper_offset,ceiling,seed_value,id,covered and shared_arcade,family)
 		_district_roof_details(upper,fp.center,h,seed_value,family)
 	mapped_buildings += 1
 	height_sources[height_source] = int(height_sources.get(height_source,0))+1
