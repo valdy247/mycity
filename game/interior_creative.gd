@@ -81,6 +81,9 @@ func setup(owner_node,wall_material: ShaderMaterial,scene_name: String = "daniel
 			n += 1
 		nodes[id] = child
 		records[id] = {"asset":asset,"base":true,"solid":child.has_meta("creative_body"),"deleted":false}
+		if child.has_meta("creative_texture"):
+			records[id].kind = "poster"
+			records[id].texture = String(child.get_meta("creative_texture"))
 		if child.has_meta("creative_light"):
 			records[id].kind = "light"
 			var lamp := child.get_meta("creative_light") as Light3D
@@ -1053,6 +1056,11 @@ func _export() -> void:
 	for id in records:
 		var row: Dictionary = records[id]
 		if String(row.get("kind",""))=="light": continue
+		if String(row.get("kind",""))=="poster":
+			var filename := String(row.get("texture",""))
+			if filename==filename.get_file() and not filename.is_empty():
+				if not _zip_add(zip,DIR+filename,"characters/local/fiesta/"+filename): omitted += 1
+			continue
 		var base := bool(row.get("base",false))
 		if not base and bool(row.get("deleted",false)): continue
 		var asset := String(row.get("asset",""))
