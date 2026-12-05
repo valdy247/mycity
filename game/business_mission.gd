@@ -127,6 +127,7 @@ var cargo_views: Dictionary = {}
 const CARRY_REST := Vector3(.26,-.31,-.88)
 var hud: Label
 var hud_expanded := false
+var party_hud_hidden := false
 var panel: PanelContainer
 var content: VBoxContainer
 var dialog_content: VBoxContainer
@@ -2251,6 +2252,14 @@ func _tick_buyer(delta: float) -> void:
 	buyer_blocked = 0.0
 	if buyer.walk_to(target,delta,1.5): buyer_index += 1
 
+# Suppress only gameplay status widgets, not phone/dialog controls.
+func set_party_hud_hidden(hidden: bool) -> void:
+	party_hud_hidden = hidden
+	if is_instance_valid(hud): hud.visible = not hidden
+	if life!=null:
+		for widget in [life.fullness_bar,life.clock_label,life.sleep_label,life.sleep_bar]:
+			if is_instance_valid(widget): widget.visible = not hidden
+
 func tick(delta: float,in_vehicle: bool,editor: bool) -> void:
 	if life!=null: life.tick(delta,in_vehicle,editor)
 	if not adaptation_mode and ledger.stage==0 and not ledger.albertico_visible() and not bool(ledger.life_data.get("albertico_invited",false)) and not editor and not in_vehicle and not modal_open() and is_instance_valid(albertico):
@@ -2268,7 +2277,7 @@ func tick(delta: float,in_vehicle: bool,editor: bool) -> void:
 	if delivery_gesture>0.0 and is_instance_valid(albertico) and albertico is Person:
 		for arm in albertico.arms: arm.rotation.x = lerpf(arm.rotation.x,-.9,minf(delta*10.0,1.0))
 	toast_time = maxf(0.0,toast_time-delta)
-	hud.visible = not editor
+	hud.visible = not editor and not party_hud_hidden
 	_refresh_notice()
 	if crate_view!=null: crate_view.visible = not in_vehicle and not editor and not ledger.carry.is_empty()
 	if arrow!=null:
