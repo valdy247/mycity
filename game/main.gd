@@ -110,6 +110,7 @@ var building_mode := false
 var player: CharacterBody3D
 var pivot: Node3D
 var arm: SpringArm3D
+var party_camera_probe: SphereShape3D
 var avatar: Node3D
 var yaw := 0.0
 var pitch := -0.20
@@ -1048,6 +1049,21 @@ func _apply_camera_mode() -> void:
 		pivot.position.y = .45 if garage!=null and (garage.dining_seated or garage.bath_mode=="sit") else .65
 	if garage!=null and garage.inside and not first_person: arm.spring_length = 2.0
 	if is_instance_valid(daniel_mission) and daniel_mission.inside and not first_person: arm.spring_length = 2.4
+	# A compact interior needs a swept volume, not a thin camera ray:
+	# the near-plane corners must stay clear of door frames and walls.
+	var party_interior := is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside
+	if party_interior:
+		if party_camera_probe==null:
+			party_camera_probe = SphereShape3D.new()
+			party_camera_probe.radius = .23
+		arm.shape = party_camera_probe
+		arm.margin = .10
+		arm.spring_length = 0.0 if first_person else 1.65
+		play_camera.near = .035
+	else:
+		arm.shape = null
+		arm.margin = .15
+		play_camera.near = .05
 	_update_player_draw_distance()
 	if reticle != null:
 		reticle.visible = first_person and not driving and not building_mode and not (garage!=null and garage.riding)
@@ -2436,6 +2452,10 @@ func _hold_story_input() -> bool:
 	return true
 
 func _tick_party_qa_player(delta: float) -> void:
+	# Near a wall the spring arm retracts; hide the protagonist before
+	# the camera enters the head rather than letting body geometry fill the screen.
+	if is_instance_valid(avatar) and is_instance_valid(arm):
+		avatar.visible = not first_person and arm.get_hit_length()>.62
 	if daniel_mission.play.active() or business.modal_open() or (is_instance_valid(game_menu) and game_menu.menu_open):
 		_update_hud()
 		player.velocity = Vector3.ZERO
