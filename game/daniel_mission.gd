@@ -600,6 +600,8 @@ shader_type spatial;
 uniform vec4 base_tint : source_color;
 uniform bool tiled = false;
 uniform int wall_style = 0;
+uniform sampler2D wall_image : source_color, filter_linear_mipmap, repeat_enable;
+uniform float wall_image_width = 1.6;
 varying vec3 world_pos;
 float hash2(vec2 p) {
 	return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
@@ -629,7 +631,12 @@ void fragment() {
 		float near_floor=1.0-smoothstep(.10,.95,world_pos.y-140.0);
 		paint=mix(paint,vec3(.40,.35,.28),wear*(.35+near_floor*.45));
 		paint*=1.0-near_floor*.10;
-		if (wall_style==1) {
+		if (wall_style==4) {
+			// Mirror neighboring panels to avoid abrupt horizontal seams.
+			float u=1.0-abs(mod(uv.x/wall_image_width,2.0)-1.0);
+			float v=1.0-clamp((world_pos.y-140.0)/2.86,0.0,1.0);
+			paint=texture(wall_image,vec2(u,v)).rgb;
+		} else if (wall_style==1) {
 			paint=base_tint.rgb*(.97+.04*grain);
 		} else if (wall_style>=2) {
 			vec2 unit=wall_style==2 ? vec2(.40,.20) : vec2(.23,.075);
