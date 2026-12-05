@@ -66,7 +66,7 @@ func _build_lab() -> void:
 	env.environment.background_color = Color("#252930")
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color = Color("#e7e8e9")
-	env.environment.ambient_light_energy = .45
+	env.environment.ambient_light_energy = .16
 	add_child(env)
 	var plaster := Color("#bcb9ac")
 	var floor_color := Color("#a59a88")
@@ -162,12 +162,24 @@ func _hanging_lamp(template: Node3D,p: Vector3,label: String) -> void:
 	lamp.light_energy = 1.3
 	lamp.spot_range = 5.5
 	lamp.spot_angle = 80.0
-	lamp.spot_attenuation = .70
-	lamp.spot_angle_attenuation = .55
+	lamp.spot_attenuation = .30
+	lamp.spot_angle_attenuation = .35
 	lamp.shadow_enabled = false
+	# Weak omnidirectional component at exactly the same glass center.
+	# Broad falloff avoids a concentrated ceiling hotspot.
+	var spill := OmniLight3D.new()
+	root.add_child(spill)
+	spill.position = bulb_center
+	spill.light_color = lamp.light_color
+	spill.light_energy = lamp.light_energy*.22
+	spill.omni_range = 4.5
+	spill.omni_attenuation = .40
+	spill.shadow_enabled = false
 	root.set_meta("creative_light",lamp)
+	root.set_meta("creative_light_spill",spill)
 	root.set_meta("creative_light_shaders",materials)
 	party_lights.append(lamp)
+	party_lights.append(spill)
 	print("MyCity: bombillo instalado: ",label," | luz en ",bulb_center)
 
 func _collect_bulb_vertices(node: Node3D,relative: Transform3D,top: float,result: Dictionary) -> void:
@@ -217,10 +229,12 @@ void fragment() {
 	vec3 wire = max(base,vec3(.042,.024,.014));
 	float glass = 1.0-smoothstep(glass_top-(glass_top-glass_bottom)*.15,glass_top,fixture_height);
 	vec3 warm = mix(vec3(.68,.29,.065),vec3(1.0,.76,.32),clamp(dot(base,vec3(.299,.587,.114)),0.0,1.0));
-	ALBEDO = mix(wire,warm,glass);
+	float on = smoothstep(0.0,.35,bulb_energy);
+	vec3 glass_color = mix(vec3(.27,.23,.17),vec3(.92,.65,.31),on);
+	ALBEDO = mix(wire,glass_color,glass);
 	ROUGHNESS = mix(.78,.32,glass);
 	METALLIC = 0.0;
-	EMISSION = wire*.16*(1.0-glass)+warm*glass*min(bulb_energy*.65,1.6);
+	EMISSION = wire*.06*(1.0-glass)+mix(warm,vec3(1.0,.86,.55),.65)*glass*min(bulb_energy*1.1,2.4);
 }
 """
 	return hanging_surface_shader
