@@ -29,6 +29,7 @@ var ui_theme: Theme
 var solid_box: CheckBox
 var light_panel: VBoxContainer
 var light_slider: HSlider
+var light_drag_id := ""
 var light_value: Label
 var material_panel: VBoxContainer
 var material_mode: OptionButton
@@ -230,9 +231,13 @@ func _make_ui() -> void:
 	light_slider.min_value = 0.0
 	light_slider.max_value = 4.0
 	light_slider.step = .05
+	# Only our explicit press/drag gesture changes intensity; disable native
+	# slider mouse-wheel, hover, keyboard and stale drag state.
+	light_slider.editable = false
+	light_slider.focus_mode = Control.FOCUS_NONE
+	light_slider.mouse_filter = Control.MOUSE_FILTER_STOP
 	light_slider.custom_minimum_size = Vector2(0,24)
 	light_panel.add_child(light_slider)
-	light_slider.value_changed.connect(_light_changed)
 	var light_actions := HBoxContainer.new()
 	light_panel.add_child(light_actions)
 	_button(light_actions,"Apagar",_set_light.bind(0.0))
@@ -377,6 +382,7 @@ func close() -> void:
 	if focused is LineEdit: focused.release_focus()
 	if transform_drag: _finish_transform()
 	active = false
+	light_drag_id = ""
 	dragging = false
 	selection_box.hide()
 	place_pending = false
@@ -396,6 +402,7 @@ func _process(_delta: float) -> void:
 
 func tick(delta: float) -> void:
 	if not active: return
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): light_drag_id = ""
 	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if dialog.visible: return
 	if transform_drag and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): _finish_transform()
@@ -421,6 +428,7 @@ func tick(delta: float) -> void:
 # Control consumes unhandled events. Leave the inspector and popups alone.
 func handle_scene_pointer(event: InputEvent) -> bool:
 	if not active: return false
+	if _handle_light_pointer(event): return true
 	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible: return false
 	if event is InputEventMouseMotion and (dragging or transform_drag):
 		handle(event)
@@ -612,9 +620,38 @@ func _apply_light(id: String,energy: float) -> void:
 	records[id].kind = "light"
 	records[id].energy = lamp.light_energy
 
+func _handle_light_pointer(event: InputEvent) -> bool:
+	if not light_panel.is_visible_in_tree() or dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible:
+		light_drag_id = ""
+		return false
+	if event is InputEventMouseButton:
+		if event.button_index==MOUSE_BUTTON_LEFT and not event.pressed and not light_drag_id.is_empty():
+			light_drag_id = ""
+			return true
+		if not light_slider.get_global_rect().has_point(event.position): return false
+		if event.button_index==MOUSE_BUTTON_LEFT and event.pressed and _is_light(selected):
+			light_drag_id = selected
+			_light_from_pointer(event.position.x)
+		# Swallow wheel and other clicks over the slider without changing it.
+		return true
+	if event is InputEventMouseMotion and not light_drag_id.is_empty():
+		if (event.button_mask & MOUSE_BUTTON_MASK_LEFT)==0 or light_drag_id!=selected:
+			light_drag_id = ""
+			return false
+		_light_from_pointer(event.position.x)
+		return true
+	return false
+
+func _light_from_pointer(x: float) -> void:
+	if light_drag_id!=selected or not _is_light(selected): return
+	var rect := light_slider.get_global_rect()
+	var fraction := clampf((x-rect.position.x)/maxf(rect.size.x,1.0),0.0,1.0)
+	_set_light(snappedf(lerpf(light_slider.min_value,light_slider.max_value,fraction),light_slider.step))
+
 func _set_light(value: float) -> void:
 	if not _is_light(selected): return
-	light_slider.value = value
+	light_slider.set_value_no_signal(value)
+	_light_changed(value)
 
 func _light_changed(value: float) -> void:
 	if updating or not _is_light(selected): return
@@ -623,6 +660,7 @@ func _light_changed(value: float) -> void:
 	_note("Intensidad modificada. Guarda para conservarla.")
 
 func _sync() -> void:
+	if light_drag_id!=selected: light_drag_id = ""
 	updating = true
 	var valid := nodes.has(selected) and is_instance_valid(nodes[selected])
 	var is_light := valid and _is_light(selected)
