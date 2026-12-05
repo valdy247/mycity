@@ -425,7 +425,28 @@ func _qa_asset(name_value: String,p: Vector3,angle: float = 0.0,y_scale: float =
 	obj.scale.y = y_scale
 	# QA furniture uses only the explicit collision shapes below.
 	_qa_disable_import_collisions(obj)
+	if name_value=="silla_domino": _qa_chair_materials(obj)
 	return true
+
+func _qa_chair_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var item := node as MeshInstance3D
+		if item.mesh!=null:
+			for i in range(item.mesh.get_surface_count()):
+				var original := item.get_active_material(i) as StandardMaterial3D
+				if original==null:
+					var wood := StandardMaterial3D.new()
+					wood.albedo_color = Color("#806249")
+					wood.roughness = .85
+					item.set_surface_override_material(i,wood)
+				else:
+					var c := original.albedo_color
+					if minf(c.r,minf(c.g,c.b))>.60:
+						var wood := original.duplicate() as StandardMaterial3D
+						wood.albedo_color = Color("#927155")
+						wood.roughness = .85
+						item.set_surface_override_material(i,wood)
+	for child in node.get_children(): _qa_chair_materials(child)
 
 # Imported furniture is fitted to a real-world footprint, even if the GLB
 # has a non-metric scale or its origin is not on the floor.
@@ -453,7 +474,7 @@ func _qa_disable_import_collisions(node: Node) -> void:
 		body.collision_mask = 0
 	for child in node.get_children(): _qa_disable_import_collisions(child)
 
-func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false) -> bool:
+func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0) -> bool:
 	var path := QA_FURNITURE_DIR+name_value+".glb"
 	if not FileAccess.file_exists(path): return false
 	var doc := GLTFDocument.new()
@@ -476,12 +497,13 @@ func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: b
 		bounds = _qa_mesh_bounds(obj,obj.transform)
 	var factor := minf(limit.x/bounds.size.x,minf(limit.y/bounds.size.y,limit.z/bounds.size.z))
 	fit.scale = Vector3.ONE*factor
+	fit.rotation.y = rotation_y
 	var bottom_center := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
-	fit.position = p-bottom_center*factor
+	fit.position = p-(bottom_center*factor).rotated(Vector3.UP,rotation_y)
 	var extent := bounds.size*factor
 	# One predictable inset collider instead of imported invisible hitboxes.
 	var collision_size := Vector3(maxf(.05,extent.x-.04),minf(extent.y,.95),maxf(.05,extent.z-.04))
-	_qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size)
+	_qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
 	print("MyCity furniture: ",name_value," | fitted ",extent)
 	return true
 
@@ -634,7 +656,7 @@ func _qa_furniture() -> void:
 	if not _qa_asset("mesa_bebidas",QA_DRINKS):
 		business._box(room,QA_DRINKS+Vector3.UP*.815,Vector3(1.6,.055,.9),Color("#725b42"))
 	_qa_collision(QA_DRINKS+Vector3.UP*.425,Vector3(1.6,.85,.9))
-	if not _qa_fitted_asset("equipo_musica_daniel",QA_SPEAKER,Vector3(.85,1.45,.50)):
+	if not _qa_fitted_asset("equipo_musica_daniel",QA_SPEAKER,Vector3(.85,1.45,.50),false,PI):
 		if not _qa_asset("altavoz",QA_SPEAKER):
 			business._box(room,QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5),Color("#30343c"))
 		_qa_collision(QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5))
@@ -940,16 +962,17 @@ func _drink(alcohol: bool) -> void:
 	drink_prop = Node3D.new()
 	game.play_camera.add_child(drink_prop)
 	drink_prop.position = Vector3(.25,-.26,-.48)
-	var cup := CylinderMesh.new()
-	cup.top_radius = .045
-	cup.bottom_radius = .034
-	cup.height = .12
-	var glass := MeshInstance3D.new()
-	glass.mesh = cup
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("#d7b56e") if alcohol else Color("#8dd2dd")
-	glass.material_override = mat
-	drink_prop.add_child(glass)
+	if not party_v5 or not _qa_glass(drink_prop,Vector3(0,-.06,0)):
+		var cup := CylinderMesh.new()
+		cup.top_radius = .045
+		cup.bottom_radius = .034
+		cup.height = .12
+		var glass := MeshInstance3D.new()
+		glass.mesh = cup
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("#d7b56e") if alcohol else Color("#8dd2dd")
+		glass.material_override = mat
+		drink_prop.add_child(glass)
 	var sip := create_tween().bind_node(drink_prop)
 	sip.tween_property(drink_prop,"position",Vector3(.12,-.15,-.27),.65)
 	sip.tween_property(drink_prop,"rotation:x",-.55,.35)
@@ -1553,6 +1576,29 @@ func _conversation(topic: int) -> void:
 	business._open("Daniel",lines[clampi(topic,0,1)])
 	business._button("Seguir compartiendo",business.close)
 
+# The downloaded glass is a visual prop only, shared by table and sip animation.
+func _qa_glass(parent: Node3D,p: Vector3) -> bool:
+	var path := QA_FURNITURE_DIR+"vaso_daniel.glb"
+	if not FileAccess.file_exists(path): return false
+	var doc := GLTFDocument.new()
+	var data := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
+	var obj := doc.generate_scene(data) as Node3D
+	if obj==null: return false
+	var bounds := _qa_mesh_bounds(obj,obj.transform)
+	if not bounds.has_volume():
+		obj.free()
+		return false
+	var fit := Node3D.new()
+	parent.add_child(fit)
+	fit.add_child(obj)
+	_qa_disable_import_collisions(obj)
+	var factor := minf(.085/bounds.size.x,minf(.12/bounds.size.y,.085/bounds.size.z))
+	fit.scale = Vector3.ONE*factor
+	var bottom := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
+	fit.position = p-bottom*factor
+	return true
+
 func _build_refreshments() -> void:
 	rum_model = Node3D.new()
 	room.add_child(rum_model)
@@ -1563,7 +1609,9 @@ func _build_refreshments() -> void:
 	business._box(rum_model,Vector3(0,.39,0),Vector3(.06,.04,.06),Color("#55452e"))
 	business._box(rum_model,Vector3(0,.14,.061),Vector3(.09,.10,.01),Color("#e9d1a4"))
 	for i in range(3):
-		business._box(room,Vector3(2.45+float(i)*.20,.94,2.91)+shift,Vector3(.08,.10,.08),Color("#b8d7d3"))
+		var base := Vector3(2.45+float(i)*.20,.89,2.91)+shift
+		if not party_v5 or not _qa_glass(room,base):
+			business._box(room,base+Vector3.UP*.05,Vector3(.08,.10,.08),Color("#b8d7d3"))
 	business._box(room,Vector3(3.35,.89,2.55)+shift,Vector3(.70,.04,.42),Color("#e1d9c2"))
 	food_models.clear()
 	for i in range(8):
