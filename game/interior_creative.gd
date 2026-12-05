@@ -728,6 +728,8 @@ func _apply_light(id: String,energy: float) -> void:
 	var lamp := node.get_meta("creative_light") as Light3D
 	if not is_instance_valid(lamp): return
 	lamp.light_energy = clampf(energy,0.0,4.0)
+	var spill := node.get_meta("creative_light_spill",null) as OmniLight3D
+	if is_instance_valid(spill): spill.light_energy = lamp.light_energy*.22
 	var mat := node.get_meta("creative_light_material",null) as StandardMaterial3D
 	if mat!=null: mat.emission_energy_multiplier = lamp.light_energy*.45
 	for surface in node.get_meta("creative_light_shaders",[]):
