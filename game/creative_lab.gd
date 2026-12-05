@@ -66,7 +66,7 @@ func _build_lab() -> void:
 	var floor_color := Color("#a59a88")
 	creative_wall = _qa_house_finish(plaster,false)
 	_load_wall_texture()
-	var floor_mat := _qa_house_finish(floor_color,true)
+	var floor_mat := _load_floor_texture(floor_color)
 	# Two equal 6.8 x 4.9 m compartments separated by a central open doorway.
 	# Dimensions include the same wall thickness as Daniel's QA house.
 	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color,floor_mat)
@@ -84,6 +84,48 @@ func _build_lab() -> void:
 	_box(room,Vector3(0,2.14,-1.1),Vector3(1.24,.045,.19),Color("#77786f"))
 	_qa_ceiling_lamp(Vector3(0,2.76,1.32),"Luz recibidor",1.3,5.0)
 	_qa_ceiling_lamp(Vector3(0,2.76,-3.52),"Luz compartimento",1.3,5.0)
+
+func _load_floor_texture(fallback: Color) -> ShaderMaterial:
+	var path := "res://characters/local/fiesta/suelo_4ta.png"
+	if not FileAccess.file_exists(path): return _qa_house_finish(fallback,true)
+	var image := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if image==null or image.is_empty():
+		push_warning("MyCity: textura de suelo no válida.")
+		return _qa_house_finish(fallback,true)
+	var aspect := float(image.get_width())/float(image.get_height())
+	var factor := minf(1.0,2048.0/float(maxi(image.get_width(),image.get_height())))
+	if factor<1.0:
+		image.resize(maxi(1,roundi(image.get_width()*factor)),maxi(1,roundi(image.get_height()*factor)),Image.INTERPOLATE_LANCZOS)
+	image.generate_mipmaps()
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+uniform sampler2D floor_image : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec3 floor_center;
+uniform vec2 crop = vec2(1.0);
+varying vec3 world_pos;
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
+}
+void fragment() {
+	// The landscape texture's long axis follows the full 9.8 m depth.
+	// One continuous mapping across both rooms, never tiled.
+	vec2 p = world_pos.xz-floor_center.xz;
+	vec2 floor_uv = vec2(p.y/9.8,p.x/6.8)+vec2(.5);
+	floor_uv = (floor_uv-vec2(.5))*crop+vec2(.5);
+	ALBEDO = texture(floor_image,clamp(floor_uv,vec2(0.0),vec2(1.0))).rgb;
+	ROUGHNESS = .82;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("floor_image",ImageTexture.create_from_image(image))
+	mat.set_shader_parameter("floor_center",room.global_position+Vector3(0,0,-1.1))
+	# Crop rather than stretch so square ceramic tiles stay square.
+	var target_aspect := 9.8/6.8
+	mat.set_shader_parameter("crop",Vector2(minf(1.0,target_aspect/aspect),minf(1.0,aspect/target_aspect)))
+	print("MyCity: suelo 4ta aplicado una sola vez sobre 6.8 x 9.8 m.")
+	return mat
 
 func _load_wall_texture() -> void:
 	var path := "res://characters/local/fiesta/pared_4ta.png"
