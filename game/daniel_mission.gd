@@ -474,6 +474,28 @@ func _qa_disable_import_collisions(node: Node) -> void:
 		body.collision_mask = 0
 	for child in node.get_children(): _qa_disable_import_collisions(child)
 
+# Retain the original GLB textures; softly lift dark materials and existing LEDs.
+func _qa_speaker_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var item := node as MeshInstance3D
+		if item.mesh!=null:
+			for i in range(item.mesh.get_surface_count()):
+				var original := item.get_active_material(i) as StandardMaterial3D
+				if original==null: continue
+				var lit := original.duplicate() as StandardMaterial3D
+				lit.metallic = minf(lit.metallic,.35)
+				lit.roughness = maxf(lit.roughness,.38)
+				if lit.emission_enabled:
+					lit.emission_energy_multiplier = maxf(lit.emission_energy_multiplier,.65)
+				else:
+					lit.emission_enabled = true
+					lit.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+					lit.emission = lit.albedo_color
+					lit.emission_texture = lit.albedo_texture
+					lit.emission_energy_multiplier = .30
+				item.set_surface_override_material(i,lit)
+	for child in node.get_children(): _qa_speaker_materials(child)
+
 func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0) -> bool:
 	var path := QA_FURNITURE_DIR+name_value+".glb"
 	if not FileAccess.file_exists(path): return false
@@ -491,6 +513,7 @@ func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: b
 	room.add_child(fit)
 	fit.add_child(obj)
 	_qa_disable_import_collisions(obj)
+	if name_value=="equipo_musica_daniel": _qa_speaker_materials(obj)
 	if align_long and (bounds.size.x>bounds.size.z)!=(limit.x>limit.z):
 		var turn := Basis(Vector3.UP,PI*.5)
 		obj.transform = Transform3D(turn,Vector3.ZERO)*obj.transform
@@ -660,6 +683,16 @@ func _qa_furniture() -> void:
 		if not _qa_asset("altavoz",QA_SPEAKER):
 			business._box(room,QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5),Color("#30343c"))
 		_qa_collision(QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5))
+	# Local fill from the room-facing side keeps the cabinet and controls readable.
+	var fill := OmniLight3D.new()
+	room.add_child(fill)
+	fill.position = QA_SPEAKER+Vector3(-.30,1.42,.78)
+	fill.light_color = Color("#f2ecdf")
+	fill.light_energy = 1.25
+	fill.omni_range = 2.5
+	fill.omni_attenuation = 1.6
+	fill.shadow_enabled = false
+	party_lights.append(fill)
 	for x in [-2.15,0.0,2.15]:
 		business._box(room,Vector3(x,2.76,-.5),Vector3(.30,.08,.30),Color("#ded1ae"))
 	_qa_home_details()
