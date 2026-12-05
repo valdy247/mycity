@@ -1280,10 +1280,10 @@ func _tick_agents(delta: float) -> void:
 			agent.timer = 8.0
 
 func tick(delta: float,in_vehicle: bool,editor: bool) -> void:
-	if fullness_bar!=null: fullness_bar.visible = not editor
-	if clock_label!=null: clock_label.visible = not editor
-	if sleep_label!=null: sleep_label.visible = not editor
-	if sleep_bar!=null: sleep_bar.visible = not editor
+	if fullness_bar!=null: fullness_bar.visible = not editor and not business.party_hud_hidden
+	if clock_label!=null: clock_label.visible = not editor and not business.party_hud_hidden
+	if sleep_label!=null: sleep_label.visible = not editor and not business.party_hud_hidden
+	if sleep_bar!=null: sleep_bar.visible = not editor and not business.party_hud_hidden
 	if editor: return
 	bite_anim = maxf(0.0,bite_anim-delta)
 	if active_hand>=0 and bite_anim<=0.0: _finish_bite()
