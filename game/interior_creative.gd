@@ -28,6 +28,8 @@ var pitch := -.28
 var mouse_before := Input.MOUSE_MODE_CAPTURED
 var previous_hud := false
 var dragging := false
+var place_pending := false
+var missing_assets := 0
 var serial := 0
 
 func setup(owner_node,wall_material: ShaderMaterial) -> void:
@@ -113,6 +115,7 @@ func _make_ui() -> void:
 	solid_box.toggled.connect(_solid_changed)
 	var tools := HBoxContainer.new()
 	col.add_child(tools)
+	_button(tools,"Colocar",_place_mode)
 	_button(tools,"Al suelo",_floor)
 	_button(tools,"Duplicar",_duplicate)
 	_button(tools,"Borrar",_delete)
@@ -147,6 +150,7 @@ func open() -> void:
 	previous_hud = host.business.party_hud_hidden
 	host.business.set_party_hud_hidden(true)
 	host.game.status.hide()
+	if is_instance_valid(host.human_fps): host.human_fps.hide()
 	host.game.player.velocity = Vector3.ZERO
 	camera.global_position = host.game.play_camera.global_position
 	camera.global_rotation = host.game.play_camera.global_rotation
@@ -156,12 +160,14 @@ func open() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	layer.show()
 	_refresh_list()
-	_note("Clic: seleccionar · clic derecho + mouse: mirar · WASD: mover · Q/E: bajar/subir · F2: salir.")
+	_note("Clic: seleccionar · clic derecho + mouse: mirar · WASD: mover · Q/E: bajar/subir · F2: salir."+("\nModelos ausentes: "+str(missing_assets) if missing_assets>0 else ""))
 
 func close() -> void:
 	if not active: return
 	active = false
 	dragging = false
+	place_pending = false
+	if is_instance_valid(host.human_fps): host.human_fps.show()
 	dialog.hide()
 	layer.hide()
 	host.game.play_camera.make_current()
@@ -172,6 +178,7 @@ func close() -> void:
 
 func tick(delta: float) -> void:
 	if not active or dialog.visible: return
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): dragging = false
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is LineEdit: return
 	var move := Vector3.ZERO
@@ -193,7 +200,9 @@ func handle(event: InputEvent) -> void:
 		elif event.keycode==KEY_DELETE: _delete()
 	if event is InputEventMouseButton:
 		if event.button_index==MOUSE_BUTTON_RIGHT: dragging = event.pressed
-		elif event.button_index==MOUSE_BUTTON_LEFT and event.pressed: _pick(event.position)
+		elif event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+			if place_pending: _place_at(event.position)
+			else: _pick(event.position)
 	if event is InputEventMouseMotion and dragging:
 		yaw -= event.relative.x*.004
 		pitch = clampf(pitch-event.relative.y*.004,-1.48,1.48)
@@ -201,6 +210,32 @@ func handle(event: InputEvent) -> void:
 
 func _note(value: String) -> void:
 	hint.text = value
+
+func _place_mode() -> void:
+	if not nodes.has(selected): return
+	place_pending = true
+	_note("Haz clic en el suelo para colocar el objeto seleccionado.")
+
+func _place_at(point: Vector2) -> void:
+	if not nodes.has(selected): return
+	var start := camera.project_ray_origin(point)
+	var direction := camera.project_ray_normal(point)
+	if absf(direction.y)<.001: return
+	var distance := (room.global_position.y-start.y)/direction.y
+	if distance<=0.0: return
+	var at := room.to_local(start+direction*distance)
+	if at.x< -6.35 or at.x>3.15 or at.z< -5.70 or at.z>3.45:
+		_note("Selecciona un punto dentro de la casa.")
+		return
+	var n: Node3D = nodes[selected]
+	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
+	var center := bounds.get_center()
+	n.position += Vector3(at.x-center.x,-bounds.position.y,at.z-center.z)
+	_capture(selected)
+	_rebuild_body(selected)
+	place_pending = false
+	_sync()
+	_note("Objeto colocado. Guarda la escena al terminar.")
 
 func _pick(point: Vector2) -> void:
 	var start := camera.project_ray_origin(point)
@@ -407,10 +442,16 @@ func _load() -> void:
 		var row: Variant = saved[id]
 		if not row is Dictionary: continue
 		var is_base := bool(row.get("base",false))
-		if is_base and not nodes.has(id): continue
+		if is_base and not nodes.has(id):
+			records[id] = row
+			missing_assets += 1
+			continue
 		if not is_base:
 			if bool(row.get("deleted",false)): continue
-			if not _spawn(id,String(row.get("asset",""))): continue
+			if not _spawn(id,String(row.get("asset",""))):
+				records[id] = row
+				missing_assets += 1
+				continue
 		var n: Node3D = nodes[id]
 		var previous: Transform3D = n.transform
 		var old_solid := bool(records.get(id,{}).get("solid",false))
