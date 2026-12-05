@@ -760,6 +760,14 @@ func _update_player_draw_distance() -> void:
 func _update_visual_lighting(force: bool = false) -> void:
 	if visual_environment==null or visual_sun==null: return
 	_update_player_draw_distance()
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
+		visual_environment.background_mode = Environment.BG_COLOR
+		visual_environment.background_color = Color("#15111e")
+		visual_environment.ambient_light_color = Color("#a49db7")
+		visual_environment.ambient_light_energy = .21
+		visual_environment.fog_enabled = false
+		visual_sun.hide()
+		return
 	var minute := 480.0
 	if business!=null and business.life!=null:
 		minute = fposmod(float(business.life.state.get("minutes",480.0)),1440.0)
@@ -1281,6 +1289,18 @@ func _input(event: InputEvent) -> void:
 		daniel_mission.play.handle(event)
 		get_viewport().set_input_as_handled()
 		return
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_R:
+			business.close()
+			daniel_mission._place_entry_player()
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			get_viewport().set_input_as_handled()
+			return
+		if not business.modal_open() and event.keycode in [KEY_F,KEY_E]:
+			if event.keycode==KEY_F: daniel_mission._social_menu()
+			else: daniel_mission.interact()
+			get_viewport().set_input_as_handled()
+			return
 	if home_exit_loading:
 		get_viewport().set_input_as_handled()
 		return
@@ -2360,8 +2380,47 @@ func _hold_story_input() -> bool:
 	reset_requested = false
 	return true
 
+func _tick_party_qa_player(delta: float) -> void:
+	if daniel_mission.play.active() or business.modal_open() or (is_instance_valid(game_menu) and game_menu.menu_open):
+		player.velocity = Vector3.ZERO
+		if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,0.0,true)
+		return
+	interact_requested = false
+	context_requested = false
+	cargo_requested = false
+	if reset_requested:
+		reset_requested = false
+		daniel_mission._place_entry_player()
+		return
+	var movement := _read_controls()
+	var direction := Vector3(movement.x,0,movement.y).rotated(Vector3.UP,yaw)
+	var speed := MixamoVisual.RUN_SPEED if control_pressed(KEY_SHIFT) else MixamoVisual.WALK_SPEED
+	var wanted := Vector2(direction.x,direction.z)*speed
+	var horizontal := Vector2(player.velocity.x,player.velocity.z).move_toward(wanted,delta*10.0)
+	player.velocity.x = horizontal.x
+	player.velocity.z = horizontal.y
+	if direction.length_squared()>.01:
+		avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(direction.x,direction.z),minf(delta*10.0,1.0))
+	if not player.is_on_floor(): player.velocity.y -= 18.0*delta
+	elif gameplay_input() and control_pressed(KEY_SPACE): player.velocity.y = 4.1
+	player.move_and_slide()
+	var actual := Vector2(player.get_real_velocity().x,player.get_real_velocity().z).length()
+	if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,actual,player.is_on_floor())
+	if not first_person: _animate_avatar(delta,actual)
+	if player.global_position.distance_to(daniel_mission.ROOM)>12.0:
+		daniel_mission._place_entry_player()
+	hud_time += delta
+	if hud_time>=.12:
+		hud_time = 0.0
+		_update_hud()
+
 func _physics_process(delta: float) -> void:
 	if player == null:
+		return
+	# Isolated mission preview: no other city controller owns the player.
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5:
+		daniel_mission.tick(delta)
+		if daniel_mission.inside: _tick_party_qa_player(delta)
 		return
 	building_report_timer = maxf(0.0,building_report_timer-delta)
 	if free_flight:
