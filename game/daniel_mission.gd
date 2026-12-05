@@ -10,10 +10,10 @@ var party_v5 := false
 var party_v5_loaded := 0
 const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"invitada_03",919:"invitada_01",925:"invitada_04",931:"monarca",937:"invitada_02"}
 const QA_ROUTES := [
-	[Vector3(-2.35,0,-1.75),Vector3(-2.35,0,-.75),Vector3(-2.35,0,-1.75)],
-	[Vector3(-2.35,0,.25),Vector3(-2.30,0,.95),Vector3(-2.35,0,.25)],
-	[Vector3(2.85,0,-.85),Vector3(2.85,0,-.10),Vector3(2.85,0,-.85)],
-	[Vector3(2.85,0,.80),Vector3(2.85,0,1.40),Vector3(2.85,0,.80)]
+	[Vector3(-2.85,0,-2.12),Vector3(-2.85,0,-1.50)],
+	[Vector3(-2.85,0,-.78),Vector3(-2.85,0,-.18)],
+	[Vector3(2.85,0,-1.30),Vector3(2.85,0,-.65)],
+	[Vector3(2.85,0,.55),Vector3(2.85,0,1.15)]
 ]
 const QA_ENTRY := Vector3(0,.86,2.95)
 const QA_DOOR := Vector3(0,1.05,3.70)
@@ -423,6 +423,8 @@ func _qa_asset(name_value: String,p: Vector3,angle: float = 0.0,y_scale: float =
 	obj.position = p
 	obj.rotation.y = angle
 	obj.scale.y = y_scale
+	# QA furniture uses only the explicit collision shapes below.
+	_qa_disable_import_collisions(obj)
 	return true
 
 # Imported furniture is fitted to a real-world footprint, even if the GLB
@@ -618,16 +620,17 @@ func _qa_home_details() -> void:
 func _qa_furniture() -> void:
 	if not _qa_asset("mesa_domino",Vector3(0,0,-.7)):
 		business._box(room,Vector3(0,.76,-.7),Vector3(1.60,.08,1.55),Color("#725b42"))
-	_qa_collision(Vector3(0,.40,-.7),Vector3(1.60,.80,1.55))
+	# Inset the solid tabletop footprint slightly; the table remains impassable.
+	_qa_collision(Vector3(0,.40,-.7),Vector3(1.48,.80,1.43))
 	for i in range(QA_SEATS.size()):
 		var p: Vector3 = QA_SEATS[i]
 		var angle := atan2(-p.x,-.7-p.z)
 		var h: float = QA_SEAT_HEIGHTS[i]
 		if not _qa_asset("silla_domino",p,angle,h/.40):
 			business._box(room,p+Vector3(0,h-.025,0),Vector3(.49,.05,.48),Color("#725b42"))
-		var center := p+Vector3(0,h*.5,-.10).rotated(Vector3.UP,angle)
-		# Keep the seat solid without blocking the entire space beneath it.
-		_qa_collision(center,Vector3(.34,h,.34),angle)
+		# Chairs are visual seating props in QA. A second solid box this close
+		# to the table traps the player's 0.66 m capsule in narrow gaps.
+		# Sitting and standing are handled by PartyPlay, not chair physics.
 	if not _qa_asset("mesa_bebidas",QA_DRINKS):
 		business._box(room,QA_DRINKS+Vector3.UP*.815,Vector3(1.6,.055,.9),Color("#725b42"))
 	_qa_collision(QA_DRINKS+Vector3.UP*.425,Vector3(1.6,.85,.9))
@@ -653,7 +656,9 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 		var asset := String(PARTY_ASSETS.get(style,"invitado_01"))
 		var visual := PartyMixamo.new()
 		visual.name = "PartyMixamo"
-		if visual.attach(person,asset,not dancing and style!=915): party_v5_loaded += 1
+		if visual.attach(person,asset,not dancing and style!=915):
+			party_v5_loaded += 1
+			_qa_disable_import_collisions(person)
 		else: visual.free()
 	if dancing:
 		var entry := {"node":person,"p":p,"phase":float(dancers.size())*.9,"name":name_value,"personality":["sociable","tranquila","alegre","reservado"][dancers.size()%4],"role":"dance","timer":8.0+float(dancers.size())*3.0,"slot":dancers.size()}
@@ -1296,7 +1301,39 @@ func _qa_tick_guest(entry: Dictionary,delta: float) -> void:
 	else:
 		entry.wait = maxf(0.0,float(entry.wait)-delta)
 		entry.block_wait = maxf(0.0,float(entry.block_wait)-delta)
-		if float(entry.wait)>0.0:
+		var player_at: Vector3 = game.player.global_position-ROOM
+		player_at.y = person.position.y
+		# Yield even during a conversation. Retreat only to the guest's own
+		# wall-side route, never across the table, doorways or another guest.
+		if person.position.distance_to(player_at)<.90:
+			var retreat := person.position
+			var clearance := person.position.distance_to(player_at)
+			for point in route:
+				var target: Vector3 = point
+				var distance := target.distance_to(player_at)
+				if distance<=clearance+.05: continue
+				var occupied := false
+				for other in guests:
+					var peer: Person = other.node
+					if peer!=person and is_instance_valid(peer) and target.distance_to(peer.position)<.60:
+						occupied = true
+						break
+				if occupied: continue
+				retreat = target
+				clearance = distance
+			var step := person.position.move_toward(retreat,delta*1.12)
+			var clear_step := step.distance_to(player_at)>person.position.distance_to(player_at)+.0001
+			for other in guests:
+				var peer: Person = other.node
+				if peer!=person and is_instance_valid(peer) and step.distance_to(peer.position)<.58 and step.distance_to(peer.position)<person.position.distance_to(peer.position):
+					clear_step = false
+			if clear_step:
+				var offset := retreat-person.position
+				person.rotation.y = lerp_angle(person.rotation.y,atan2(offset.x,offset.z),minf(delta*8.0,1.0))
+				person.position = step
+				moving = true
+			entry.wait = maxf(float(entry.wait),.45)
+		elif float(entry.wait)>0.0:
 			var buddy: Person = dancers[slot ^ 1].node
 			var facing := buddy.position-person.position
 			if facing.length() < 3.7:
@@ -1313,8 +1350,7 @@ func _qa_tick_guest(entry: Dictionary,delta: float) -> void:
 				var angle := atan2(diff.x,diff.z)
 				person.rotation.y = lerp_angle(person.rotation.y,angle,minf(delta*6.0,1.0))
 				var step := person.position.move_toward(goal,delta*1.12)
-				var player_at: Vector3 = game.player.global_position-ROOM-Vector3.UP*.86
-				var blocked := step.distance_to(player_at)<.66 and step.distance_to(player_at)<person.position.distance_to(player_at)
+				var blocked := step.distance_to(player_at)<.90 and step.distance_to(player_at)<person.position.distance_to(player_at)
 				for other in guests:
 					var peer: Person = other.node
 					if peer==person: continue
