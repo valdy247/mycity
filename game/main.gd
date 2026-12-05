@@ -1277,6 +1277,13 @@ func _building_report_observation() -> Dictionary:
 	return {"scene":String(name),"scene_path":scene_file_path,"selection":_selected_building_report(),"player_position":[player.global_position.x,player.global_position.y,player.global_position.z],"flight":free_flight,"graphics_quality":graphics_quality}
 
 func _input(event: InputEvent) -> void:
+	# Let editor GUI and its unhandled input own all controls, including E/R/F.
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside and is_instance_valid(daniel_mission.creative):
+		if daniel_mission.creative.active:
+			if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2:
+				daniel_mission.creative.close()
+				get_viewport().set_input_as_handled()
+			return
 	if _arrival_window_input(event):
 		get_viewport().set_input_as_handled()
 		return
