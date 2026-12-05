@@ -491,6 +491,7 @@ func _begin(kind: String) -> void:
 	if active() or not party.inside: return
 	party.business.close()
 	mode = kind
+	if kind=="domino": party.business.set_party_hud_hidden(true)
 	return_at = game.player.global_position
 	prior_first = game.first_person
 	prior_yaw = game.yaw
@@ -863,6 +864,7 @@ func end_session(reward: bool = true) -> void:
 	domino_camera = null
 	game.play_camera.make_current()
 	mode = ""
+	if was=="domino": party.business.set_party_hud_hidden(false)
 	game.interact_requested = false
 	party.interaction_after = Time.get_ticks_msec()+650
 	place_lock = 0.0
