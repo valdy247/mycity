@@ -7,6 +7,13 @@ const RACK_Y := .875
 const RACK_LENGTH := .76
 const QA_TILE_SCALE := .72
 const QA_TILE_SPACING := .068
+const CHAIN_HALF_LONG := .142*QA_TILE_SCALE*.5
+const CHAIN_HALF_SHORT := .074*QA_TILE_SCALE*.5
+const CHAIN_GAP := .0025
+const CHAIN_BOUNDS := Vector2(.54,.57)
+var qa_chain_values: Array = []
+var qa_chain_layout: Array = []
+var qa_layout_attempts := 0
 var qa_overhead := false
 var pip_mesh: CylinderMesh
 const SEAT := Vector3(1.07,.58,-.7)
@@ -146,6 +153,8 @@ func register_opponent(person: Node3D) -> void:
 	opponent_nodes.append(person)
 
 func clear_room() -> void:
+	qa_chain_values.clear()
+	qa_chain_layout.clear()
 	opponent_nodes.clear()
 	hand_nodes.clear()
 	chain_nodes.clear()
@@ -186,6 +195,108 @@ func _make_tile(parent: Node3D,at: Vector3,a: int,b: int,rotation_y: float = 0.0
 				party.business._box(tile,Vector3(x,.013,z+(-.035 if side==0 else .035)),Vector3(.009,.004,.009),Color("#252326"))
 	return tile
 
+# Each record stores the physical center and the direction from value A to B.
+# A double lies across that direction. A bend connects to the outgoing half.
+func _chain_half_along(double_tile: bool) -> float:
+	return CHAIN_HALF_SHORT if double_tile else CHAIN_HALF_LONG
+
+func _chain_half_across(double_tile: bool) -> float:
+	return CHAIN_HALF_LONG if double_tile else CHAIN_HALF_SHORT
+
+func _chain_extents(direction: Vector2,double_tile: bool) -> Vector2:
+	var along := _chain_half_along(double_tile)
+	var across := _chain_half_across(double_tile)
+	return Vector2(along,across) if direction.x!=0 else Vector2(across,along)
+
+func _chain_double(value: Array) -> bool:
+	return int(value[0])==int(value[1])
+
+func _chain_candidate(previous: Dictionary,direction: Vector2,double_tile: bool) -> Dictionary:
+	var p: Vector2 = previous.p
+	var old_direction: Vector2 = previous.d
+	var old_along := _chain_half_along(bool(previous.double_tile))
+	var old_across := _chain_half_across(bool(previous.double_tile))
+	var new_along := _chain_half_along(double_tile)
+	if direction==old_direction:
+		p += direction*(old_along+new_along+CHAIN_GAP)
+	else:
+		p += old_direction*old_along*.53+direction*(old_across+new_along+CHAIN_GAP)
+	return {"p":p,"d":direction,"double_tile":double_tile}
+
+func _chain_fits(candidate: Dictionary,placed: Array) -> bool:
+	var p: Vector2 = candidate.p
+	var ext := _chain_extents(candidate.d,candidate.double_tile)
+	if absf(p.x)+ext.x>CHAIN_BOUNDS.x or absf(p.y)+ext.y>CHAIN_BOUNDS.y: return false
+	for entry in placed:
+		var q: Vector2 = entry.p
+		var other := _chain_extents(entry.d,entry.double_tile)
+		if absf(p.x-q.x)<ext.x+other.x+.001 and absf(p.y-q.y)<ext.y+other.y+.001: return false
+	return true
+
+func _chain_directions(previous: Dictionary) -> Array[Vector2]:
+	var d: Vector2 = previous.d
+	var p: Vector2 = previous.p
+	var turn := Vector2.DOWN if d.x!=0 else (Vector2.LEFT if p.x>0 else Vector2.RIGHT)
+	return [d,turn,-turn]
+
+func _grow_qa_chain(chain: Array,at_left: bool) -> bool:
+	var previous: Dictionary = (qa_chain_layout.front() if at_left else qa_chain_layout.back()).duplicate()
+	if at_left: previous.d = -Vector2(previous.d)
+	var value: Array = chain.front() if at_left else chain.back()
+	for direction in _chain_directions(previous):
+		var candidate := _chain_candidate(previous,direction,_chain_double(value))
+		if not _chain_fits(candidate,qa_chain_layout): continue
+		if at_left:
+			candidate.d = -direction
+			qa_chain_layout.push_front(candidate)
+		else:
+			qa_chain_layout.append(candidate)
+		return true
+	return false
+
+func _search_qa_chain(chain: Array,placed: Array) -> bool:
+	if placed.size()==chain.size(): return true
+	if qa_layout_attempts>=12000: return false
+	var previous: Dictionary = placed.back()
+	var value: Array = chain[placed.size()]
+	for direction in _chain_directions(previous):
+		qa_layout_attempts += 1
+		var candidate := _chain_candidate(previous,direction,_chain_double(value))
+		if not _chain_fits(candidate,placed): continue
+		placed.append(candidate)
+		if _search_qa_chain(chain,placed): return true
+		placed.pop_back()
+	return false
+
+func _layout_qa_chain(chain: Array) -> void:
+	if chain==qa_chain_values and qa_chain_layout.size()==chain.size(): return
+	if chain.is_empty():
+		qa_chain_values.clear()
+		qa_chain_layout.clear()
+		return
+	var preserved := false
+	if not qa_chain_layout.is_empty() and chain.size()==qa_chain_values.size()+1:
+		if chain.slice(1)==qa_chain_values:
+			preserved = _grow_qa_chain(chain,true)
+		elif chain.slice(0,chain.size()-1)==qa_chain_values:
+			preserved = _grow_qa_chain(chain,false)
+	if not preserved:
+		var double_tile := _chain_double(chain[0])
+		var first := {"p":Vector2.ZERO,"d":Vector2.RIGHT,"double_tile":double_tile}
+		qa_chain_layout = [first]
+		if chain.size()>1:
+			# A loaded game or trapped end is laid out again as a continuous,
+			# collision-free snake. Never leave detached parallel rows.
+			var ext := _chain_extents(Vector2.RIGHT,double_tile)
+			first.p = -CHAIN_BOUNDS+ext+Vector2(.002,.002)
+			qa_layout_attempts = 0
+			if not _search_qa_chain(chain,qa_chain_layout):
+				qa_chain_layout.clear()
+				qa_chain_values.clear()
+				push_warning("Domino: no collision-free table layout found")
+				return
+	qa_chain_values = chain.duplicate(true)
+
 func rebuild_table() -> void:
 	if not is_instance_valid(party.room): return
 	if is_instance_valid(table_root):
@@ -203,16 +314,25 @@ func rebuild_table() -> void:
 		party.business._box(table_root,Vector3(.711,.837,-.7),Vector3(.018,.028,RACK_LENGTH),Color("#93673f"))
 	if g.is_empty(): return
 	var chain: Array = g.get("chain",[])
-	# The real logical chain is shown across five compact rows.
-	for i in range(chain.size()):
-		var row := floori(float(i)/8.0)
-		var col := i%8
-		var reverse := row%2==1
-		if reverse: col = 7-col
-		var tile: Array = chain[i]
-		var chain_position := TABLE+Vector3(-.57+float(col)*.155,0,-.55+float(row)*.19)
-		if party.party_v5: chain_position = TABLE+Vector3(-.385+float(col)*.110,0,-.32+float(row)*.16)
-		chain_nodes.append(_make_tile(table_root,chain_position,int(tile[0]),int(tile[1]),-PI*.5 if reverse else PI*.5))
+	if party.party_v5:
+		_layout_qa_chain(chain)
+		for i in range(qa_chain_layout.size()):
+			var tile: Array = chain[i]
+			var entry: Dictionary = qa_chain_layout[i]
+			var p: Vector2 = entry.p
+			var direction: Vector2 = entry.d
+			var angle := atan2(direction.x,direction.y)
+			if bool(entry.double_tile): angle += PI*.5
+			chain_nodes.append(_make_tile(table_root,TABLE+Vector3(p.x,0,p.y),int(tile[0]),int(tile[1]),angle))
+	else:
+		for i in range(chain.size()):
+			var row := floori(float(i)/8.0)
+			var col := i%8
+			var reverse := row%2==1
+			if reverse: col = 7-col
+			var tile: Array = chain[i]
+			var chain_position := TABLE+Vector3(-.57+float(col)*.155,0,-.55+float(row)*.19)
+			chain_nodes.append(_make_tile(table_root,chain_position,int(tile[0]),int(tile[1]),-PI*.5 if reverse else PI*.5))
 	var hand: Array = g.hands[0]
 	selected = clampi(selected,0,maxi(0,hand.size()-1))
 	for i in range(hand.size()):
@@ -285,6 +405,8 @@ func begin_domino() -> void:
 		var match_score: Dictionary = party.state.domino_match
 		if maxi(int(match_score.ours),int(match_score.theirs))>=100: party.state.domino_match = {"ours":0,"theirs":0,"hands":0}
 		party.state.domino = Domino.start()
+		qa_chain_values.clear()
+		qa_chain_layout.clear()
 	_begin("domino")
 	game.player.global_position = party.ROOM+SEAT
 	game.first_person = true
