@@ -18,7 +18,7 @@ const QA_ROUTES := [
 	[Vector3(2.85,0,-1.30),Vector3(2.85,0,-.65)],
 	[Vector3(2.85,0,.55),Vector3(2.85,0,1.15)]
 ]
-const QA_ENTRY := Vector3(0,.86,2.95)
+const QA_ENTRY := Vector3(0,.86,2.55)
 const QA_DOOR := Vector3(0,1.05,3.70)
 const QA_HOST := Vector3(-1.65,0,2.55)
 const QA_DRINKS := Vector3(2.35,0,2.85)
@@ -703,6 +703,9 @@ func _qa_house_shell() -> void:
 		business._box(room,QA_DOOR+Vector3(x,0,-.16),Vector3(.075,2.17,.12),trim)
 	business._box(room,QA_DOOR+Vector3(0,1.10,-.16),Vector3(1.18,.075,.12),trim)
 	business._box(room,QA_DOOR+Vector3(.37,-.05,-.17),Vector3(.06,.05,.07),Color("#c7a16d"))
+	# The decorative door projects inward from the structural wall; its
+	# actual front surface must also stop the third-person camera.
+	_qa_collision(Vector3(0,1.10,3.56),Vector3(1.20,2.20,.15))
 	# Back partition: kitchen opening x=-1.85..-.65; bathroom opening x=1.1..2.1.
 	for section in [Vector2(-3.32,-1.85),Vector2(-.65,1.10),Vector2(2.10,3.32)]:
 		_solid(Vector3((section.x+section.y)*.5,1.43,-2.90),Vector3(section.y-section.x,2.86,.12),plaster,wall_finish)
