@@ -3,7 +3,10 @@ const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const Person = preload("res://street_person.gd")
 const TABLE := Vector3(0,.815,-.7)
-const RACK_Y := .887
+const RACK_Y := .875
+const RACK_LENGTH := .76
+const QA_TILE_SCALE := .72
+const QA_TILE_SPACING := .068
 var qa_overhead := false
 var pip_mesh: CylinderMesh
 const SEAT := Vector3(1.07,.58,-.7)
@@ -23,6 +26,8 @@ var selected := 0
 var overlay: CanvasLayer
 var status: Label
 var controls: HBoxContainer
+var hand_hud: DominoHandHUD
+var hand_blur: ColorRect
 var return_at := Vector3.ZERO
 var prior_first := true
 var prior_yaw := 0.0
@@ -35,6 +40,97 @@ var tap_wait := 0.0
 var singing := false
 var feedback := ""
 var feedback_time := 0.0
+
+# A visual projection of the same hand used by Domino.play; no second game state.
+class DominoHandHUD extends Control:
+	var tiles: Array = []
+	var selected_index := -1
+
+	func update_hand(hand: Array, index: int) -> void:
+		if tiles == hand and selected_index == index: return
+		tiles = hand.duplicate(true)
+		selected_index = index
+		queue_redraw()
+
+	func _tile_rect(index: int) -> Rect2:
+		var tile_width := minf(66.0, maxf(1.0, (size.x-40.0)/float(maxi(tiles.size(),1))-9.0))
+		var tile_height := tile_width*1.88
+		var row_width := float(tiles.size())*(tile_width+9.0)-9.0
+		var x := (size.x-row_width)*.5+float(index)*(tile_width+9.0)
+		var y := size.y-19.0-tile_height-(10.0 if index==selected_index else 0.0)
+		return Rect2(Vector2(x,y),Vector2(tile_width,tile_height))
+
+	func tile_at(screen_position: Vector2) -> int:
+		if not is_visible_in_tree(): return -1
+		var local_position := get_global_transform_with_canvas().affine_inverse()*screen_position
+		for i in range(tiles.size()):
+			if _tile_rect(i).has_point(local_position): return i
+		return -1
+
+	func _draw() -> void:
+		var patterns := [[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8],[0,2,3,4,5,6,8],[0,1,2,3,5,6,7,8],[0,1,2,3,4,5,6,7,8]]
+		for i in range(tiles.size()):
+			var rect := _tile_rect(i)
+			var is_selected := i==selected_index
+			var shadow := StyleBoxFlat.new()
+			shadow.bg_color = Color(0.02,0.015,0.01,.70)
+			shadow.set_corner_radius_all(7)
+			draw_style_box(shadow,Rect2(rect.position+Vector2(0,5),rect.size))
+			var body := StyleBoxFlat.new()
+			body.bg_color = Color("#fff7df") if is_selected else Color("#ede4ce")
+			body.border_color = Color("#f4bf69") if is_selected else Color("#a59a83")
+			body.set_border_width_all(3 if is_selected else 1)
+			body.set_corner_radius_all(7)
+			draw_style_box(body,rect)
+			var midpoint := rect.get_center()
+			draw_line(Vector2(rect.position.x+6,midpoint.y),Vector2(rect.end.x-6,midpoint.y),Color("#51483c"),2.0,true)
+			for side in range(2):
+				var center := Vector2(midpoint.x,rect.position.y+rect.size.y*(.25 if side==0 else .75))
+				var value := clampi(int(tiles[i][side]),0,9)
+				for dot_index in patterns[value]:
+					var dot := int(dot_index)
+					var offset := Vector2(float(dot%3-1),float(floori(float(dot)/3.0)-1))*rect.size.x*.23
+					draw_circle(center+offset,rect.size.x*.075,Color("#252326"),true)
+
+func _create_hand_hud() -> void:
+	# One small screen-space blur band; the rest of the room stays sharp.
+	hand_blur = ColorRect.new()
+	overlay.add_child(hand_blur)
+	hand_blur.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	hand_blur.offset_top = -182.0
+	hand_blur.offset_bottom = 0.0
+	hand_blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shader := Shader.new()
+	shader.code = """
+shader_type canvas_item;
+render_mode unshaded;
+uniform sampler2D scene_texture : hint_screen_texture, repeat_disable, filter_linear;
+void fragment() {
+	vec2 p = SCREEN_PIXEL_SIZE * 5.0;
+	vec3 c = texture(scene_texture, SCREEN_UV).rgb * 4.0;
+	c += (texture(scene_texture, SCREEN_UV + vec2(p.x,0.0)).rgb + texture(scene_texture, SCREEN_UV - vec2(p.x,0.0)).rgb + texture(scene_texture, SCREEN_UV + vec2(0.0,p.y)).rgb + texture(scene_texture, SCREEN_UV - vec2(0.0,p.y)).rgb) * 2.0;
+	c += texture(scene_texture, SCREEN_UV + p).rgb + texture(scene_texture, SCREEN_UV - p).rgb + texture(scene_texture, SCREEN_UV + vec2(p.x,-p.y)).rgb + texture(scene_texture, SCREEN_UV + vec2(-p.x,p.y)).rgb;
+	float fade = smoothstep(0.0,0.36,UV.y);
+	COLOR = vec4(mix(c / 16.0, vec3(0.075,0.055,0.04),0.28),fade);
+}
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	hand_blur.material = material
+	hand_hud = DominoHandHUD.new()
+	overlay.add_child(hand_hud)
+	hand_hud.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	hand_hud.offset_top = -182.0
+	hand_hud.offset_bottom = 0.0
+	hand_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hand_hud.resized.connect(hand_hud.queue_redraw)
+
+func _update_hand_hud(hand: Array) -> void:
+	if not is_instance_valid(hand_hud): return
+	var show_hand := mode=="domino" and not qa_overhead and not hand.is_empty()
+	hand_hud.visible = show_hand
+	hand_blur.visible = show_hand
+	if show_hand: hand_hud.update_hand(hand,selected)
 
 func setup(host) -> void:
 	party = host
@@ -63,6 +159,7 @@ func _make_tile(parent: Node3D,at: Vector3,a: int,b: int,rotation_y: float = 0.0
 	tile.position = at
 	tile.rotation.y = rotation_y
 	party.business._box(tile,Vector3.ZERO,Vector3(.074,.022,.142),Color("#ede4ce") if face else Color("#38464a"))
+	if party.party_v5: tile.scale = Vector3.ONE*QA_TILE_SCALE
 	if not face: return tile
 	party.business._box(tile,Vector3(0,.012,0),Vector3(.066,.003,.003),Color("#51483c"))
 	for side in range(2):
@@ -100,10 +197,10 @@ func rebuild_table() -> void:
 	chain_nodes.clear()
 	var g: Dictionary = party.state.domino
 	if party.party_v5:
-		# Sloped tile stand at the player's own side of the table.
-		party.business._box(table_root,Vector3(.66,.824,-.7),Vector3(.18,.048,1.36),Color("#593c26"))
-		party.business._box(table_root,Vector3(.595,.872,-.7),Vector3(.038,.10,1.36),Color("#795138"))
-		party.business._box(table_root,Vector3(.734,.847,-.7),Vector3(.022,.040,1.36),Color("#93673f"))
+		# Real-scale wooden rack; never change its dimensions when taking a seat.
+		party.business._box(table_root,Vector3(.66,.824,-.7),Vector3(.12,.035,RACK_LENGTH),Color("#593c26"))
+		party.business._box(table_root,Vector3(.615,.855,-.7),Vector3(.022,.072,RACK_LENGTH),Color("#795138"))
+		party.business._box(table_root,Vector3(.711,.837,-.7),Vector3(.018,.028,RACK_LENGTH),Color("#93673f"))
 	if g.is_empty(): return
 	var chain: Array = g.get("chain",[])
 	# The real logical chain is shown across five compact rows.
@@ -113,21 +210,29 @@ func rebuild_table() -> void:
 		var reverse := row%2==1
 		if reverse: col = 7-col
 		var tile: Array = chain[i]
-		chain_nodes.append(_make_tile(table_root,TABLE+Vector3(-.57+float(col)*.155,0,-.55+float(row)*.19),int(tile[0]),int(tile[1]),-PI*.5 if reverse else PI*.5))
+		var chain_position := TABLE+Vector3(-.57+float(col)*.155,0,-.55+float(row)*.19)
+		if party.party_v5: chain_position = TABLE+Vector3(-.385+float(col)*.110,0,-.32+float(row)*.16)
+		chain_nodes.append(_make_tile(table_root,chain_position,int(tile[0]),int(tile[1]),-PI*.5 if reverse else PI*.5))
 	var hand: Array = g.hands[0]
 	selected = clampi(selected,0,maxi(0,hand.size()-1))
 	for i in range(hand.size()):
 		var tile: Array = hand[i]
 		var p := TABLE+Vector3(.66,.035 if i==selected and mode=="domino" else 0.0,-.64+float(i)*.14)
 		if party.party_v5:
-			p = Vector3(.665,RACK_Y+(.025 if i==selected and mode=="domino" else 0.0),-.7+(float(i)-float(hand.size()-1)*.5)*.118)
+			p = Vector3(.665,RACK_Y+(.025 if i==selected and mode=="domino" else 0.0),-.7+(float(i)-float(hand.size()-1)*.5)*QA_TILE_SPACING)
 		var node := _make_tile(table_root,p,int(tile[0]),int(tile[1]),PI*.5)
 		if party.party_v5: node.rotate_object_local(Vector3.RIGHT,1.15)
 		hand_nodes.append(node)
 	for i in range(1,4):
 		for j in range(g.hands[i].size()):
-			var p := TABLE+Vector3(-.66,0,-.63+float(j)*.14) if i==1 else TABLE+Vector3(-.63+float(j)*.14,0,-.72 if i==2 else .72)
+			var p := _opponent_tile_position(i,j,g.hands[i].size())
 			_make_tile(table_root,p,0,0,PI*.5 if i==1 else 0.0,false)
+
+func _opponent_tile_position(who: int,index: int,count: int) -> Vector3:
+	if party.party_v5:
+		var along := (float(index)-float(count-1)*.5)*.108
+		return TABLE+Vector3(-.66,0,along) if who==1 else TABLE+Vector3(along,0,-.72 if who==2 else .72)
+	return TABLE+Vector3(-.66,0,-.63+float(index)*.14) if who==1 else TABLE+Vector3(-.63+float(index)*.14,0,-.72 if who==2 else .72)
 
 func _begin(kind: String) -> void:
 	if active() or not party.inside: return
@@ -212,6 +317,7 @@ func begin_domino() -> void:
 	_button("Paso",_pass)
 	if party.party_v5: _button("Cámara",_toggle_qa_camera)
 	_button("Salir",end_session.bind(true))
+	if party.party_v5: _create_hand_hud()
 	rebuild_table()
 	party._save()
 	_refresh()
@@ -234,6 +340,7 @@ func _toggle_qa_camera() -> void:
 	if mode!="domino" or not party.party_v5: return
 	qa_overhead = not qa_overhead
 	_qa_domino_camera()
+	_refresh()
 
 func _select(delta: int) -> void:
 	if mode!="domino": return
@@ -288,6 +395,7 @@ func _npc_turn() -> void:
 			score = points
 			left = Domino.legal(g,tile,true)
 	var placed := false
+	var origin := _opponent_tile_position(who,index,hand.size())
 	if index>=0: placed = Domino.play(g,index,left)
 	else: Domino.pass_turn(g)
 	if who>0 and who<=opponent_nodes.size():
@@ -300,7 +408,6 @@ func _npc_turn() -> void:
 	party._save()
 	rebuild_table()
 	if placed:
-		var origin := TABLE+Vector3(-.66,0,-.63+float(index)*.14) if who==1 else TABLE+Vector3(-.63+float(index)*.14,0,-.72 if who==2 else .72)
 		_animate_tile(origin,left)
 	_refresh()
 
@@ -358,11 +465,13 @@ func _refresh() -> void:
 		status.text = "%s · Ficha %s · Extremos %d / %d\n%s" % ["Fin de la mano" if bool(g.done) else ("Tu turno" if int(g.turn)==0 else "Turno del jugador "+str(int(g.turn)+1)),chosen,int(g.left),int(g.right),feedback if feedback_time>0 else String(g.log)]
 		var match_score: Dictionary = party.state.domino_match
 		status.text += "\nParejas: %d – %d / 100 tantos" % [int(match_score.ours),int(match_score.theirs)]
-		var readable := PackedStringArray()
-		for i in range(hand.size()):
-			var value: String = "%d-%d" % hand[i]
-			readable.append("["+value+"]" if i==selected else value)
-		status.text += "\nTus fichas: "+"  ".join(readable)
+		_update_hand_hud(hand)
+		if not party.party_v5 or qa_overhead:
+			var readable := PackedStringArray()
+			for i in range(hand.size()):
+				var value: String = "%d-%d" % hand[i]
+				readable.append("["+value+"]" if i==selected else value)
+			status.text += "\nTus fichas: "+"  ".join(readable)
 	elif mode=="dance":
 		var period: float = party._period()
 		var phase := fposmod(float(party._rhythm_clock()),period)
@@ -386,6 +495,15 @@ func handle(event: InputEvent) -> bool:
 			elif event.keycode==KEY_E: end_session(true)
 		return true
 	if mode=="domino" and event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		if is_instance_valid(hand_hud) and hand_hud.is_visible_in_tree():
+			var hud_index := hand_hud.tile_at(event.position)
+			if hud_index>=0:
+				selected = hud_index
+				_highlight_hand()
+				_refresh()
+				return true
+			# In the seated view the HUD is the selection surface.
+			return false
 		var camera: Camera3D = domino_camera if is_instance_valid(domino_camera) else game.play_camera
 		var best := 38.0
 		var index := -1
@@ -455,6 +573,8 @@ func end_session(reward: bool = true) -> void:
 	place_lock = 0.0
 	if is_instance_valid(overlay): overlay.queue_free()
 	overlay = null
+	hand_hud = null
+	hand_blur = null
 	status = null
 	game.player.global_position = return_at
 	game.player.velocity = Vector3.ZERO
@@ -476,7 +596,7 @@ func end_session(reward: bool = true) -> void:
 
 func _highlight_hand() -> void:
 	for i in range(hand_nodes.size()):
-		if is_instance_valid(hand_nodes[i]): hand_nodes[i].position.y = (RACK_Y if party.party_v5 else TABLE.y)+(.025 if i==selected else 0.0)
+		if is_instance_valid(hand_nodes[i]): hand_nodes[i].position.y = (RACK_Y if party.party_v5 else TABLE.y)+(.025 if i==selected and mode=="domino" else 0.0)
 
 func _animate_tile(origin: Vector3,left: bool) -> void:
 	if chain_nodes.is_empty(): return
