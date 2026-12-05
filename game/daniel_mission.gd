@@ -524,8 +524,12 @@ func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: b
 	fit.scale = fitted_scale
 	fit.rotation.y = rotation_y
 	var bottom_center := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
-	fit.position = p-(bottom_center*fitted_scale).rotated(Vector3.UP,rotation_y)
 	var extent := bounds.size*fitted_scale
+	# Bathroom partition ends at x=.61. At a quarter turn, model depth
+	# becomes world X; anchor its back to the wall instead of guessing a center.
+	if name_value=="lavamanos_daniel":
+		p.x = .61+extent.z*.5+.004
+	fit.position = p-(bottom_center*fitted_scale).rotated(Vector3.UP,rotation_y)
 	# One predictable inset collider instead of imported invisible hitboxes.
 	var collision_size := Vector3(maxf(.05,extent.x-.04),minf(extent.y,.95),maxf(.05,extent.z-.04))
 	if solid: _qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
