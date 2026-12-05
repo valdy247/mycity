@@ -107,7 +107,7 @@ var drink_prop: Node3D
 var drink_time := 0.0
 var play: PartyPlay
 var guests: Array[Dictionary] = []
-var party_lights: Array[OmniLight3D] = []
+var party_lights: Array[Light3D] = []
 var event_clock := 0.0
 var power_cut := false
 var quiet_music := false
@@ -755,21 +755,48 @@ void fragment() {
 	for i in range(5):
 		business._box(room,Vector3(2.38+float(i)*.02,.020,-5.42),Vector3(.008,.002,.09),Color("#272b28"))
 
-func _qa_ceiling_lamp(p: Vector3) -> void:
+func _qa_ceiling_lamp(p: Vector3,label: String,energy: float = .85,reach: float = 4.5) -> void:
+	# One selectable fixture owns its light; no detached ceiling hotspot.
+	var root := Node3D.new()
+	room.add_child(root)
+	root.position = p
+	root.set_meta("creative_asset",label)
+	var base := MeshInstance3D.new()
+	var mount := CylinderMesh.new()
+	mount.top_radius = .105
+	mount.bottom_radius = .105
+	mount.height = .035
+	base.mesh = mount
+	base.material_override = business._mat(Color("#d9d4c9"))
+	root.add_child(base)
+	base.position.y = .035
 	var fixture := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = .13
-	mesh.bottom_radius = .10
-	mesh.height = .055
+	var mesh := SphereMesh.new()
+	mesh.radius = .105
+	mesh.height = .10
 	fixture.mesh = mesh
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color("#eee5d1")
 	mat.emission_enabled = true
-	mat.emission = Color("#ffe9bc")
-	mat.emission_energy_multiplier = .55
+	mat.emission = Color("#fff0d8")
+	mat.emission_energy_multiplier = energy*.45
 	fixture.material_override = mat
-	room.add_child(fixture)
-	fixture.position = p
+	fixture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(fixture)
+	var lamp := SpotLight3D.new()
+	root.add_child(lamp)
+	lamp.position.y = -.06
+	lamp.rotation.x = -PI*.5
+	lamp.light_color = Color("#fff0d8")
+	lamp.light_energy = energy
+	lamp.spot_range = reach
+	lamp.spot_angle = 76.0
+	lamp.spot_attenuation = .8
+	lamp.spot_angle_attenuation = .6
+	lamp.shadow_enabled = false
+	root.set_meta("creative_light",lamp)
+	root.set_meta("creative_light_material",mat)
+	party_lights.append(lamp)
 
 func _qa_home_details() -> void:
 	var wood := Color("#756049")
@@ -835,16 +862,9 @@ func _qa_home_details() -> void:
 		business._box(room,Vector3(2.77,.493,-3.87),Vector3(.27,.008,.34),Color("#b9b9ae"))
 	_qa_wet_floor()
 	# Warm domestic lighting in the two rear rooms.
-	for p in [Vector3(-1.40,2.55,-4.46),Vector3(1.94,2.55,-4.46),Vector3(-5.0,2.55,-4.45)]:
-		_qa_ceiling_lamp(Vector3(p.x,2.77,p.z))
-		var lamp := OmniLight3D.new()
-		room.add_child(lamp)
-		lamp.position = p
-		lamp.light_color = Color("#ffe4c3")
-		lamp.light_energy = .65
-		lamp.omni_range = 3.1
-		lamp.shadow_enabled = false
-		party_lights.append(lamp)
+	_qa_ceiling_lamp(Vector3(-1.40,2.76,-4.46),"Luz cocina",.95,3.5)
+	_qa_ceiling_lamp(Vector3(1.94,2.76,-4.46),"Luz baño",.85,3.5)
+	_qa_ceiling_lamp(Vector3(-5.0,2.76,-4.45),"Luz dormitorio",.85,3.5)
 
 func _qa_furniture() -> void:
 	if not _qa_fitted_asset("mesa_daniel",Vector3(0,0,-.7),Vector3(1.60,.805,1.55),false,0.0,false,true):
@@ -880,8 +900,9 @@ func _qa_furniture() -> void:
 	fill.omni_attenuation = 1.6
 	fill.shadow_enabled = false
 	party_lights.append(fill)
-	for x in [-2.15,0.0,2.15]:
-		_qa_ceiling_lamp(Vector3(x,2.77,.15))
+	_qa_ceiling_lamp(Vector3(-2.15,2.76,.15),"Luz sala izquierda",1.10,4.8)
+	_qa_ceiling_lamp(Vector3(0,2.76,-.70),"Luz dominó",1.25,4.8)
+	_qa_ceiling_lamp(Vector3(2.15,2.76,.15),"Luz sala derecha",1.10,4.8)
 	_qa_home_details()
 
 func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
@@ -1050,24 +1071,16 @@ func _enter() -> void:
 		for i in range(3):
 			_guest([931,934,937][i],Vector3(-1.8+float(i)*1.0,0,3.1),["Lili","Elena","Nora"][i],true)
 	if party_v5: print("MyCity carga (ms): invitados=",Time.get_ticks_msec()-npc_started)
-	for i in range(3):
-		var light := OmniLight3D.new()
-		room.add_child(light)
-		light.position = Vector3(-2.1+float(i)*2.1,2.55,.15) if party_v5 else Vector3(-3+float(i)*3,2.8,-.5)
-		light.light_color = [Color("#ffe6c5"),Color("#fff1dc"),Color("#e6edff")][i]
-		light.omni_range = 5.8 if party_v5 else 7.5
-		light.light_energy = [.86,.65,.78][i] if party_v5 else 1.1
-		light.shadow_enabled = false
-		party_lights.append(light)
-	if party_v5:
-		var table_light := OmniLight3D.new()
-		room.add_child(table_light)
-		table_light.position = Vector3(0,2.55,-.7)
-		table_light.light_color = Color("#ffe1bc")
-		table_light.light_energy = .70
-		table_light.omni_range = 3.8
-		table_light.shadow_enabled = false
-		party_lights.append(table_light)
+	if not party_v5:
+		for i in range(3):
+			var light := OmniLight3D.new()
+			room.add_child(light)
+			light.position = Vector3(-3+float(i)*3,2.8,-.5)
+			light.light_color = [Color("#ffe6c5"),Color("#fff1dc"),Color("#e6edff")][i]
+			light.omni_range = 7.5
+			light.light_energy = 1.1
+			light.shadow_enabled = false
+			party_lights.append(light)
 	speaker = AudioStreamPlayer3D.new()
 	room.add_child(speaker)
 	speaker.position = QA_SPEAKER+Vector3.UP*1.25 if party_v5 else Vector3(3,1.25,-3.2)
