@@ -218,6 +218,23 @@ func tick(delta: float) -> void:
 		var next := camera.position+(move.normalized().rotated(Vector3.UP,yaw))*delta*speed
 		camera.position = next.clamp(Vector3(-6.35,.25,-5.70),Vector3(3.15,2.70,3.45))
 
+# Viewport pointer input must reach the scene even if an unrelated HUD
+# Control consumes unhandled events. Leave the inspector and popups alone.
+func handle_scene_pointer(event: InputEvent) -> bool:
+	if not active: return false
+	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible: return false
+	if event is InputEventMouseMotion and dragging:
+		handle(event)
+		return true
+	if not event is InputEventMouseButton: return false
+	if event.button_index==MOUSE_BUTTON_RIGHT and not event.pressed and dragging:
+		handle(event)
+		return true
+	if panel.get_global_rect().has_point(event.position): return false
+	if event.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]: return false
+	handle(event)
+	return true
+
 func handle(event: InputEvent) -> void:
 	if not active: return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -272,20 +289,33 @@ func _pick(point: Vector2) -> void:
 	var direction := camera.project_ray_normal(point)
 	var best := INF
 	var chosen := ""
+	var near_light := ""
+	var near_pixels := 32.0
 	for id in nodes:
 		var node: Node3D = nodes[id]
 		if not is_instance_valid(node) or not node.visible: continue
 		var bounds: AABB = host._qa_mesh_bounds(node,node.global_transform)
 		if not bounds.has_volume(): continue
-		var hit: Variant = bounds.intersects_ray(start,direction)
+		# Tiny ceiling fixtures need a forgiving click target.
+		var target := bounds.grow(.10) if _is_light(id) else bounds
+		var hit: Variant = target.intersects_ray(start,direction)
 		if hit is Vector3:
 			var distance := start.distance_to(hit)
 			if distance<best:
 				best = distance
 				chosen = id
+		if _is_light(id) and not camera.is_position_behind(bounds.get_center()):
+			var pixels := camera.unproject_position(bounds.get_center()).distance_to(point)
+			if pixels<near_pixels:
+				near_pixels = pixels
+				near_light = id
+	if chosen.is_empty(): chosen = near_light
 	if not chosen.is_empty():
 		selected = chosen
 		_refresh_list()
+		_note("Seleccionado: "+String(records[selected].asset)+(" · ajusta la intensidad." if _is_light(selected) else " · ajusta su transformación."))
+	else:
+		_note("No se encontró un objeto editable aquí. Prueba la lista de objetos del panel.")
 
 func _refresh_list() -> void:
 	choices.clear()
