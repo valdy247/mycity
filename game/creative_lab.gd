@@ -20,6 +20,7 @@ func _ready() -> void:
 	add_child(room)
 	room.position = ROOM
 	_build_lab()
+	_add_reception_poster()
 	_make_lab_player()
 	var hud := CanvasLayer.new()
 	add_child(hud)
@@ -82,6 +83,33 @@ func _build_lab() -> void:
 	_box(room,Vector3(0,2.14,-1.1),Vector3(1.24,.045,.19),Color("#77786f"))
 	_qa_ceiling_lamp(Vector3(0,2.76,1.32),"Luz recibidor",1.3,5.0)
 	_qa_ceiling_lamp(Vector3(0,2.76,-3.52),"Luz compartimento",1.3,5.0)
+
+func _add_reception_poster() -> void:
+	# Local texture, no GLB, no additional light or physics body.
+	var path := "res://characters/local/fiesta/cartel_4ta.png"
+	if not FileAccess.file_exists(path): return
+	var image := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if image==null or image.is_empty():
+		push_warning("MyCity: no se pudo leer el cartel de la 4ta.")
+		return
+	image.resize(1024,576,Image.INTERPOLATE_LANCZOS)
+	image.generate_mipmaps()
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.roughness = .95
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.10,1.18125)
+	var poster := MeshInstance3D.new()
+	poster.mesh = quad
+	poster.material_override = material
+	poster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	room.add_child(poster)
+	# East wall interior surface is x=3.32; desk faces the -X aisle.
+	poster.position = Vector3(3.308,1.98,1.10)
+	poster.rotation.y = -PI*.5
+	poster.set_meta("creative_asset","Cartel 4ta")
+	poster.set_meta("creative_texture","cartel_4ta.png")
 
 func _make_lab_player() -> void:
 	player = CharacterBody3D.new()
