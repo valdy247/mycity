@@ -748,6 +748,9 @@ func _setup_visual_environment() -> void:
 # Rooms at y=110 have their own lights and must not inherit the outdoor night.
 func _update_player_draw_distance() -> void:
 	if not is_instance_valid(play_camera): return
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
+		play_camera.far = 32.0
+		return
 	if free_flight:
 		play_camera.far = maxf(1400.0,absf(player.global_position.y)+1400.0)
 		return
@@ -983,6 +986,15 @@ func _finish_home_exit_loading() -> void:
 	print("MyCity: transición exterior (ms)=",Time.get_ticks_msec()-started)
 
 func _process(delta: float) -> void:
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5:
+		if daniel_mission.inside:
+			business.toast_time = maxf(0.0,business.toast_time-delta)
+			business._refresh_notice()
+			fps_time += delta
+			if fps_time>=.5:
+				fps_time = 0.0
+				_update_visual_lighting()
+		return
 	if is_instance_valid(business): business.ledger.tick_autosave(delta)
 	if adaptation_mode and not deferred_vehicles_done and not ambient_city_suspended():
 		_tick_deferred_vehicles(delta)
@@ -1407,6 +1419,25 @@ func _home_return_input(event: InputEvent) -> bool:
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
+		if daniel_mission.play.active():
+			daniel_mission.play.handle(event)
+			return
+		if business.modal_open():
+			if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE: business.close()
+			return
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode==KEY_V:
+				first_person = not first_person
+				_apply_camera_mode()
+			elif event.keycode==KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		elif event is InputEventMouseMotion and gameplay_input():
+			yaw -= event.relative.x*.003
+			pitch = clampf(pitch-event.relative.y*.003,-1.25,.35)
+			pivot.rotation = Vector3(pitch,yaw,0)
+		return
 	if free_flight: return
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked(): return
 	if is_instance_valid(park_leisure) and park_leisure.active():
@@ -2048,6 +2079,13 @@ func _drive(delta: float, movement: Vector2) -> void:
 func _update_hud() -> void:
 	if status == null:
 		return
+	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
+		status.visible = not daniel_mission.play.active()
+		status.text = "CASA DE DANIEL · PRUEBA V2\nWASD · V cámara · R recuperar\n"+daniel_mission.action_text()
+		performance_label.hide()
+		gps_label.hide()
+		if is_instance_valid(business.mission_panel): business.mission_panel.hide()
+		return
 	if free_flight:
 		status.text = "VUELO LIBRE | Altura %.1f m\nWASD: mover · Mouse: mirar · Espacio: subir · Ctrl: bajar\nShift: turbo · F: aterrizar · R: volver al origen\nClic izq: reporte · F7: activar/desactivar" % player.global_position.y
 		if building_report_timer>0.0: status.text += "\n"+building_report_notice
@@ -2382,6 +2420,7 @@ func _hold_story_input() -> bool:
 
 func _tick_party_qa_player(delta: float) -> void:
 	if daniel_mission.play.active() or business.modal_open() or (is_instance_valid(game_menu) and game_menu.menu_open):
+		_update_hud()
 		player.velocity = Vector3.ZERO
 		if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,0.0,true)
 		return
