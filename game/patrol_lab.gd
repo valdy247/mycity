@@ -2,6 +2,8 @@ extends Node3D
 # Isolated asset/driving test: no city, mission or save-game loading.
 const MODEL := "res://characters/local/fiesta/Patrulla_PNR_666.glb"
 const WHEEL_RADIUS := .3075
+var wheel_radius := WHEEL_RADIUS
+var wheelbase := 2.4
 var car: Node3D
 var wheels: Array[Node3D] = []
 var front_wheels: Array[Node3D] = []
@@ -56,6 +58,9 @@ func _ready() -> void:
 		hud.text = "Modelo no válido"
 		return
 	add_child(car)
+	if car.find_child("VAZ_Rig",true,false)!=null:
+		wheel_radius = .298
+		wheelbase = 2.5215
 	door_left = car.find_child("Door_FL",true,false) as Node3D
 	door_right = car.find_child("Door_FR",true,false) as Node3D
 	door_rear_left = car.find_child("Door_RL",true,false) as Node3D
@@ -137,13 +142,13 @@ func _physics_process(delta: float) -> void:
 	var steer_target := (1.0 if left else 0.0)-(1.0 if right else 0.0)
 	steer = move_toward(steer,steer_target*.48,delta*2.5)
 	if absf(speed)>.01:
-		car.rotate_y(speed*tan(steer)/2.4*delta)
+		car.rotate_y(speed*tan(steer)/wheelbase*delta)
 		var before := car.position
 		car.position += -car.transform.basis.z*speed*delta
 		car.position.x = clampf(car.position.x,-70.0,70.0)
 		car.position.z = clampf(car.position.z,-70.0,70.0)
 		var distance := car.position.distance_to(before)
-		spin = fposmod(spin-distance*signf(speed)/WHEEL_RADIUS,TAU)
+		spin = fposmod(spin-distance*signf(speed)/wheel_radius,TAU)
 	for wheel in wheels:
 		wheel.rotation = Vector3(spin,steer if wheel in front_wheels else 0.0,0)
 	if Input.is_physical_key_pressed(KEY_Q): orbit += delta*1.2
