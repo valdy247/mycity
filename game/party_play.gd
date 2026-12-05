@@ -425,7 +425,8 @@ func _qa_rack_tile_position(who: int,index: int,count: int) -> Vector3:
 func _qa_rack_tile(who: int,index: int,count: int,value: Array) -> Node3D:
 	var p := _qa_rack_tile_position(who,index,count)
 	if who==0 and index==selected and mode=="domino": p.y += .025
-	var node := _make_tile(table_root,p,int(value[0]),int(value[1]),PI*.5+_qa_rack_rotation(who),who==0)
+	# Every rack has real ivory dominoes; the pips face its owner.
+	var node := _make_tile(table_root,p,int(value[0]),int(value[1]),PI*.5+_qa_rack_rotation(who),true)
 	node.rotate_object_local(Vector3.RIGHT,1.15)
 	return node
 
