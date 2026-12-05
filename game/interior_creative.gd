@@ -730,6 +730,8 @@ func _apply_light(id: String,energy: float) -> void:
 	lamp.light_energy = clampf(energy,0.0,4.0)
 	var mat := node.get_meta("creative_light_material",null) as StandardMaterial3D
 	if mat!=null: mat.emission_energy_multiplier = lamp.light_energy*.45
+	for surface in node.get_meta("creative_light_shaders",[]):
+		if surface is ShaderMaterial: surface.set_shader_parameter("bulb_energy",lamp.light_energy)
 	records[id].kind = "light"
 	records[id].energy = lamp.light_energy
 
