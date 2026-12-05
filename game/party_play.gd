@@ -340,8 +340,10 @@ func _chain_fits(candidate: Dictionary,placed: Array) -> bool:
 
 func _chain_directions(previous: Dictionary) -> Array[Vector2]:
 	var d: Vector2 = previous.d
-	var p: Vector2 = previous.p
-	var turn := Vector2.DOWN if d.x!=0 else (Vector2.LEFT if p.x>0 else Vector2.RIGHT)
+	# Apply the same relative quarter-turn to each OUTWARD heading.
+	# The left endpoint is reversed by _grow_qa_chain, so the two arms
+	# bend toward opposite sides of the table instead of both going DOWN.
+	var turn := Vector2(-d.y,d.x)
 	return [d,turn,-turn]
 
 func _grow_qa_chain(chain: Array,at_left: bool) -> bool:
