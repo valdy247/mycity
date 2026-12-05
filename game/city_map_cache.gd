@@ -2,6 +2,7 @@ extends RefCounted
 # Persistent CPU-only map preparation. Never stores saves, nodes, resources,
 # traffic state or user edits. The original OSM remains authoritative.
 const MapData = preload("res://pilar_map.gd")
+const Derived = preload("res://city_derived_cache.gd")
 const Streets = preload("res://street_geometry.gd")
 const Surfaces = preload("res://city_street_mesh_data.gd")
 const VERSION := 1
@@ -60,6 +61,7 @@ static func _digest(bytes: PackedByteArray) -> String:
 	return hash.finish().hex_encode()
 
 static func _write(key: String,geo: MapData,streets: Streets,market: Dictionary,surfaces: Dictionary,path: String = CACHE) -> void:
+	path = Derived.qa_cache_path(path)
 	var snapshot := {
 		"points":geo.points,"roads":geo.roads,"graph":geo.graph,"names":geo.names,
 		"signals":geo.signal_nodes,"building_count":geo.building_count,"footprints":geo.footprints,
@@ -84,6 +86,7 @@ static func _write(key: String,geo: MapData,streets: Streets,market: Dictionary,
 		DirAccess.remove_absolute(temp)
 
 static func _read(key: String,path: String = CACHE) -> Dictionary:
+	path = Derived.qa_cache_path(path)
 	if not FileAccess.file_exists(path): return {}
 	var file := FileAccess.open(path,FileAccess.READ)
 	if file==null: return {}
