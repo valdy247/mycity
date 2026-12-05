@@ -89,6 +89,7 @@ func _make_ui() -> void:
 	_button(bar,"Importar GLB",_open_import)
 	_button(bar,"Guardar",_save)
 	_button(bar,"Salir F2",close)
+	_button(col,"Exportar ZIP para optimización",_export)
 	choices = OptionButton.new()
 	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(choices)
@@ -201,6 +202,8 @@ func handle(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index==MOUSE_BUTTON_RIGHT: dragging = event.pressed
 		elif event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+			var focused := get_viewport().gui_get_focus_owner()
+			if focused!=null: focused.release_focus()
 			if place_pending: _place_at(event.position)
 			else: _pick(event.position)
 	if event is InputEventMouseMotion and dragging:
@@ -418,16 +421,54 @@ func _delete() -> void:
 	_refresh_list()
 	_note("Objeto eliminado de esta escena. Guarda para conservar el cambio.")
 
-func _save() -> void:
+func _save() -> bool:
 	var data := {"version":1,"scene":"daniel","wall":paint.color.to_html(false),"objects":records}
 	var file := FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
 	if file==null:
 		_note("No se pudo guardar el layout.")
-		return
+		return false
 	file.store_string(JSON.stringify(data,"  "))
 	file.close()
 	var result := DirAccess.rename_absolute(ProjectSettings.globalize_path(SAVE+".tmp"),ProjectSettings.globalize_path(SAVE))
 	_note("Escena guardada en creative_layout.json" if result==OK else "No se pudo publicar el layout; los cambios siguen abiertos.")
+	return result==OK
+
+func _zip_add(zip: ZIPPacker,source: String,relative: String) -> bool:
+	if not FileAccess.file_exists(source): return false
+	var bytes := FileAccess.get_file_as_bytes(source)
+	if bytes.is_empty() or zip.start_file(relative)!=OK: return false
+	var result := zip.write_file(bytes)
+	var closed := zip.close_file()
+	return result==OK and closed==OK
+
+func _export() -> void:
+	if not _save(): return
+	var folder := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if folder.is_empty(): folder = ProjectSettings.globalize_path(DIR)
+	var path := folder.path_join("MyCity_Daniel_"+str(int(Time.get_unix_time_from_system()))+".zip")
+	var zip := ZIPPacker.new()
+	if zip.open(path)!=OK:
+		_note("No se pudo crear el ZIP.")
+		return
+	var ok := _zip_add(zip,SAVE,"characters/local/fiesta/creative_layout.json")
+	var seen: Dictionary = {}
+	var omitted := 0
+	for id in records:
+		var row: Dictionary = records[id]
+		var base := bool(row.get("base",false))
+		if not base and bool(row.get("deleted",false)): continue
+		var asset := String(row.get("asset",""))
+		if asset.is_empty() or asset!=asset.get_file(): continue
+		var relative := "characters/local/fiesta/"+(asset+".glb" if base else "creative_assets/"+asset)
+		if seen.has(relative): continue
+		seen[relative] = true
+		if not _zip_add(zip,"res://"+relative,relative): omitted += 1
+	var result := zip.close()
+	if not ok or result!=OK:
+		_note("No se pudo finalizar el ZIP correctamente.")
+		return
+	_note("ZIP exportado: "+path.get_file()+(" · faltan "+str(omitted)+" modelos" if omitted>0 else ""))
+	OS.shell_open(folder)
 
 func _load() -> void:
 	if not FileAccess.file_exists(SAVE): return
