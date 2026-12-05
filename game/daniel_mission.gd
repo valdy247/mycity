@@ -421,11 +421,12 @@ func interact() -> bool:
 	elif party_v5: _social_menu()
 	return true
 
-func _solid(p: Vector3,size: Vector3,color: Color) -> void:
+func _solid(p: Vector3,size: Vector3,color: Color,finish: Material = null) -> void:
 	var body := StaticBody3D.new()
 	room.add_child(body)
 	body.position = p
-	business._box(body,Vector3.ZERO,size,color)
+	var surface: MeshInstance3D = business._box(body,Vector3.ZERO,size,color)
+	if finish!=null: surface.material_override = finish
 	var collision := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -582,38 +583,125 @@ func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> void:
 	body.add_child(collision)
 
 # Compact neighborhood home: real partitions, walkable doorways and furnished rooms.
+# Shared procedural finishes: subtle plaster variation and worn ceramic tiles.
+func _qa_house_finish(tint: Color,tiles: bool) -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+uniform vec4 base_tint : source_color;
+uniform bool tiled = false;
+varying vec3 world_pos;
+float hash2(vec2 p) {
+	return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
+}
+float noise2(vec2 p) {
+	vec2 i=floor(p), f=fract(p);
+	f=f*f*(3.0-2.0*f);
+	return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+vec2(1,1)),f.x),f.y);
+}
+void vertex() { world_pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; }
+void fragment() {
+	vec2 uv=vec2(world_pos.x+world_pos.z,world_pos.y);
+	if (tiled) { uv=world_pos.xz; }
+	float cloud=noise2(uv*3.8);
+	float grain=noise2(uv*48.0);
+	vec3 paint=base_tint.rgb*(0.84+0.22*cloud+0.12*grain);
+	if (tiled) {
+		vec2 cell=uv/.42;
+		vec2 edge=min(fract(cell),1.0-fract(cell));
+		float joint=smoothstep(.003,.018,min(edge.x,edge.y));
+		paint*=0.87+0.23*hash2(floor(cell));
+		paint=mix(vec3(.23,.19,.15),paint,joint);
+		paint+=vec3(.045)*smoothstep(.78,.96,noise2(uv*95.0));
+		ROUGHNESS=.53+grain*.16;
+	} else {
+		float wear=smoothstep(.83,.96,noise2(uv*5.0)*.72+noise2(uv*13.0)*.28);
+		float near_floor=1.0-smoothstep(.10,.95,world_pos.y-140.0);
+		paint=mix(paint,vec3(.40,.35,.28),wear*(.35+near_floor*.45));
+		paint*=1.0-near_floor*.10;
+		ROUGHNESS=.88;
+	}
+	ALBEDO=paint;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("base_tint",tint)
+	mat.set_shader_parameter("tiled",tiles)
+	return mat
+
+# Recessed timber shutters; a dark backing represents the exterior at night.
+func _qa_wood_window() -> void:
+	var wood := Color("#805633")
+	var dark_wood := Color("#503a29")
+	var x := 3.32
+	var y := 1.82
+	var z := .55
+	business._box(room,Vector3(x+.035,y,z),Vector3(.035,1.34,1.50),Color("#263238"))
+	for edge in [-.72,.72]:
+		business._box(room,Vector3(x-.045,y,z+edge),Vector3(.12,1.36,.085),dark_wood)
+	for edge in [-.65,.65]:
+		business._box(room,Vector3(x-.045,y+edge,z),Vector3(.12,.085,1.52),wood)
+	business._box(room,Vector3(x-.10,y-.68,z),Vector3(.23,.055,1.60),wood)
+	for side in [-1.0,1.0]:
+		var panel := Node3D.new()
+		room.add_child(panel)
+		panel.position = Vector3(x-.095,y,z+side*.67)
+		panel.rotation.y = side*.53
+		business._box(panel,Vector3(0,0,side*.24),Vector3(.055,1.21,.48),wood)
+		for rail in [-.56,0.0,.56]:
+			business._box(panel,Vector3(-.035,rail,side*.24),Vector3(.025,.065,.46),dark_wood)
+		for slat in range(5):
+			business._box(panel,Vector3(-.032,0,side*(.055+float(slat)*.093)),Vector3(.018,1.10,.012),dark_wood)
+	for bar in [-.30,0.0,.30]:
+		business._box(room,Vector3(x-.012,y,z+bar),Vector3(.022,1.19,.022),dark_wood)
+
 func _qa_house_shell() -> void:
-	var plaster := Color("#b6aa95")
-	var trim := Color("#665042")
-	var floor_color := Color("#8b8072")
-	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color)
+	var plaster := Color("#83a9b6")
+	var trim := Color("#674329")
+	var floor_color := Color("#a57d58")
+	var wall_finish := _qa_house_finish(plaster,false)
+	var floor_finish := _qa_house_finish(floor_color,true)
+	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color,floor_finish)
 	# Door from the kitchen into Daniel's separate bedroom.
 	for section in [Vector2(-6.0,-4.65),Vector2(-3.45,3.8)]:
-		_solid(Vector3(-3.4,1.43,(section.x+section.y)*.5),Vector3(.16,2.86,section.y-section.x),plaster)
-	_solid(Vector3(-3.4,2.50,-4.05),Vector3(.16,.72,1.20),plaster)
+		_solid(Vector3(-3.4,1.43,(section.x+section.y)*.5),Vector3(.16,2.86,section.y-section.x),plaster,wall_finish)
+	_solid(Vector3(-3.4,2.50,-4.05),Vector3(.16,.72,1.20),plaster,wall_finish)
 	for edge in [-4.65,-3.45]:
 		business._box(room,Vector3(-3.4,1.05,edge),Vector3(.21,2.10,.045),trim)
 	business._box(room,Vector3(-3.4,2.10,-4.05),Vector3(.21,.06,1.20),trim)
-	_solid(Vector3(-5.0,-.10,-4.45),Vector3(3.2,.20,3.10),floor_color)
-	_solid(Vector3(-6.60,1.43,-4.45),Vector3(.16,2.86,3.10),plaster)
+	_solid(Vector3(-5.0,-.10,-4.45),Vector3(3.2,.20,3.10),floor_color,floor_finish)
+	_solid(Vector3(-6.60,1.43,-4.45),Vector3(.16,2.86,3.10),plaster,wall_finish)
 	for z in [-5.92,-2.98]:
-		_solid(Vector3(-5.0,1.43,z),Vector3(3.2,2.86,.16),plaster)
+		_solid(Vector3(-5.0,1.43,z),Vector3(3.2,2.86,.16),plaster,wall_finish)
 	_solid(Vector3(-5.0,2.88,-4.45),Vector3(3.2,.14,3.10),Color("#c5bba9"))
-	_solid(Vector3(3.4,1.43,-1.1),Vector3(.16,2.86,9.8),plaster)
-	_solid(Vector3(0,1.43,-5.92),Vector3(6.8,2.86,.16),plaster)
-	_solid(Vector3(0,1.43,3.72),Vector3(6.8,2.86,.16),plaster)
+	for section in [Vector2(-6.0,-.20),Vector2(1.30,3.8)]:
+		_solid(Vector3(3.4,1.43,(section.x+section.y)*.5),Vector3(.16,2.86,section.y-section.x),plaster,wall_finish)
+	_solid(Vector3(3.4,.575,.55),Vector3(.16,1.15,1.50),plaster,wall_finish)
+	_solid(Vector3(3.4,2.675,.55),Vector3(.16,.37,1.50),plaster,wall_finish)
+	_qa_collision(Vector3(3.4,1.82,.55),Vector3(.16,1.34,1.50))
+	_qa_wood_window()
+	_solid(Vector3(0,1.43,-5.92),Vector3(6.8,2.86,.16),plaster,wall_finish)
+	_solid(Vector3(0,1.43,3.72),Vector3(6.8,2.86,.16),plaster,wall_finish)
 	_solid(Vector3(0,2.88,-1.1),Vector3(6.8,.14,9.8),Color("#c5bba9"))
 	business._box(room,QA_DOOR+Vector3(0,0,-.11),Vector3(1.05,2.10,.08),Color("#77584c"))
+	for x in [-.26,.26]:
+		for y in [-.55,.48]:
+			business._box(room,QA_DOOR+Vector3(x,y,-.157),Vector3(.43,.88,.018),Color("#68452e"))
+			business._box(room,QA_DOOR+Vector3(x,y,-.171),Vector3(.36,.80,.015),Color("#8c603b"))
+	for x in [-.56,.56]:
+		business._box(room,QA_DOOR+Vector3(x,0,-.16),Vector3(.075,2.17,.12),trim)
+	business._box(room,QA_DOOR+Vector3(0,1.10,-.16),Vector3(1.18,.075,.12),trim)
 	business._box(room,QA_DOOR+Vector3(.37,-.05,-.17),Vector3(.06,.05,.07),Color("#c7a16d"))
 	# Back partition: kitchen opening x=-1.85..-.65; bathroom opening x=1.1..2.1.
 	for section in [Vector2(-3.32,-1.85),Vector2(-.65,1.10),Vector2(2.10,3.32)]:
-		_solid(Vector3((section.x+section.y)*.5,1.43,-2.90),Vector3(section.y-section.x,2.86,.12),plaster)
+		_solid(Vector3((section.x+section.y)*.5,1.43,-2.90),Vector3(section.y-section.x,2.86,.12),plaster,wall_finish)
 	for doorway in [Vector2(-1.25,1.20),Vector2(1.60,1.0)]:
-		_solid(Vector3(doorway.x,2.50,-2.90),Vector3(doorway.y,.72,.12),plaster)
+		_solid(Vector3(doorway.x,2.50,-2.90),Vector3(doorway.y,.72,.12),plaster,wall_finish)
 		for edge in [-1.0,1.0]:
 			business._box(room,Vector3(doorway.x+edge*doorway.y*.5,1.05,-2.90),Vector3(.045,2.10,.17),trim)
 		business._box(room,Vector3(doorway.x,2.10,-2.90),Vector3(doorway.y,.06,.17),trim)
-	_solid(Vector3(.55,1.43,-4.45),Vector3(.12,2.86,3.0),plaster)
+	_solid(Vector3(.55,1.43,-4.45),Vector3(.12,2.86,3.0),plaster,wall_finish)
 	# Open bathroom door leaf sits against the interior side, outside the walking opening.
 	business._box(room,Vector3(2.10,1.04,-3.36),Vector3(.055,2.08,.86),trim)
 	_qa_collision(Vector3(2.10,1.04,-3.36),Vector3(.055,2.08,.86))
@@ -914,9 +1002,9 @@ func _enter() -> void:
 		var light := OmniLight3D.new()
 		room.add_child(light)
 		light.position = Vector3(-2.1+float(i)*2.1,2.55,.15) if party_v5 else Vector3(-3+float(i)*3,2.8,-.5)
-		light.light_color = [Color("#ffc69d"),Color("#c29dff"),Color("#9fcbff")][i]
+		light.light_color = [Color("#ffe6c5"),Color("#fff1dc"),Color("#e6edff")][i]
 		light.omni_range = 5.8 if party_v5 else 7.5
-		light.light_energy = [.68,.42,.62][i] if party_v5 else 1.1
+		light.light_energy = [.86,.65,.78][i] if party_v5 else 1.1
 		light.shadow_enabled = false
 		party_lights.append(light)
 	if party_v5:
