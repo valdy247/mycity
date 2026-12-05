@@ -1619,6 +1619,15 @@ func _conversation(topic: int) -> void:
 	business._button("Seguir compartiendo",business.close)
 
 # The downloaded glass is a visual prop only, shared by table and sip animation.
+# A neutral translucent glass material works even when the downloaded GLB
+# contains black baked textures or unsuitable metallic/roughness settings.
+func _qa_glass_materials(node: Node,material: StandardMaterial3D) -> void:
+	if node is MeshInstance3D:
+		var mesh_node := node as MeshInstance3D
+		mesh_node.material_override = material
+		mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child in node.get_children(): _qa_glass_materials(child,material)
+
 func _qa_glass(parent: Node3D,p: Vector3) -> bool:
 	var path := QA_FURNITURE_DIR+"vaso_daniel.glb"
 	if not FileAccess.file_exists(path): return false
@@ -1635,6 +1644,16 @@ func _qa_glass(parent: Node3D,p: Vector3) -> bool:
 	parent.add_child(fit)
 	fit.add_child(obj)
 	_qa_disable_import_collisions(obj)
+	var glass_material := StandardMaterial3D.new()
+	glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_material.albedo_color = Color(.82,.91,.94,.58)
+	glass_material.metallic = 0.0
+	glass_material.roughness = .22
+	glass_material.metallic_specular = .75
+	glass_material.emission_enabled = true
+	glass_material.emission = Color(.40,.49,.52)
+	glass_material.emission_energy_multiplier = .14
+	_qa_glass_materials(obj,glass_material)
 	var factor := minf(.085/bounds.size.x,minf(.12/bounds.size.y,.085/bounds.size.z))
 	fit.scale = Vector3.ONE*factor
 	var bottom := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
