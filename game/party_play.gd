@@ -35,6 +35,12 @@ var status: Label
 var controls: HBoxContainer
 var hand_hud: DominoHandHUD
 var hand_blur: ColorRect
+var table_ends: DominoHandHUD
+var play_button: Button
+var pass_button: Button
+var choose_left: Button
+var choose_right: Button
+var choosing_end := false
 var return_at := Vector3.ZERO
 var prior_first := true
 var prior_yaw := 0.0
@@ -52,6 +58,14 @@ var feedback_time := 0.0
 class DominoHandHUD extends Control:
 	var tiles: Array = []
 	var selected_index := -1
+	var endpoint_mode := false
+	var glow_halves: Array = []
+
+	func update_ends(values: Array, highlights: Array) -> void:
+		if tiles==values and glow_halves==highlights: return
+		tiles = values.duplicate(true)
+		glow_halves = highlights.duplicate()
+		queue_redraw()
 
 	func update_hand(hand: Array, index: int) -> void:
 		if tiles == hand and selected_index == index: return
@@ -60,6 +74,10 @@ class DominoHandHUD extends Control:
 		queue_redraw()
 
 	func _tile_rect(index: int) -> Rect2:
+		if endpoint_mode:
+			var w := 34.0
+			var row := float(tiles.size())*(w+16.0)-16.0
+			return Rect2(Vector2((size.x-row)*.5+float(index)*(w+16.0),3),Vector2(w,64))
 		var tile_width := minf(66.0, maxf(1.0, (size.x-40.0)/float(maxi(tiles.size(),1))-9.0))
 		var tile_height := tile_width*1.88
 		var row_width := float(tiles.size())*(tile_width+9.0)-9.0
@@ -91,6 +109,14 @@ class DominoHandHUD extends Control:
 			draw_style_box(body,rect)
 			var midpoint := rect.get_center()
 			draw_line(Vector2(rect.position.x+6,midpoint.y),Vector2(rect.end.x-6,midpoint.y),Color("#51483c"),2.0,true)
+			if endpoint_mode and i<glow_halves.size():
+				var mask := int(glow_halves[i])
+				for side in range(2):
+					if (mask & (1<<side))==0: continue
+					var half := Rect2(rect.position+Vector2(0,rect.size.y*.5*side),Vector2(rect.size.x,rect.size.y*.5))
+					for glow in range(3,0,-1):
+						draw_rect(half.grow(float(glow)),Color(1.0,.76,.29,.09),false,2.0)
+					draw_rect(half.grow(-1.0),Color("#ffd36a"),false,2.0)
 			for side in range(2):
 				var center := Vector2(midpoint.x,rect.position.y+rect.size.y*(.25 if side==0 else .75))
 				var value := clampi(int(tiles[i][side]),0,9)
@@ -129,12 +155,90 @@ void fragment() {
 	hand_hud.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	hand_hud.offset_top = -182.0
 	hand_hud.offset_bottom = 0.0
+	hand_hud.offset_right = -232.0
 	hand_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hand_hud.resized.connect(hand_hud.queue_redraw)
+	var actions := VBoxContainer.new()
+	overlay.add_child(actions)
+	actions.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	actions.offset_left = -214
+	actions.offset_right = -18
+	actions.offset_top = -150
+	actions.offset_bottom = -16
+	actions.add_theme_constant_override("separation",6)
+	play_button = _qa_action_button(actions,"Jugar",_request_play)
+	choose_left = _qa_action_button(actions,"",_choose_end.bind(true))
+	choose_right = _qa_action_button(actions,"",_choose_end.bind(false))
+	pass_button = _qa_action_button(actions,"Paso",_pass)
+	choose_left.hide()
+	choose_right.hide()
+
+func _qa_action_button(parent: Control,label_value: String,callback: Callable) -> Button:
+	var button := Button.new()
+	button.text = label_value
+	button.custom_minimum_size.y = 38
+	parent.add_child(button)
+	button.pressed.connect(callback)
+	return button
+
+func _request_play() -> void:
+	if mode!="domino": return
+	var g: Dictionary = party.state.domino
+	var hand: Array = g.hands[0]
+	if bool(g.done) or int(g.turn)!=0 or place_lock>0.0 or hand.is_empty(): return
+	var tile: Array = hand[selected]
+	var left := Domino.legal(g,tile,true)
+	var right := Domino.legal(g,tile,false)
+	if left and right and not g.get("chain",[]).is_empty():
+		choosing_end = true
+	elif left or right:
+		_place(left)
+	else:
+		feedback = "Esta ficha no encaja."
+		feedback_time = 2.0
+	_refresh()
+
+func _choose_end(left: bool) -> void:
+	if not choosing_end: return
+	choosing_end = false
+	_place(left)
+	_refresh()
+
+func _qa_refresh_actions(g: Dictionary,hand: Array) -> void:
+	if not is_instance_valid(play_button): return
+	var can_act := not bool(g.done) and int(g.turn)==0 and place_lock<=0.0
+	var can_left := false
+	var can_right := false
+	if not hand.is_empty():
+		can_left = Domino.legal(g,hand[selected],true)
+		can_right = Domino.legal(g,hand[selected],false)
+	if not can_act or not (can_left and can_right): choosing_end = false
+	play_button.visible = not choosing_end
+	play_button.disabled = not can_act or not (can_left or can_right)
+	choose_left.visible = choosing_end
+	choose_right.visible = choosing_end
+	choose_left.text = "Jugar por el %d" % int(g.left)
+	choose_right.text = "Jugar por el %d" % int(g.right)
+	if int(g.left)==int(g.right):
+		choose_left.text += " · A"
+		choose_right.text += " · B"
+	var any_legal := false
+	for value in hand:
+		if Domino.legal(g,value,true) or Domino.legal(g,value,false):
+			any_legal = true
+			break
+	pass_button.disabled = not can_act or any_legal
+	if is_instance_valid(table_ends):
+		var chain: Array = g.get("chain",[])
+		var left_glow := 1 if can_act and can_left else 0
+		var right_glow := 2 if can_act and can_right else 0
+		if chain.is_empty(): table_ends.update_ends([],[])
+		elif chain.size()==1: table_ends.update_ends([chain.front()],[left_glow|right_glow])
+		else: table_ends.update_ends([chain.front(),chain.back()],[left_glow,right_glow])
 
 func _update_hand_hud(hand: Array) -> void:
 	if not is_instance_valid(hand_hud): return
-	var show_hand := mode=="domino" and not qa_overhead and not hand.is_empty()
+	var show_hand := mode=="domino" and not hand.is_empty()
 	hand_hud.visible = show_hand
 	hand_blur.visible = show_hand
 	if show_hand: hand_hud.update_hand(hand,selected)
@@ -147,7 +251,7 @@ func active() -> bool:
 	return not mode.is_empty()
 
 func hint() -> String:
-	return ("Dominó · ←/→ ficha · Q/E colocar · P paso · C cámara · Esc levantar" if party.party_v5 else "Dominó · ←/→ elegir · Q izquierda · E derecha · P paso · Esc levantar") if mode=="domino" else "Baile · Espacio al ritmo · E terminar"
+	return ("Dominó · ←/→ ficha · E jugar · P paso · C cámara · Esc levantar" if party.party_v5 else "Dominó · ←/→ elegir · Q izquierda · E derecha · P paso · Esc levantar") if mode=="domino" else "Baile · Espacio al ritmo · E terminar"
 
 func register_opponent(person: Node3D) -> void:
 	opponent_nodes.append(person)
@@ -402,16 +506,35 @@ func _begin(kind: String) -> void:
 	panel.offset_bottom = -12
 	if party.party_v5 and kind=="domino":
 		panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-		panel.offset_left = -315
-		panel.offset_right = 315
-		panel.offset_top = 12
-		panel.offset_bottom = 122
+		panel.offset_left = -170
+		panel.offset_right = 170
+		panel.offset_top = 10
+		panel.offset_bottom = 158
+		var skin := StyleBoxFlat.new()
+		skin.bg_color = Color(.08,.065,.05,.73)
+		skin.set_corner_radius_all(10)
+		skin.content_margin_left = 12
+		skin.content_margin_right = 12
+		skin.content_margin_top = 5
+		skin.content_margin_bottom = 5
+		panel.add_theme_stylebox_override("panel",skin)
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	status = Label.new()
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(status)
+	if party.party_v5 and kind=="domino":
+		var table_label := Label.new()
+		table_label.text = "En la mesa"
+		table_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(table_label)
+		table_ends = DominoHandHUD.new()
+		table_ends.endpoint_mode = true
+		table_ends.custom_minimum_size = Vector2(0,70)
+		table_ends.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(table_ends)
+		table_ends.resized.connect(table_ends.queue_redraw)
 	controls = HBoxContainer.new()
 	controls.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.add_child(controls)
@@ -459,14 +582,18 @@ func begin_domino() -> void:
 	result_announced = false
 	feedback = ""
 	feedback_time = 0.0
-	_button("←",_select.bind(-1))
-	_button("→",_select.bind(1))
-	_button("Izquierda",_place.bind(true))
-	_button("Derecha",_place.bind(false))
-	_button("Paso",_pass)
-	if party.party_v5: _button("Cámara",_toggle_qa_camera)
-	_button("Salir",end_session.bind(true))
-	if party.party_v5: _create_hand_hud()
+	choosing_end = false
+	if party.party_v5:
+		_button("Cámara",_toggle_qa_camera)
+		_button("Salir",end_session.bind(true))
+		_create_hand_hud()
+	else:
+		_button("←",_select.bind(-1))
+		_button("→",_select.bind(1))
+		_button("Izquierda",_place.bind(true))
+		_button("Derecha",_place.bind(false))
+		_button("Paso",_pass)
+		_button("Salir",end_session.bind(true))
 	rebuild_table()
 	party._save()
 	_refresh()
@@ -495,6 +622,7 @@ func _select(delta: int) -> void:
 	if mode!="domino": return
 	var hand: Array = party.state.domino.hands[0]
 	if hand.is_empty(): return
+	choosing_end = false
 	selected = posmod(selected+delta,hand.size())
 	_highlight_hand()
 	_refresh()
@@ -505,6 +633,7 @@ func _place(left: bool) -> void:
 	if bool(g.done) or int(g.turn)!=0 or place_lock>0.0: return
 	var origin := TABLE+Vector3(.66,.035,-.64+float(selected)*.14)
 	if party.party_v5 and selected<hand_nodes.size() and is_instance_valid(hand_nodes[selected]): origin = hand_nodes[selected].position
+	choosing_end = false
 	if Domino.play(g,selected,left):
 		turn_wait = .8
 		party._activity("domino")
@@ -520,6 +649,7 @@ func _pass() -> void:
 	if mode!="domino": return
 	var g: Dictionary = party.state.domino
 	if int(g.turn)!=0 or bool(g.done) or place_lock>0.0: return
+	choosing_end = false
 	if Domino.pass_turn(g):
 		turn_wait = .8
 		party._save()
@@ -610,6 +740,15 @@ func _refresh() -> void:
 	if mode=="domino":
 		var g: Dictionary = party.state.domino
 		var hand: Array = g.hands[0]
+		if party.party_v5:
+			var score: Dictionary = party.state.domino_match
+			var turn_text := "Fin de la mano" if bool(g.done) else ("Tu turno" if int(g.turn)==0 else "Turno del jugador "+str(int(g.turn)+1))
+			status.text = "%s · %d – %d / 100" % [turn_text,int(score.ours),int(score.theirs)]
+			if feedback_time>0.0: status.text += "\n"+feedback
+			elif bool(g.done): status.text += "\n"+String(g.log)
+			_update_hand_hud(hand)
+			_qa_refresh_actions(g,hand)
+			return
 		var chosen := "%d-%d" % hand[selected] if not hand.is_empty() else "—"
 		status.text = "%s · Ficha %s · Extremos %d / %d\n%s" % ["Fin de la mano" if bool(g.done) else ("Tu turno" if int(g.turn)==0 else "Turno del jugador "+str(int(g.turn)+1)),chosen,int(g.left),int(g.right),feedback if feedback_time>0 else String(g.log)]
 		var match_score: Dictionary = party.state.domino_match
@@ -635,8 +774,12 @@ func handle(event: InputEvent) -> bool:
 			match event.keycode:
 				KEY_LEFT: _select(-1)
 				KEY_RIGHT: _select(1)
-				KEY_Q: _place(true)
-				KEY_E: _place(false)
+				KEY_Q:
+					if party.party_v5: _request_play()
+					else: _place(true)
+				KEY_E:
+					if party.party_v5: _request_play()
+					else: _place(false)
 				KEY_P: _pass()
 				KEY_C: _toggle_qa_camera()
 		elif mode=="dance":
@@ -647,6 +790,7 @@ func handle(event: InputEvent) -> bool:
 		if is_instance_valid(hand_hud) and hand_hud.is_visible_in_tree():
 			var hud_index := hand_hud.tile_at(event.position)
 			if hud_index>=0:
+				choosing_end = false
 				selected = hud_index
 				_highlight_hand()
 				_refresh()
@@ -724,6 +868,12 @@ func end_session(reward: bool = true) -> void:
 	overlay = null
 	hand_hud = null
 	hand_blur = null
+	table_ends = null
+	play_button = null
+	pass_button = null
+	choose_left = null
+	choose_right = null
+	choosing_end = false
 	status = null
 	game.player.global_position = return_at
 	game.player.velocity = Vector3.ZERO
