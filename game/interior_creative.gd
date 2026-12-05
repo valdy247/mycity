@@ -318,6 +318,8 @@ func _set_tool(value: String) -> void:
 	_finish_keyboard_edit()
 	if transform_drag: _finish_transform()
 	tool_mode = value
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused!=null and not focused is LineEdit: focused.release_focus()
 	place_pending = false
 	for key in tool_buttons:
 		(tool_buttons[key] as Button).set_pressed_no_signal(key==value)
@@ -352,8 +354,8 @@ func _wall_style_changed(index: int) -> void:
 
 func _keyboard_transform(delta: float) -> void:
 	var direction := Vector2(
-		float(Input.is_physical_key_pressed(KEY_RIGHT))-float(Input.is_physical_key_pressed(KEY_LEFT)),
-		float(Input.is_physical_key_pressed(KEY_UP))-float(Input.is_physical_key_pressed(KEY_DOWN)))
+		(1.0 if Input.is_physical_key_pressed(KEY_RIGHT) else 0.0)-(1.0 if Input.is_physical_key_pressed(KEY_LEFT) else 0.0),
+		(1.0 if Input.is_physical_key_pressed(KEY_UP) else 0.0)-(1.0 if Input.is_physical_key_pressed(KEY_DOWN) else 0.0))
 	if direction==Vector2.ZERO or not nodes.has(selected) or tool_mode=="select" or transform_drag:
 		_finish_keyboard_edit()
 		return
@@ -530,6 +532,9 @@ func tick(delta: float) -> void:
 # Control consumes unhandled events. Leave the inspector and popups alone.
 func handle_scene_pointer(event: InputEvent) -> bool:
 	if not active: return false
+	if event is InputEventKey and event.keycode in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
+		if tool_mode!="select" and not (get_viewport().gui_get_focus_owner() is LineEdit) and not dialog.visible and not choices.get_popup().visible and not axis_select.get_popup().visible and not material_mode.get_popup().visible and not wall_style.get_popup().visible and not paint.get_popup().visible:
+			return true
 	if _handle_light_pointer(event): return true
 	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible or wall_style.get_popup().visible: return false
 	if event is InputEventMouseMotion and (dragging or transform_drag):
@@ -1022,7 +1027,7 @@ func _save() -> bool:
 	file.store_string(JSON.stringify(data,"  "))
 	file.close()
 	var result := DirAccess.rename_absolute(ProjectSettings.globalize_path(save_path+".tmp"),ProjectSettings.globalize_path(save_path))
-	_note("Escena guardada en creative_layout.json" if result==OK else "No se pudo publicar el layout; los cambios siguen abiertos.")
+	_note("Escena guardada en "+save_path.get_file()+"" if result==OK else "No se pudo publicar el layout; los cambios siguen abiertos.")
 	return result==OK
 
 func _zip_add(zip: ZIPPacker,source: String,relative: String) -> bool:
@@ -1066,7 +1071,7 @@ func _export() -> void:
 func _load() -> void:
 	if not FileAccess.file_exists(save_path): return
 	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path))
-	if not raw is Dictionary or int(raw.get("version",0))!=1: return
+	if not raw is Dictionary or int(raw.get("version",0))!=1 or String(raw.get("scene","daniel"))!=scene_key: return
 	if raw.get("wall") is String:
 		paint.color = Color.from_string(raw.wall,paint.color)
 		_paint(paint.color)
