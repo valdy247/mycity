@@ -599,6 +599,7 @@ func _qa_house_finish(tint: Color,tiles: bool) -> ShaderMaterial:
 shader_type spatial;
 uniform vec4 base_tint : source_color;
 uniform bool tiled = false;
+uniform int wall_style = 0;
 varying vec3 world_pos;
 float hash2(vec2 p) {
 	return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
@@ -628,6 +629,17 @@ void fragment() {
 		float near_floor=1.0-smoothstep(.10,.95,world_pos.y-140.0);
 		paint=mix(paint,vec3(.40,.35,.28),wear*(.35+near_floor*.45));
 		paint*=1.0-near_floor*.10;
+		if (wall_style==1) {
+			paint=base_tint.rgb*(.97+.04*grain);
+		} else if (wall_style>=2) {
+			vec2 unit=wall_style==2 ? vec2(.40,.20) : vec2(.23,.075);
+			vec2 cell=uv/unit;
+			cell.x+=.5*mod(floor(cell.y),2.0);
+			vec2 edge=min(fract(cell),1.0-fract(cell));
+			float seam=smoothstep(.025,.065,min(edge.x,edge.y));
+			paint=base_tint.rgb*(.77+.25*hash2(floor(cell))+.12*grain);
+			paint=mix(base_tint.rgb*.56,paint,seam);
+		}
 		ROUGHNESS=.88;
 	}
 	ALBEDO=paint;
