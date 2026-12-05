@@ -34,6 +34,8 @@ const CarlosMission = preload("res://carlos_mission.gd")
 var carlos_mission: CarlosMission
 const DanielMission = preload("res://daniel_mission.gd")
 const HumanoidVisual = preload("res://daniel_humanoid.gd")
+const MixamoVisual = preload("res://mixamo_player.gd")
+var mixamo_visual: MixamoVisual
 var daniel_mission: DanielMission
 const ParkLeisure = preload("res://park_leisure.gd")
 var park_leisure: ParkLeisure
@@ -594,7 +596,12 @@ func _make_player() -> void:
 	cam.far = 320.0 if cuba_world != null else 800.0
 	arm.add_child(cam)
 	add_child(player)
-	if HumanoidVisual.available(HumanoidVisual.PLAYER_PATH):
+	if OS.get_cmdline_user_args().has("--mixamo-v5"):
+		var candidate := MixamoVisual.new()
+		candidate.name = "MixamoProtagonist"
+		if candidate.attach(avatar): mixamo_visual = candidate
+		else: candidate.free()
+	if mixamo_visual==null and HumanoidVisual.available(HumanoidVisual.PLAYER_PATH):
 		var human := HumanoidVisual.new()
 		human.name = "ProtagonistHumanoid"
 		if not human.attach_player(avatar,limb_legs,limb_arms): human.free()
@@ -1841,8 +1848,12 @@ func _animate_avatar(delta: float, speed: float) -> void:
 			swing = -0.25 if i == 0 else 0.35
 		limb_legs[i].rotation.x = lerpf(limb_legs[i].rotation.x, swing, minf(delta * 12.0, 1.0))
 		limb_arms[i].rotation.x = lerpf(limb_arms[i].rotation.x, -swing * 0.85, minf(delta * 12.0, 1.0))
-	var bob := absf(sin(step_phase))*.032*avatar_stride_weight
-	avatar.position.y = lerpf(avatar.position.y,bob+sin(avatar_idle_phase)*.003,minf(delta*12.0,1.0))
+	if is_instance_valid(mixamo_visual):
+		# Mixamo already contains its own vertical body motion.
+		avatar.position.y = move_toward(avatar.position.y,0.0,delta*5.0)
+	else:
+		var bob := absf(sin(step_phase))*.032*avatar_stride_weight
+		avatar.position.y = lerpf(avatar.position.y,bob+sin(avatar_idle_phase)*.003,minf(delta*12.0,1.0))
 
 func _near_van() -> bool:
 	if adaptation_mode: return false
@@ -2690,6 +2701,11 @@ func _physics_process(delta: float) -> void:
 	else:
 		var direction := Vector3(movement.x, 0, movement.y).normalized().rotated(Vector3.UP, yaw)
 		var speed: float = 8.0 if control_pressed(KEY_SHIFT) else normal_walk_speed()
+		if is_instance_valid(mixamo_visual):
+			if control_pressed(KEY_SHIFT):
+				speed = MixamoVisual.SPRINT_SPEED if control_pressed(KEY_CTRL) else MixamoVisual.RUN_SPEED
+			else:
+				speed = MixamoVisual.WALK_SPEED * normal_walk_speed()/NORMAL_WALK_SPEED
 		# Fatigue affects sprinting gently, never forces a sleep or blocks walking.
 		if adaptation_mode and business!=null and business.life!=null:
 			var life_state: Dictionary = business.life.state
@@ -2713,8 +2729,15 @@ func _physics_process(delta: float) -> void:
 		if business!=null and business.first_story!=null and business.first_story.carrying_table(): speed = 2.1
 		if city_world != null and city_world.family_home != null and city_world.family_home.pool_inside:
 			speed = 2.0
-		player.velocity.x = direction.x * speed
-		player.velocity.z = direction.z * speed
+		if is_instance_valid(mixamo_visual):
+			var horizontal := Vector2(player.velocity.x,player.velocity.z)
+			var desired := Vector2(direction.x,direction.z)*speed
+			horizontal = horizontal.move_toward(desired,delta*(12.0 if desired.length_squared()<.01 else 8.0))
+			player.velocity.x = horizontal.x
+			player.velocity.z = horizontal.y
+		else:
+			player.velocity.x = direction.x * speed
+			player.velocity.z = direction.z * speed
 		if direction.length_squared() > 0.01:
 			avatar.rotation.y = lerp_angle(avatar.rotation.y, atan2(direction.x, direction.z), minf(delta * 13.0, 1.0))
 		if not player.is_on_floor():
@@ -2722,6 +2745,8 @@ func _physics_process(delta: float) -> void:
 		elif gameplay_input() and control_pressed(KEY_SPACE) and not _carlos_rooftop_active():
 			player.velocity.y = 5.5
 		player.move_and_slide()
+		if is_instance_valid(mixamo_visual):
+			mixamo_visual.tick(delta,Vector2(player.get_real_velocity().x,player.get_real_velocity().z).length(),player.is_on_floor())
 		if not first_person:
 			_animate_avatar(delta, Vector2(player.velocity.x, player.velocity.z).length())
 		if business!=null and business.life!=null: business.life.pose_meal(first_person,delta)
