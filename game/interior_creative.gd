@@ -291,6 +291,9 @@ func _make_ui() -> void:
 	paint.color_changed.connect(_paint)
 	wall_style = OptionButton.new()
 	for label in ["Pintura envejecida","Pintura lisa","Bloques de cemento","Ladrillo"]: wall_style.add_item(label)
+	if scene_key=="calabozo" and wall!=null and wall.get_shader_parameter("wall_image")!=null:
+		wall_style.add_item("Textura original · crema")
+		wall_style.select(4)
 	col.add_child(wall_style)
 	wall_style.item_selected.connect(_wall_style_changed)
 	var bottom := _pane(Control.PRESET_BOTTOM_WIDE,Vector4(12,-52,-12,-12))
@@ -1022,6 +1025,7 @@ func _save() -> bool:
 	if transform_drag: _finish_transform()
 	_finish_keyboard_edit()
 	var data := {"version":1,"scene":scene_key,"wall":paint.color.to_html(false),"wall_style":wall_style.selected,"objects":records}
+	if wall_style.item_count>4: data.wall_texture = "pared_4ta.png"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	var file := FileAccess.open(save_path+".tmp",FileAccess.WRITE)
 	if file==null:
@@ -1053,6 +1057,8 @@ func _export() -> void:
 	var ok := _zip_add(zip,save_path,"characters/local/fiesta/"+save_path.get_file())
 	var seen: Dictionary = {}
 	var omitted := 0
+	if wall_style.item_count>4:
+		if not _zip_add(zip,DIR+"pared_4ta.png","characters/local/fiesta/pared_4ta.png"): omitted += 1
 	for id in records:
 		var row: Dictionary = records[id]
 		if String(row.get("kind",""))=="light": continue
@@ -1083,7 +1089,10 @@ func _load() -> void:
 	if raw.get("wall") is String:
 		paint.color = Color.from_string(raw.wall,paint.color)
 		_paint(paint.color)
-	wall_style.select(clampi(int(raw.get("wall_style",0)),0,3))
+	var saved_style := int(raw.get("wall_style",0))
+	# Existing layouts predate the custom texture. Enable it on first install.
+	if wall_style.item_count>4 and not raw.has("wall_texture"): saved_style = 4
+	wall_style.select(clampi(saved_style,0,wall_style.item_count-1))
 	_wall_style_changed(wall_style.selected)
 	var saved: Variant = raw.get("objects",{})
 	if not saved is Dictionary: return
