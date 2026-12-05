@@ -2,7 +2,10 @@ extends Node
 const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const Person = preload("res://street_person.gd")
-const TABLE := Vector3(0,.83,-.7)
+const TABLE := Vector3(0,.815,-.7)
+const RACK_Y := .887
+var qa_overhead := false
+var pip_mesh: CylinderMesh
 const SEAT := Vector3(1.07,.58,-.7)
 var domino_camera: Camera3D
 var party
@@ -41,7 +44,7 @@ func active() -> bool:
 	return not mode.is_empty()
 
 func hint() -> String:
-	return "Dominó · ←/→ elegir · Q izquierda · E derecha · P paso · Esc levantar" if mode=="domino" else "Baile · Espacio al ritmo · E terminar"
+	return ("Dominó · ←/→ ficha · Q/E colocar · P paso · C cámara · Esc levantar" if party.party_v5 else "Dominó · ←/→ elegir · Q izquierda · E derecha · P paso · Esc levantar") if mode=="domino" else "Baile · Espacio al ritmo · E terminar"
 
 func register_opponent(person: Node3D) -> void:
 	opponent_nodes.append(person)
@@ -69,7 +72,21 @@ func _make_tile(parent: Node3D,at: Vector3,a: int,b: int,rotation_y: float = 0.0
 			var i := int(index)
 			var x := float(i%3-1)*.019
 			var z := float(floori(float(i)/3.0)-1)*.019
-			party.business._box(tile,Vector3(x,.013,z+(-.035 if side==0 else .035)),Vector3(.009,.004,.009),Color("#252326"))
+			if party.party_v5:
+				if pip_mesh==null:
+					pip_mesh = CylinderMesh.new()
+					pip_mesh.top_radius = .0055
+					pip_mesh.bottom_radius = .0055
+					pip_mesh.height = .003
+					pip_mesh.radial_segments = 10
+				var dot := MeshInstance3D.new()
+				dot.mesh = pip_mesh
+				dot.material_override = party.business._mat(Color("#171518"))
+				dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				tile.add_child(dot)
+				dot.position = Vector3(x,.013,z+(-.035 if side==0 else .035))
+			else:
+				party.business._box(tile,Vector3(x,.013,z+(-.035 if side==0 else .035)),Vector3(.009,.004,.009),Color("#252326"))
 	return tile
 
 func rebuild_table() -> void:
@@ -82,6 +99,11 @@ func rebuild_table() -> void:
 	hand_nodes.clear()
 	chain_nodes.clear()
 	var g: Dictionary = party.state.domino
+	if party.party_v5:
+		# Sloped tile stand at the player's own side of the table.
+		party.business._box(table_root,Vector3(.66,.824,-.7),Vector3(.18,.048,1.36),Color("#593c26"))
+		party.business._box(table_root,Vector3(.595,.872,-.7),Vector3(.038,.10,1.36),Color("#795138"))
+		party.business._box(table_root,Vector3(.734,.847,-.7),Vector3(.022,.040,1.36),Color("#93673f"))
 	if g.is_empty(): return
 	var chain: Array = g.get("chain",[])
 	# The real logical chain is shown across five compact rows.
@@ -97,7 +119,10 @@ func rebuild_table() -> void:
 	for i in range(hand.size()):
 		var tile: Array = hand[i]
 		var p := TABLE+Vector3(.66,.035 if i==selected and mode=="domino" else 0.0,-.64+float(i)*.14)
+		if party.party_v5:
+			p = Vector3(.665,RACK_Y+(.025 if i==selected and mode=="domino" else 0.0),-.7+(float(i)-float(hand.size()-1)*.5)*.118)
 		var node := _make_tile(table_root,p,int(tile[0]),int(tile[1]),PI*.5)
+		if party.party_v5: node.rotate_object_local(Vector3.RIGHT,1.15)
 		hand_nodes.append(node)
 	for i in range(1,4):
 		for j in range(g.hands[i].size()):
@@ -123,6 +148,12 @@ func _begin(kind: String) -> void:
 	panel.offset_right = 285
 	panel.offset_top = -110
 	panel.offset_bottom = -12
+	if party.party_v5 and kind=="domino":
+		panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		panel.offset_left = -315
+		panel.offset_right = 315
+		panel.offset_top = 12
+		panel.offset_bottom = 122
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	status = Label.new()
@@ -166,6 +197,8 @@ func begin_domino() -> void:
 	domino_camera.near = .04
 	domino_camera.far = 12.0
 	domino_camera.make_current()
+	qa_overhead = false
+	if party.party_v5: _qa_domino_camera()
 	selected = 0
 	turn_wait = .4
 	place_lock = 0.0
@@ -177,10 +210,30 @@ func begin_domino() -> void:
 	_button("Izquierda",_place.bind(true))
 	_button("Derecha",_place.bind(false))
 	_button("Paso",_pass)
+	if party.party_v5: _button("Cámara",_toggle_qa_camera)
 	_button("Salir",end_session.bind(true))
 	rebuild_table()
 	party._save()
 	_refresh()
+
+func _qa_domino_camera() -> void:
+	if not is_instance_valid(domino_camera): return
+	if qa_overhead:
+		domino_camera.position = TABLE+Vector3.UP*2.10
+		domino_camera.rotation = Vector3(-PI*.5,PI*.5,0)
+		domino_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		domino_camera.size = 2.8
+	else:
+		# Seated eye-level view, looking across the rack towards the opponents.
+		domino_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		domino_camera.fov = 74.0
+		domino_camera.position = Vector3(1.40,1.42,-.7)
+		domino_camera.look_at(party.room.to_global(Vector3(.05,.78,-.7)),Vector3.UP)
+
+func _toggle_qa_camera() -> void:
+	if mode!="domino" or not party.party_v5: return
+	qa_overhead = not qa_overhead
+	_qa_domino_camera()
 
 func _select(delta: int) -> void:
 	if mode!="domino": return
@@ -195,6 +248,7 @@ func _place(left: bool) -> void:
 	var g: Dictionary = party.state.domino
 	if bool(g.done) or int(g.turn)!=0 or place_lock>0.0: return
 	var origin := TABLE+Vector3(.66,.035,-.64+float(selected)*.14)
+	if party.party_v5 and selected<hand_nodes.size() and is_instance_valid(hand_nodes[selected]): origin = hand_nodes[selected].position
 	if Domino.play(g,selected,left):
 		turn_wait = .8
 		party._activity("domino")
@@ -326,6 +380,7 @@ func handle(event: InputEvent) -> bool:
 				KEY_Q: _place(true)
 				KEY_E: _place(false)
 				KEY_P: _pass()
+				KEY_C: _toggle_qa_camera()
 		elif mode=="dance":
 			if event.keycode==KEY_SPACE: _tap()
 			elif event.keycode==KEY_E: end_session(true)
@@ -421,7 +476,7 @@ func end_session(reward: bool = true) -> void:
 
 func _highlight_hand() -> void:
 	for i in range(hand_nodes.size()):
-		if is_instance_valid(hand_nodes[i]): hand_nodes[i].position.y = TABLE.y+(.035 if i==selected else 0.0)
+		if is_instance_valid(hand_nodes[i]): hand_nodes[i].position.y = (RACK_Y if party.party_v5 else TABLE.y)+(.025 if i==selected else 0.0)
 
 func _animate_tile(origin: Vector3,left: bool) -> void:
 	if chain_nodes.is_empty(): return
