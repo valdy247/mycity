@@ -1411,7 +1411,7 @@ func tick(delta: float) -> void:
 # partner is controlled here instead of by the normal wandering routine.
 func _qa_social_move(person: Person,route: Array[Vector3],delta: float) -> bool:
 	if route.is_empty(): return true
-	var target := route.front()
+	var target: Vector3 = route.front()
 	var offset: Vector3 = target-person.position
 	offset.y = 0.0
 	if offset.length()<.075:
@@ -1444,8 +1444,8 @@ func _qa_social_pose(person: Person,clip: String,delta: float,face: float,seated
 		visual.rotation.x = lerpf(visual.rotation.x,lean,minf(1.0,delta*5.0))
 		visual.rotation.z = lerpf(visual.rotation.z,sway,minf(1.0,delta*8.0))
 		var key := clip
-		if not visual.clips.has(key): key = "sitting" if seated_now else "talk"
-		visual.play_motion(key,.85)
+		if not visual.clips.has(key): key = "sitting" if seated_now else ("walk" if clip=="dance" else "talk")
+		visual.play_motion(key,.55 if clip=="dance" and key=="walk" else .85)
 	else: person.animate(delta,false)
 
 func _qa_social_stand(person: Person) -> void:
@@ -1553,8 +1553,8 @@ func _qa_tick_host(delta: float) -> void:
 		"kiss":
 			# Brief mutual lean; use a dedicated kiss clip if one is added later.
 			var weight := sin(clampf(qa_host_time/2.8,0.0,1.0)*PI)
-			_qa_social_pose(host,"kiss",delta,PI*.5-.65*weight,true,.16*weight,-.13*weight)
-			_qa_social_pose(peer,"sitting",delta,PI*.5+.65*weight,true,.16*weight,.13*weight)
+			_qa_social_pose(host,"kiss",delta,PI*.5-1.05*weight,true,-.20*weight,-.09*weight)
+			_qa_social_pose(peer,"sitting",delta,PI*.5+1.05*weight,true,-.20*weight,.09*weight)
 			if qa_host_time>2.8: _qa_host_next("sofa_chat")
 		"sofa_chat":
 			_qa_social_pose(host,"sitting",delta,PI*.5,true)
@@ -1562,10 +1562,18 @@ func _qa_tick_host(delta: float) -> void:
 			if qa_host_time>6.0:
 				_qa_social_stand(peer)
 				qa_partner_route.assign([Vector3(-2.04,0,1.80),Vector3(-2.04,0,1.42)])
+				for entry in dancers:
+					if entry.node!=peer: continue
+					var home: Vector3 = QA_ROUTES[int(entry.slot)][0]
+					var side := -2.12 if home.x<0.0 else 2.08
+					qa_partner_route.append(Vector3(side,0,1.42))
+					qa_partner_route.append(Vector3(side,0,home.z))
+					qa_partner_route.append(home)
+					break
 				_qa_host_next("return_guest")
 		"return_guest":
 			_qa_social_pose(host,"sitting",delta,PI*.5,true)
-			if _qa_social_move(peer,qa_partner_route,delta) or qa_host_time>10.0:
+			if _qa_social_move(peer,qa_partner_route,delta) or qa_host_time>24.0:
 				qa_host_partner = null
 				qa_partner_route.clear()
 				_qa_host_next("sit_alone")
