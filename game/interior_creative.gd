@@ -15,7 +15,17 @@ var layer: CanvasLayer
 var camera: Camera3D
 var panel: PanelContainer
 var choices: OptionButton
-var fields: Array[SpinBox] = []
+var fields: Array[LineEdit] = []
+var transform_rows: Array[Control] = []
+var chrome: Array[Control] = []
+var tool_buttons: Dictionary = {}
+var tool_mode := "select"
+var transform_drag := false
+var drag_id := ""
+var axis_select: OptionButton
+var selection_box: MeshInstance3D
+var selection_title: Label
+var ui_theme: Theme
 var solid_box: CheckBox
 var light_panel: VBoxContainer
 var light_slider: HSlider
@@ -81,58 +91,146 @@ func _capture(id: String) -> void:
 	row.r = _vec(node.rotation_degrees)
 	row.s = _vec(node.scale)
 
+func _skin(color: Color,edge: Color,radius: int = 7) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = edge
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = 8
+	style.content_margin_right = 8
+	style.content_margin_top = 5
+	style.content_margin_bottom = 5
+	return style
+
+func _editor_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 13
+	t.set_stylebox("panel","PanelContainer",_skin(Color("#18212cf5"),Color("#3a485a")))
+	for type_name in ["Button","OptionButton","ColorPickerButton"]:
+		t.set_stylebox("normal",type_name,_skin(Color("#263344"),Color("#3a485a")))
+		t.set_stylebox("hover",type_name,_skin(Color("#344960"),Color("#648db7")))
+		t.set_stylebox("pressed",type_name,_skin(Color("#275c8b"),Color("#70baff")))
+		t.set_color("font_color",type_name,Color("#e4edf7"))
+	t.set_stylebox("normal","LineEdit",_skin(Color("#101821"),Color("#38485c"),4))
+	t.set_stylebox("focus","LineEdit",_skin(Color("#101821"),Color("#76baff"),4))
+	t.set_color("font_color","LineEdit",Color("#e6eef8"))
+	t.set_color("font_color","Label",Color("#d6e2ef"))
+	return t
+
+func _pane(preset: int,offsets: Vector4) -> PanelContainer:
+	var p := PanelContainer.new()
+	layer.add_child(p)
+	p.theme = ui_theme
+	p.set_anchors_and_offsets_preset(preset)
+	p.offset_left = offsets.x
+	p.offset_top = offsets.y
+	p.offset_right = offsets.z
+	p.offset_bottom = offsets.w
+	chrome.append(p)
+	return p
+
+func _heading(parent: Control,value: String) -> Label:
+	var l := Label.new()
+	l.text = value
+	l.add_theme_font_size_override("font_size",11)
+	l.add_theme_color_override("font_color",Color("#91a9c1"))
+	parent.add_child(l)
+	return l
+
 func _make_ui() -> void:
 	layer = CanvasLayer.new()
 	layer.layer = 32
 	add_child(layer)
-	panel = PanelContainer.new()
-	layer.add_child(panel)
-	panel.position = Vector2(12,12)
-	panel.custom_minimum_size = Vector2(310,0)
-	var col := VBoxContainer.new()
-	panel.add_child(col)
-	var title := Label.new()
-	title.text = "MODO CREATIVO · DANIEL"
-	col.add_child(title)
+	ui_theme = _editor_theme()
+	var top := _pane(Control.PRESET_TOP_WIDE,Vector4(12,12,-12,58))
 	var bar := HBoxContainer.new()
-	col.add_child(bar)
+	top.add_child(bar)
+	var title := Label.new()
+	title.text = "MYCITY  /  CREATIVO  ·  DANIEL"
+	title.add_theme_font_size_override("font_size",15)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(title)
 	_button(bar,"Importar GLB",_open_import)
 	_button(bar,"Guardar",_save)
-	_button(bar,"Salir F2",close)
-	_button(col,"Exportar ZIP para optimización",_export)
+	_button(bar,"Exportar ZIP",_export)
+	_button(bar,"Salir · F2",close)
+	var tools := _pane(Control.PRESET_TOP_LEFT,Vector4(12,70,126,372))
+	var rail := VBoxContainer.new()
+	tools.add_child(rail)
+	rail.add_theme_constant_override("separation",6)
+	_heading(rail,"HERRAMIENTAS")
+	for spec in [["select","Seleccionar"],["move","Mover · G"],["rotate","Rotar · R"],["scale","Escalar"]]:
+		var b := _button(rail,spec[1],_set_tool.bind(spec[0]))
+		b.toggle_mode = true
+		b.custom_minimum_size.y = 31
+		tool_buttons[spec[0]] = b
+	rail.add_child(HSeparator.new())
+	_button(rail,"Colocar",_place_mode)
+	_button(rail,"Dejar caer",_request_drop)
+	_button(rail,"Duplicar",_duplicate)
+	_button(rail,"Borrar",_delete)
+	panel = _pane(Control.PRESET_RIGHT_WIDE,Vector4(-310,70,-12,-65))
+	var scroll := ScrollContainer.new()
+	panel.add_child(scroll)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var col := VBoxContainer.new()
+	scroll.add_child(col)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation",8)
+	_heading(col,"ESCENA / OBJETO")
 	choices = OptionButton.new()
 	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choices.fit_to_longest_item = false
 	col.add_child(choices)
 	choices.item_selected.connect(_choose)
-	for axis in ["Posición (m)","Rotación (°)","Escala"]:
-		var label := Label.new()
-		label.text = axis+" · X / Y / Z"
-		col.add_child(label)
+	selection_title = _heading(col,"SIN SELECCIÓN")
+	col.add_child(HSeparator.new())
+	_heading(col,"TRANSFORMACIÓN")
+	axis_select = OptionButton.new()
+	for label in ["Libre","Eje X","Eje Y","Eje Z"]: axis_select.add_item(label)
+	col.add_child(axis_select)
+	for group in range(3):
+		var section := VBoxContainer.new()
+		col.add_child(section)
+		transform_rows.append(section)
+		_heading(section,["POSICIÓN · M","ROTACIÓN · °","ESCALA"][group])
 		var line := HBoxContainer.new()
-		col.add_child(line)
+		section.add_child(line)
 		for i in range(3):
-			var f := SpinBox.new()
-			f.min_value = .001 if axis=="Escala" else -360.0
-			f.max_value = 1000.0 if axis=="Escala" else 360.0
-			f.step = .001 if axis=="Escala" else (.1 if axis=="Rotación (°)" else .01)
-			f.custom_minimum_size = Vector2(94,0)
+			var cell := VBoxContainer.new()
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			line.add_child(cell)
+			var label := _heading(cell,["X","Y","Z"][i])
+			label.add_theme_color_override("font_color",[Color("#f18b8b"),Color("#8bd6a0"),Color("#83b4ff")][i])
+			# No SpinBox mouse capture: type numbers or use explicit step buttons.
+			var f := LineEdit.new()
+			f.custom_minimum_size = Vector2(60,0)
 			f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			line.add_child(f)
+			cell.add_child(f)
+			var index := fields.size()
 			fields.append(f)
-			f.value_changed.connect(_edited)
+			f.text_submitted.connect(_field_submitted.bind(index))
+			f.focus_exited.connect(_field_commit.bind(index))
+			var steps := HBoxContainer.new()
+			cell.add_child(steps)
+			_button(steps,"−",_step_field.bind(index,-1.0))
+			_button(steps,"+",_step_field.bind(index,1.0))
+	col.add_child(HSeparator.new())
 	solid_box = CheckBox.new()
 	solid_box.text = "Colisión sólida"
 	col.add_child(solid_box)
 	solid_box.toggled.connect(_solid_changed)
 	light_panel = VBoxContainer.new()
 	col.add_child(light_panel)
+	_heading(light_panel,"ILUMINACIÓN")
 	light_value = Label.new()
 	light_panel.add_child(light_value)
 	light_slider = HSlider.new()
 	light_slider.min_value = 0.0
 	light_slider.max_value = 4.0
 	light_slider.step = .05
-	light_slider.custom_minimum_size = Vector2(285,24)
+	light_slider.custom_minimum_size = Vector2(0,24)
 	light_panel.add_child(light_slider)
 	light_slider.value_changed.connect(_light_changed)
 	var light_actions := HBoxContainer.new()
@@ -143,43 +241,113 @@ func _make_ui() -> void:
 	light_panel.hide()
 	material_panel = VBoxContainer.new()
 	col.add_child(material_panel)
-	var material_label := Label.new()
-	material_label.text = "Material del objeto"
-	material_panel.add_child(material_label)
+	_heading(material_panel,"MATERIAL")
 	material_mode = OptionButton.new()
-	for label in ["Color corregido","Original GLB","Sin iluminación (ver textura)"]:
-		material_mode.add_item(label)
+	for label in ["Color corregido","Original GLB","Sin iluminación (ver textura)"]: material_mode.add_item(label)
+	material_mode.fit_to_longest_item = false
 	material_panel.add_child(material_mode)
 	material_mode.item_selected.connect(_material_changed)
-	var tools := HBoxContainer.new()
-	col.add_child(tools)
-	_button(tools,"Colocar",_place_mode)
-	_button(tools,"Dejar caer",_request_drop)
-	_button(tools,"Duplicar",_duplicate)
-	_button(tools,"Borrar",_delete)
+	col.add_child(HSeparator.new())
+	_heading(col,"AMBIENTE · PAREDES")
 	paint = ColorPickerButton.new()
 	paint.text = "Color de paredes"
 	paint.edit_alpha = false
 	paint.color = wall.get_shader_parameter("base_tint") if wall!=null else Color.WHITE
 	col.add_child(paint)
 	paint.color_changed.connect(_paint)
+	var bottom := _pane(Control.PRESET_BOTTOM_WIDE,Vector4(12,-52,-12,-12))
 	hint = Label.new()
-	hint.custom_minimum_size = Vector2(300,0)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	col.add_child(hint)
+	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	bottom.add_child(hint)
 	dialog = FileDialog.new()
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.filters = PackedStringArray(["*.glb ; Modelo 3D GLB"])
 	dialog.file_selected.connect(_import)
 	layer.add_child(dialog)
+	selection_box = MeshInstance3D.new()
+	selection_box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(selection_box)
+	selection_box.hide()
+	_set_tool("select")
 	layer.hide()
 
-func _button(parent: Control,label: String,action: Callable) -> void:
+func _button(parent: Control,label: String,action: Callable) -> Button:
 	var b := Button.new()
 	b.text = label
 	parent.add_child(b)
 	b.pressed.connect(action)
+	return b
+
+func _set_tool(value: String) -> void:
+	if transform_drag: _finish_transform()
+	tool_mode = value
+	place_pending = false
+	for key in tool_buttons:
+		(tool_buttons[key] as Button).set_pressed_no_signal(key==value)
+	if hint!=null: _note("Herramienta: "+value+" · clic izquierdo y arrastra")
+
+func _field_submitted(_text: String,index: int) -> void:
+	_field_commit(index)
+	fields[index].release_focus()
+
+func _field_commit(index: int) -> void:
+	if updating or not active or not nodes.has(selected) or not fields[index].editable: return
+	var value := fields[index].text.strip_edges().replace(",",".")
+	if not value.is_valid_float() or not is_finite(value.to_float()):
+		_sync()
+		return
+	_set_field(index,value.to_float())
+
+func _step_field(index: int,direction: float) -> void:
+	if not nodes.has(selected) or not fields[index].editable: return
+	var n: Node3D = nodes[selected]
+	var values := _vec(n.position)+_vec(n.rotation_degrees)+_vec(n.scale)
+	var step := .05 if index<3 else (5.0 if index<6 else .05)
+	if Input.is_physical_key_pressed(KEY_SHIFT): step *= .2
+	_set_field(index,float(values[index])+step*direction)
+
+func _set_field(index: int,value: float) -> void:
+	var n: Node3D = nodes[selected]
+	if index<3:
+		var p := n.position
+		p[index] = clampf(value,-360.0,360.0)
+		n.position = p
+	elif index<6:
+		var r := n.rotation_degrees
+		r[index-3] = value
+		n.rotation_degrees = r
+	elif not _is_light(selected):
+		var sc := n.scale
+		sc[index-6] = clampf(value,.001,1000.0)
+		n.scale = sc
+	_capture(selected)
+	_rebuild_body(selected)
+	_sync()
+	_note("Cambio sin guardar · "+String(records[selected].asset))
+
+func _outline() -> void:
+	if not is_instance_valid(selection_box): return
+	selection_box.hide()
+	if not active or not nodes.has(selected): return
+	var n: Node3D = nodes[selected]
+	var bounds: AABB = host._qa_mesh_bounds(n,n.global_transform)
+	if not bounds.has_volume(): return
+	bounds = bounds.grow(.012)
+	var mesh := ImmediateMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color("#75bdff")
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES,mat)
+	for i in range(8):
+		for axis in [1,2,4]:
+			var j: int = i ^ axis
+			if j>i:
+				mesh.surface_add_vertex(to_local(bounds.get_endpoint(i)))
+				mesh.surface_add_vertex(to_local(bounds.get_endpoint(j)))
+	mesh.surface_end()
+	selection_box.mesh = mesh
+	selection_box.show()
 
 func open() -> void:
 	if active: return
@@ -202,8 +370,10 @@ func open() -> void:
 
 func close() -> void:
 	if not active: return
+	if transform_drag: _finish_transform()
 	active = false
 	dragging = false
+	selection_box.hide()
 	place_pending = false
 	drop_pending = false
 	if is_instance_valid(host.human_fps): host.human_fps.show()
@@ -216,7 +386,10 @@ func close() -> void:
 	host.game._update_hud()
 
 func tick(delta: float) -> void:
-	if not active or dialog.visible: return
+	if not active: return
+	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if dialog.visible: return
+	if transform_drag and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): _finish_transform()
 	if drop_pending:
 		drop_pending = false
 		_drop()
@@ -239,15 +412,19 @@ func tick(delta: float) -> void:
 # Control consumes unhandled events. Leave the inspector and popups alone.
 func handle_scene_pointer(event: InputEvent) -> bool:
 	if not active: return false
-	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible: return false
-	if event is InputEventMouseMotion and dragging:
+	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible: return false
+	if event is InputEventMouseMotion and (dragging or transform_drag):
 		handle(event)
 		return true
 	if not event is InputEventMouseButton: return false
 	if event.button_index==MOUSE_BUTTON_RIGHT and not event.pressed and dragging:
 		handle(event)
 		return true
-	if panel.get_global_rect().has_point(event.position): return false
+	if event.button_index==MOUSE_BUTTON_LEFT and not event.pressed and transform_drag:
+		handle(event)
+		return true
+	for p in chrome:
+		if p.get_global_rect().has_point(event.position): return false
 	if event.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]: return false
 	handle(event)
 	return true
@@ -255,8 +432,14 @@ func handle_scene_pointer(event: InputEvent) -> bool:
 func handle(event: InputEvent) -> void:
 	if not active: return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode in [KEY_ESCAPE,KEY_F2]: close()
-		elif event.keycode==KEY_DELETE: _delete()
+		if event.keycode==KEY_F2: close()
+		elif event.keycode==KEY_ESCAPE:
+			_set_tool("select")
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		elif not (get_viewport().gui_get_focus_owner() is LineEdit):
+			if event.keycode==KEY_DELETE: _delete()
+			elif event.keycode==KEY_G: _set_tool("move")
+			elif event.keycode==KEY_R: _set_tool("rotate")
 	if event is InputEventMouseButton:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and event.pressed:
 			_zoom(event)
@@ -265,11 +448,52 @@ func handle(event: InputEvent) -> void:
 			var focused := get_viewport().gui_get_focus_owner()
 			if focused!=null: focused.release_focus()
 			if place_pending: _place_at(event.position)
-			else: _pick(event.position)
-	if event is InputEventMouseMotion and dragging:
+			else:
+				_pick(event.position)
+				if tool_mode!="select" and nodes.has(selected):
+					transform_drag = true
+					drag_id = selected
+		elif event.button_index==MOUSE_BUTTON_LEFT and not event.pressed and transform_drag:
+			_finish_transform()
+	if event is InputEventMouseMotion and transform_drag:
+		_drag_transform(event.relative)
+	elif event is InputEventMouseMotion and dragging:
 		yaw -= event.relative.x*.004
 		pitch = clampf(pitch-event.relative.y*.004,-1.48,1.48)
 		camera.rotation = Vector3(pitch,yaw,0)
+
+func _drag_transform(relative: Vector2) -> void:
+	if not nodes.has(drag_id): return
+	var n: Node3D = nodes[drag_id]
+	var axis := axis_select.selected
+	var fine := .2 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
+	var distance := maxf(.3,camera.global_position.distance_to(n.global_position))
+	if tool_mode=="move":
+		var amount := distance*.0018*fine
+		var movement := (camera.global_transform.basis.x*relative.x-camera.global_transform.basis.y*relative.y)*amount
+		if axis>0:
+			var constrained := Vector3.ZERO
+			constrained[axis-1] = (relative.x if axis!=2 else -relative.y)*amount
+			movement = constrained
+		n.position += movement
+	elif tool_mode=="rotate":
+		var r := n.rotation_degrees
+		r[axis-1 if axis>0 else 1] += relative.x*.5*fine
+		n.rotation_degrees = r
+	elif tool_mode=="scale" and not _is_light(drag_id):
+		var multiplier := exp(clampf((relative.x-relative.y)*.008*fine,-1.0,1.0))
+		var sc := n.scale
+		if axis>0: sc[axis-1] *= multiplier
+		else: sc *= multiplier
+		n.scale = sc.clamp(Vector3(.001,.001,.001),Vector3(1000,1000,1000))
+	_capture(drag_id)
+	_sync()
+
+func _finish_transform() -> void:
+	transform_drag = false
+	if nodes.has(drag_id): _rebuild_body(drag_id)
+	drag_id = ""
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _zoom(event: InputEventMouseButton) -> void:
 	# Dolly toward the mouse, not just the center of the screen.
@@ -394,6 +618,9 @@ func _sync() -> void:
 	var is_light := valid and _is_light(selected)
 	for i in range(fields.size()): fields[i].editable = valid and (not is_light or i<6)
 	solid_box.disabled = not valid or is_light
+	solid_box.visible = valid and not is_light
+	transform_rows[2].visible = not is_light
+	selection_title.text = ("LUZ" if is_light else "OBJETO 3D") if valid else "SIN SELECCIÓN"
 	light_panel.visible = is_light
 	material_panel.visible = valid and not is_light and not bool(records.get(selected,{}).get("base",false))
 	if material_panel.visible: material_mode.select(clampi(int(records[selected].get("material_mode",0)),0,2))
@@ -404,19 +631,10 @@ func _sync() -> void:
 	if valid:
 		var n: Node3D = nodes[selected]
 		var values := _vec(n.position)+_vec(n.rotation_degrees)+_vec(n.scale)
-		for i in range(9): fields[i].value = values[i]
+		for i in range(9): fields[i].text = String.num(float(values[i]),3)
 		solid_box.button_pressed = bool(records[selected].solid)
 	updating = false
-
-func _edited(_value: float) -> void:
-	if updating or not nodes.has(selected): return
-	var n: Node3D = nodes[selected]
-	n.position = Vector3(fields[0].value,fields[1].value,fields[2].value)
-	n.rotation_degrees = Vector3(fields[3].value,fields[4].value,fields[5].value)
-	n.scale = Vector3(fields[6].value,fields[7].value,fields[8].value)
-	_capture(selected)
-	_rebuild_body(selected)
-	_note("Cambio sin guardar · "+String(records[selected].asset))
+	_outline()
 
 func _solid_changed(value: bool) -> void:
 	if updating or not records.has(selected) or _is_light(selected): return
