@@ -893,16 +893,8 @@ func _qa_furniture() -> void:
 		if not _qa_asset("altavoz",QA_SPEAKER):
 			business._box(room,QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5),Color("#30343c"))
 		_qa_collision(QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5))
-	# Local fill from the room-facing side keeps the cabinet and controls readable.
-	var fill := OmniLight3D.new()
-	room.add_child(fill)
-	fill.position = QA_SPEAKER+Vector3(-.30,1.42,.78)
-	fill.light_color = Color("#f2ecdf")
-	fill.light_energy = 1.25
-	fill.omni_range = 2.5
-	fill.omni_attenuation = 1.6
-	fill.shadow_enabled = false
-	party_lights.append(fill)
+	# The speaker's existing emissive material provides its own visible LEDs.
+	# Do not illuminate the room with an invisible auxiliary point light.
 	_qa_ceiling_lamp(Vector3(-2.15,2.76,.15),"Luz sala izquierda",1.10,4.8)
 	_qa_ceiling_lamp(Vector3(0,2.76,-.70),"Luz dominó",1.25,4.8)
 	_qa_ceiling_lamp(Vector3(2.15,2.76,.15),"Luz sala derecha",1.10,4.8)
