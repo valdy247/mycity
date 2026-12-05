@@ -646,10 +646,11 @@ func _qa_home_details() -> void:
 	if not _qa_fitted_asset("espejo_daniel",Vector3(.71,1.19,-4.05),Vector3(.62,.80,.17),false,PI*.5,false):
 		business._box(room,Vector3(.64,1.54,-4.05),Vector3(.045,.58,.60),wood)
 		business._box(room,Vector3(.67,1.54,-4.05),Vector3(.012,.51,.53),Color("#99aab0"))
-	_solid(Vector3(2.77,.40,-4.24),Vector3(.45,.80,.30),cream)
-	_solid(Vector3(2.77,.22,-3.87),Vector3(.42,.44,.52),cream)
-	business._box(room,Vector3(2.77,.46,-3.87),Vector3(.45,.055,.52),Color("#efeadb"))
-	business._box(room,Vector3(2.77,.493,-3.87),Vector3(.27,.008,.34),Color("#b9b9ae"))
+	if not _qa_fitted_asset("inodoro_daniel",Vector3(2.77,0,-4.06),Vector3(.48,.85,.78),true,0.0,true):
+		_solid(Vector3(2.77,.40,-4.24),Vector3(.45,.80,.30),cream)
+		_solid(Vector3(2.77,.22,-3.87),Vector3(.42,.44,.52),cream)
+		business._box(room,Vector3(2.77,.46,-3.87),Vector3(.45,.055,.52),Color("#efeadb"))
+		business._box(room,Vector3(2.77,.493,-3.87),Vector3(.27,.008,.34),Color("#b9b9ae"))
 	business._box(room,Vector3(2.42,.045,-5.42),Vector3(1.60,.08,.84),cream)
 	business._box(room,Vector3(2.42,.10,-4.99),Vector3(1.60,.13,.07),cream)
 	business._box(room,Vector3(3.23,1.77,-5.48),Vector3(.04,.70,.04),metal)
