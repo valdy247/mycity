@@ -18,7 +18,7 @@ static func guest_count(minutes: float) -> int:
 	return [4,6,7,3,1][phase(minutes)]
 
 static func genre(track: int) -> String:
-	if track<4: return "regueton"
+	if track<4 or track in [10,11]: return "regueton"
 	if track<8: return "salsa"
 	return "bachata"
 
