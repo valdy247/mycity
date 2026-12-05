@@ -1,0 +1,428 @@
+extends Node3D
+# Local desktop QA editor. Layout is independent of user:// test saves.
+const DIR := "res://characters/local/fiesta/"
+const SAVE := DIR+"creative_layout.json"
+const ASSETS := DIR+"creative_assets/"
+var host
+var room: Node3D
+var active := false
+var records: Dictionary = {}
+var nodes: Dictionary = {}
+var bodies: Dictionary = {}
+var templates: Dictionary = {}
+var selected := ""
+var layer: CanvasLayer
+var camera: Camera3D
+var panel: PanelContainer
+var choices: OptionButton
+var fields: Array[SpinBox] = []
+var solid_box: CheckBox
+var paint: ColorPickerButton
+var hint: Label
+var dialog: FileDialog
+var wall: ShaderMaterial
+var updating := false
+var focus := Vector3(0,1.1,-1.1)
+var yaw := 0.0
+var pitch := -.28
+var mouse_before := Input.MOUSE_MODE_CAPTURED
+var previous_hud := false
+var dragging := false
+var serial := 0
+
+func setup(owner_node,wall_material: ShaderMaterial) -> void:
+	host = owner_node
+	room = host.room
+	wall = wall_material
+	camera = Camera3D.new()
+	camera.far = 45.0
+	camera.near = .04
+	add_child(camera)
+	_make_ui()
+	for child in room.get_children():
+		if not child.has_meta("creative_asset"): continue
+		var asset := String(child.get_meta("creative_asset"))
+		var id := "base:"+asset
+		var n := 2
+		while nodes.has(id):
+			id = "base:"+asset+":"+str(n)
+			n += 1
+		nodes[id] = child
+		records[id] = {"asset":asset,"base":true,"solid":child.has_meta("creative_body"),"deleted":false}
+		if child.has_meta("creative_body"): bodies[id] = child.get_meta("creative_body")
+		_capture(id)
+	_load()
+	_refresh_list()
+
+func _vec(v: Vector3) -> Array:
+	return [v.x,v.y,v.z]
+
+func _read_vec(v: Variant,fallback: Vector3) -> Vector3:
+	if not v is Array or v.size()!=3: return fallback
+	var out := Vector3(float(v[0]),float(v[1]),float(v[2]))
+	return out if out.is_finite() else fallback
+
+func _capture(id: String) -> void:
+	var node: Node3D = nodes[id]
+	var row: Dictionary = records[id]
+	row.p = _vec(node.position)
+	row.r = _vec(node.rotation_degrees)
+	row.s = _vec(node.scale)
+
+func _make_ui() -> void:
+	layer = CanvasLayer.new()
+	layer.layer = 32
+	add_child(layer)
+	panel = PanelContainer.new()
+	layer.add_child(panel)
+	panel.position = Vector2(12,12)
+	panel.custom_minimum_size = Vector2(310,0)
+	var col := VBoxContainer.new()
+	panel.add_child(col)
+	var title := Label.new()
+	title.text = "MODO CREATIVO · DANIEL"
+	col.add_child(title)
+	var bar := HBoxContainer.new()
+	col.add_child(bar)
+	_button(bar,"Importar GLB",_open_import)
+	_button(bar,"Guardar",_save)
+	_button(bar,"Salir F2",close)
+	choices = OptionButton.new()
+	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(choices)
+	choices.item_selected.connect(_choose)
+	for axis in ["Posición (m)","Rotación (°)","Escala"]:
+		var label := Label.new()
+		label.text = axis+" · X / Y / Z"
+		col.add_child(label)
+		var line := HBoxContainer.new()
+		col.add_child(line)
+		for i in range(3):
+			var f := SpinBox.new()
+			f.min_value = .001 if axis=="Escala" else -360.0
+			f.max_value = 1000.0 if axis=="Escala" else 360.0
+			f.step = .001 if axis=="Escala" else (.1 if axis=="Rotación (°)" else .01)
+			f.custom_minimum_size = Vector2(94,0)
+			f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			line.add_child(f)
+			fields.append(f)
+			f.value_changed.connect(_edited)
+	solid_box = CheckBox.new()
+	solid_box.text = "Colisión sólida"
+	col.add_child(solid_box)
+	solid_box.toggled.connect(_solid_changed)
+	var tools := HBoxContainer.new()
+	col.add_child(tools)
+	_button(tools,"Al suelo",_floor)
+	_button(tools,"Duplicar",_duplicate)
+	_button(tools,"Borrar",_delete)
+	paint = ColorPickerButton.new()
+	paint.text = "Color de paredes"
+	paint.edit_alpha = false
+	paint.color = wall.get_shader_parameter("base_tint") if wall!=null else Color.WHITE
+	col.add_child(paint)
+	paint.color_changed.connect(_paint)
+	hint = Label.new()
+	hint.custom_minimum_size = Vector2(300,0)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(hint)
+	dialog = FileDialog.new()
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.filters = PackedStringArray(["*.glb ; Modelo 3D GLB"])
+	dialog.file_selected.connect(_import)
+	layer.add_child(dialog)
+	layer.hide()
+
+func _button(parent: Control,label: String,action: Callable) -> void:
+	var b := Button.new()
+	b.text = label
+	parent.add_child(b)
+	b.pressed.connect(action)
+
+func open() -> void:
+	if active: return
+	active = true
+	mouse_before = Input.mouse_mode
+	previous_hud = host.business.party_hud_hidden
+	host.business.set_party_hud_hidden(true)
+	host.game.status.hide()
+	host.game.player.velocity = Vector3.ZERO
+	camera.global_position = host.game.play_camera.global_position
+	camera.global_rotation = host.game.play_camera.global_rotation
+	yaw = camera.global_rotation.y
+	pitch = camera.global_rotation.x
+	camera.make_current()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	layer.show()
+	_refresh_list()
+	_note("Clic: seleccionar · clic derecho + mouse: mirar · WASD: mover · Q/E: bajar/subir · F2: salir.")
+
+func close() -> void:
+	if not active: return
+	active = false
+	dragging = false
+	dialog.hide()
+	layer.hide()
+	host.game.play_camera.make_current()
+	host.business.set_party_hud_hidden(previous_hud)
+	Input.mouse_mode = mouse_before
+	host.game.player.velocity = Vector3.ZERO
+	host.game._update_hud()
+
+func tick(delta: float) -> void:
+	if not active or dialog.visible: return
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit: return
+	var move := Vector3.ZERO
+	if Input.is_physical_key_pressed(KEY_W): move.z -= 1
+	if Input.is_physical_key_pressed(KEY_S): move.z += 1
+	if Input.is_physical_key_pressed(KEY_A): move.x -= 1
+	if Input.is_physical_key_pressed(KEY_D): move.x += 1
+	if Input.is_physical_key_pressed(KEY_Q): move.y -= 1
+	if Input.is_physical_key_pressed(KEY_E): move.y += 1
+	if move.length_squared()>0:
+		var speed := 4.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 2.0
+		var next := camera.position+(move.normalized().rotated(Vector3.UP,yaw))*delta*speed
+		camera.position = next.clamp(Vector3(-6.35,.25,-5.70),Vector3(3.15,2.70,3.45))
+
+func handle(event: InputEvent) -> void:
+	if not active: return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_ESCAPE,KEY_F2]: close()
+		elif event.keycode==KEY_DELETE: _delete()
+	if event is InputEventMouseButton:
+		if event.button_index==MOUSE_BUTTON_RIGHT: dragging = event.pressed
+		elif event.button_index==MOUSE_BUTTON_LEFT and event.pressed: _pick(event.position)
+	if event is InputEventMouseMotion and dragging:
+		yaw -= event.relative.x*.004
+		pitch = clampf(pitch-event.relative.y*.004,-1.48,1.48)
+		camera.rotation = Vector3(pitch,yaw,0)
+
+func _note(value: String) -> void:
+	hint.text = value
+
+func _pick(point: Vector2) -> void:
+	var start := camera.project_ray_origin(point)
+	var direction := camera.project_ray_normal(point)
+	var best := INF
+	var chosen := ""
+	for id in nodes:
+		var node: Node3D = nodes[id]
+		if not is_instance_valid(node) or not node.visible: continue
+		var bounds: AABB = host._qa_mesh_bounds(node,node.global_transform)
+		if not bounds.has_volume(): continue
+		var hit: Variant = bounds.intersects_ray(start,direction)
+		if hit is Vector3:
+			var distance := start.distance_to(hit)
+			if distance<best:
+				best = distance
+				chosen = id
+	if not chosen.is_empty():
+		selected = chosen
+		_refresh_list()
+
+func _refresh_list() -> void:
+	choices.clear()
+	var index := -1
+	for id in records:
+		if bool(records[id].get("deleted",false)) or not nodes.has(id): continue
+		choices.add_item(String(records[id].asset))
+		var i := choices.item_count-1
+		choices.set_item_metadata(i,id)
+		if id==selected: index = i
+	if index<0 and choices.item_count>0: index = 0
+	if index>=0:
+		choices.select(index)
+		selected = String(choices.get_item_metadata(index))
+	else: selected = ""
+	_sync()
+
+func _choose(index: int) -> void:
+	selected = String(choices.get_item_metadata(index))
+	_sync()
+
+func _sync() -> void:
+	updating = true
+	var valid := nodes.has(selected) and is_instance_valid(nodes[selected])
+	for f in fields: f.editable = valid
+	solid_box.disabled = not valid
+	if valid:
+		var n: Node3D = nodes[selected]
+		var values := _vec(n.position)+_vec(n.rotation_degrees)+_vec(n.scale)
+		for i in range(9): fields[i].value = values[i]
+		solid_box.button_pressed = bool(records[selected].solid)
+	updating = false
+
+func _edited(_value: float) -> void:
+	if updating or not nodes.has(selected): return
+	var n: Node3D = nodes[selected]
+	n.position = Vector3(fields[0].value,fields[1].value,fields[2].value)
+	n.rotation_degrees = Vector3(fields[3].value,fields[4].value,fields[5].value)
+	n.scale = Vector3(fields[6].value,fields[7].value,fields[8].value)
+	_capture(selected)
+	_rebuild_body(selected)
+	_note("Cambio sin guardar · "+String(records[selected].asset))
+
+func _solid_changed(value: bool) -> void:
+	if updating or not records.has(selected): return
+	records[selected].solid = value
+	_rebuild_body(selected)
+
+func _rebuild_body(id: String) -> void:
+	if bodies.has(id) and is_instance_valid(bodies[id]):
+		bodies[id].free()
+	bodies.erase(id)
+	if not bool(records[id].solid) or bool(records[id].deleted): return
+	var n: Node3D = nodes[id]
+	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
+	if not bounds.has_volume(): return
+	bodies[id] = host._qa_collision(bounds.get_center(),bounds.size)
+
+func _floor() -> void:
+	if not nodes.has(selected): return
+	var n: Node3D = nodes[selected]
+	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
+	n.position.y -= bounds.position.y
+	_capture(selected)
+	_rebuild_body(selected)
+	_sync()
+
+func _paint(value: Color) -> void:
+	if wall!=null: wall.set_shader_parameter("base_tint",value)
+
+func _open_import() -> void:
+	dialog.popup_centered_ratio(.75)
+
+func _template(asset: String) -> Node3D:
+	if templates.has(asset): return (templates[asset] as Node3D).duplicate() as Node3D
+	var path := ASSETS+asset
+	if asset!=asset.get_file() or not asset.ends_with(".glb") or not FileAccess.file_exists(path): return null
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(path),state)!=OK: return null
+	var obj := doc.generate_scene(state) as Node3D
+	if obj==null: return null
+	host._qa_disable_import_collisions(obj)
+	templates[asset] = obj
+	return obj.duplicate() as Node3D
+
+func _spawn(id: String,asset: String) -> bool:
+	var obj := _template(asset)
+	if obj==null: return false
+	var root := Node3D.new()
+	room.add_child(root)
+	root.add_child(obj)
+	nodes[id] = root
+	return true
+
+func _new_id() -> String:
+	serial += 1
+	return "new:"+str(Time.get_ticks_usec())+":"+str(serial)
+
+func _import(path: String) -> void:
+	if path.get_extension().to_lower()!="glb": return
+	var root := ProjectSettings.globalize_path(ASSETS)
+	if DirAccess.make_dir_recursive_absolute(root)!=OK:
+		_note("No se pudo crear la carpeta de modelos.")
+		return
+	var digest := FileAccess.get_sha256(path)
+	if digest.is_empty(): return
+	var asset := digest.substr(0,16)+"_"+path.get_file().get_basename().validate_filename()+".glb"
+	var dest := root.path_join(asset)
+	if not FileAccess.file_exists(dest) and DirAccess.copy_absolute(path,dest)!=OK:
+		_note("No se pudo copiar el GLB.")
+		return
+	var id := _new_id()
+	if not _spawn(id,asset):
+		_note("GLB no válido o no compatible.")
+		return
+	var n: Node3D = nodes[id]
+	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
+	if not bounds.has_volume():
+		n.free()
+		nodes.erase(id)
+		_note("Modelo sin geometría visible.")
+		return
+	var factor := minf(1.0,1.2/maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z)))
+	n.scale = Vector3.ONE*factor
+	var at := room.to_local(camera.global_position-camera.global_transform.basis.z*1.4)
+	at = at.clamp(Vector3(-6.1,0,-5.5),Vector3(3.0,2.0,3.3))
+	at.y = 0.0
+	n.position = at-Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)*factor
+	records[id] = {"asset":asset,"base":false,"solid":false,"deleted":false}
+	_capture(id)
+	selected = id
+	_refresh_list()
+	_note("Importado. Ajusta posición, rotación y escala; guarda al terminar.")
+
+func _duplicate() -> void:
+	if not nodes.has(selected): return
+	var source: Dictionary = records[selected]
+	if bool(source.base):
+		_note("Para duplicar un mueble original, importa su GLB desde el disco.")
+		return
+	var id := _new_id()
+	if not _spawn(id,String(source.asset)): return
+	var n: Node3D = nodes[id]
+	n.transform = nodes[selected].transform
+	n.position.x += .25
+	records[id] = source.duplicate(true)
+	_capture(id)
+	_rebuild_body(id)
+	selected = id
+	_refresh_list()
+
+func _delete() -> void:
+	if not nodes.has(selected): return
+	var id := selected
+	records[id].deleted = true
+	(nodes[id] as Node3D).hide()
+	_rebuild_body(id)
+	selected = ""
+	_refresh_list()
+	_note("Objeto eliminado de esta escena. Guarda para conservar el cambio.")
+
+func _save() -> void:
+	var data := {"version":1,"scene":"daniel","wall":paint.color.to_html(false),"objects":records}
+	var file := FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
+	if file==null:
+		_note("No se pudo guardar el layout.")
+		return
+	file.store_string(JSON.stringify(data,"  "))
+	file.close()
+	var result := DirAccess.rename_absolute(ProjectSettings.globalize_path(SAVE+".tmp"),ProjectSettings.globalize_path(SAVE))
+	_note("Escena guardada en creative_layout.json" if result==OK else "No se pudo publicar el layout; los cambios siguen abiertos.")
+
+func _load() -> void:
+	if not FileAccess.file_exists(SAVE): return
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if not raw is Dictionary or int(raw.get("version",0))!=1: return
+	if raw.get("wall") is String:
+		paint.color = Color.from_string(raw.wall,paint.color)
+		_paint(paint.color)
+	var saved: Variant = raw.get("objects",{})
+	if not saved is Dictionary: return
+	for id in saved:
+		var row: Variant = saved[id]
+		if not row is Dictionary: continue
+		var is_base := bool(row.get("base",false))
+		if is_base and not nodes.has(id): continue
+		if not is_base:
+			if bool(row.get("deleted",false)): continue
+			if not _spawn(id,String(row.get("asset",""))): continue
+		var n: Node3D = nodes[id]
+		var previous: Transform3D = n.transform
+		var old_solid := bool(records.get(id,{}).get("solid",false))
+		n.position = _read_vec(row.get("p"),n.position)
+		n.rotation_degrees = _read_vec(row.get("r"),n.rotation_degrees)
+		n.scale = _read_vec(row.get("s"),n.scale).clamp(Vector3(.001,.001,.001),Vector3(1000,1000,1000))
+		records[id] = row
+		n.visible = not bool(row.get("deleted",false))
+		if not is_base or not n.transform.is_equal_approx(previous) or old_solid!=bool(row.get("solid",false)) or not n.visible:
+			_rebuild_body(id)
+
+func _exit_tree() -> void:
+	for obj in templates.values():
+		if is_instance_valid(obj): obj.free()
+	templates.clear()
