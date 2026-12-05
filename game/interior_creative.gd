@@ -1101,6 +1101,8 @@ func _load() -> void:
 	for id in saved:
 		var row: Variant = saved[id]
 		if not row is Dictionary: continue
+		# Retire the original imported full cage, not the new built-in gate.
+		if scene_key=="calabozo" and String(row.get("asset","")).to_lower()=="759d69984186a838_reja.glb": continue
 		var is_base := bool(row.get("base",false))
 		if is_base and not nodes.has(id):
 			records[id] = row
