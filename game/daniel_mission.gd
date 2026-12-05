@@ -10,11 +10,16 @@ var party_v5 := false
 var party_v5_loaded := 0
 const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"invitada_03",919:"invitada_01",925:"invitada_04",931:"monarca",937:"invitada_02"}
 const QA_ROUTES := [
-	[Vector3(-4.5,0,-3.8),Vector3(-4.5,0,-1.6),Vector3(-3.4,0,-1.6),Vector3(-3.4,0,-3.8)],
-	[Vector3(-2.5,0,-3.8),Vector3(-2.5,0,-2.1),Vector3(-2.2,0,-3.4)],
-	[Vector3(3.9,0,-1.6),Vector3(4.5,0,-1.6),Vector3(4.5,0,.55),Vector3(3.9,0,.55)],
-	[Vector3(2.45,0,-1.35),Vector3(2.45,0,.8),Vector3(1.85,0,1.55),Vector3(2.15,0,.8)]
+	[Vector3(-2.35,0,-1.75),Vector3(-2.35,0,-.75),Vector3(-2.35,0,-1.75)],
+	[Vector3(-2.35,0,.25),Vector3(-2.30,0,.95),Vector3(-2.35,0,.25)],
+	[Vector3(2.55,0,-1.15),Vector3(2.55,0,-.35),Vector3(2.55,0,.25)],
+	[Vector3(1.55,0,1.05),Vector3(1.55,0,1.65),Vector3(1.9,0,1.65)]
 ]
+const QA_ENTRY := Vector3(0,.86,2.95)
+const QA_DOOR := Vector3(0,1.05,3.70)
+const QA_HOST := Vector3(-1.65,0,2.55)
+const QA_DRINKS := Vector3(2.35,0,2.85)
+const QA_SPEAKER := Vector3(2.65,0,-2.37)
 const QA_SEATS := [Vector3(-1.20,0,-.7),Vector3(0,0,-1.90),Vector3(0,0,.50),Vector3(1.20,0,-.7)]
 const QA_SEAT_HEIGHTS := [.374,.419,.395,.42]
 const QA_FURNITURE_DIR := "res://characters/local/fiesta/"
@@ -334,6 +339,24 @@ func action_text() -> String:
 	if inside:
 		if play.active(): return play.hint()
 		var p: Vector3 = game.player.global_position-ROOM
+		if party_v5:
+			if p.z < -2.9: return ""
+			if p.distance_to(QA_ENTRY)<1.35 and _looking_towards(ROOM+QA_DOOR): return "[E] Salir de casa de Daniel"
+			# In the compact room select the closest object, not the first broad radius.
+			var targets: Array[Vector3] = [Vector3(0,.86,-.7),QA_SPEAKER+Vector3.UP*.86,QA_DRINKS+Vector3.UP*.86,QA_HOST+Vector3.UP*.86]
+			var distances: Array[float] = [2.05,1.30,1.45,1.35]
+			var actions := ["[E] Jugar dominó","[E] Equipo de música","[E] Bebidas y comida","[E] Conversar con Daniel"]
+			var nearest := -1
+			var best := INF
+			for i in range(targets.size()):
+				var distance := p.distance_to(targets[i])
+				if distance<distances[i] and distance<best:
+					best = distance
+					nearest = i
+			if nearest==1 and power_cut: return "[E] Conectar batería de respaldo"
+			if nearest==1 and party_event=="Vecino pide bajar el volumen": return "[E] Bajar volumen por el vecino"
+			if nearest>=0: return actions[nearest]
+			return "[F] Conversar con invitados"
 		if p.distance_to(Vector3(0,.86,5.1))<1.65 and _looking_towards(ROOM+Vector3(0,1.1,5.72)):
 			if is_instance_valid(escort): return "[E] Acompañar al invitado hasta la puerta"
 			return "[E] Salir de casa de Daniel"
@@ -344,7 +367,6 @@ func action_text() -> String:
 			return "[E] Equipo de música"
 		if p.distance_to(Vector3(3,.86,2.5))<2.2: return "[E] Bebidas y comida"
 		if p.distance_to(Vector3(-3,.86,2.8))<2.2: return "[E] Conversar con Daniel"
-		if party_v5: return "[F] Conversar con invitados"
 		if p.distance_to(Vector3(-3,.86,-3.0))<2.0: return "[E] Bailar · [F] Invitar / conversar"
 		return "[F] Invitar / conversar"
 	if int(state.stage)>=2 and _house().is_finite() and not _busy() and not game.garage.inside and game.player.global_position.distance_to(_house()+Vector3.UP*.86)<2.8:
@@ -414,6 +436,107 @@ func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> void:
 	collision.shape = shape
 	body.add_child(collision)
 
+# Compact neighborhood home: real partitions, walkable doorways and furnished rooms.
+func _qa_house_shell() -> void:
+	var plaster := Color("#b6aa95")
+	var trim := Color("#665042")
+	var floor_color := Color("#8b8072")
+	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color)
+	_solid(Vector3(-3.4,1.43,-1.1),Vector3(.16,2.86,9.8),plaster)
+	_solid(Vector3(3.4,1.43,-1.1),Vector3(.16,2.86,9.8),plaster)
+	_solid(Vector3(0,1.43,-5.92),Vector3(6.8,2.86,.16),plaster)
+	_solid(Vector3(0,1.43,3.72),Vector3(6.8,2.86,.16),plaster)
+	_solid(Vector3(0,2.88,-1.1),Vector3(6.8,.14,9.8),Color("#c5bba9"))
+	business._box(room,QA_DOOR+Vector3(0,0,-.11),Vector3(1.05,2.10,.08),Color("#77584c"))
+	business._box(room,QA_DOOR+Vector3(.37,-.05,-.17),Vector3(.06,.05,.07),Color("#c7a16d"))
+	# Back partition: kitchen opening x=-1.85..-.65; bathroom opening x=1.1..2.1.
+	for section in [Vector2(-3.32,-1.85),Vector2(-.65,1.10),Vector2(2.10,3.32)]:
+		_solid(Vector3((section.x+section.y)*.5,1.43,-2.90),Vector3(section.y-section.x,2.86,.12),plaster)
+	for doorway in [Vector2(-1.25,1.20),Vector2(1.60,1.0)]:
+		_solid(Vector3(doorway.x,2.50,-2.90),Vector3(doorway.y,.72,.12),plaster)
+		for edge in [-1.0,1.0]:
+			business._box(room,Vector3(doorway.x+edge*doorway.y*.5,1.05,-2.90),Vector3(.045,2.10,.17),trim)
+		business._box(room,Vector3(doorway.x,2.10,-2.90),Vector3(doorway.y,.06,.17),trim)
+	_solid(Vector3(.55,1.43,-4.45),Vector3(.12,2.86,3.0),plaster)
+	# Open bathroom door leaf sits against the interior side, outside the walking opening.
+	business._box(room,Vector3(2.10,1.04,-3.36),Vector3(.055,2.08,.86),trim)
+	_qa_collision(Vector3(2.10,1.04,-3.36),Vector3(.055,2.08,.86))
+	# Modest tiled floors, with no raised collision lip.
+	for x in range(13):
+		for z in range(6):
+			var shade := Color("#c4c0af") if (x+z)%2==0 else Color("#b9b4a2")
+			business._box(room,Vector3(-3.12+float(x)*.50,.005,-3.16-float(z)*.46),Vector3(.492,.010,.452),shade)
+	for x in [-3.30,3.30]:
+		business._box(room,Vector3(x,.055,.39),Vector3(.025,.11,6.54),trim)
+	for z in [-2.82,3.62]:
+		if z>0: business._box(room,Vector3(0,.055,z),Vector3(6.60,.11,.025),trim)
+
+func _qa_home_details() -> void:
+	var wood := Color("#756049")
+	var cream := Color("#d8d3c1")
+	var metal := Color("#8c9290")
+	var dark := Color("#414547")
+	# Living-room sofa along the side wall, leaving a walking strip beside the table.
+	_solid(Vector3(-2.98,.22,1.42),Vector3(.68,.44,1.60),wood)
+	business._box(room,Vector3(-3.20,.59,1.42),Vector3(.21,.70,1.60),Color("#777c65"))
+	for z in [1.04,1.80]:
+		business._box(room,Vector3(-2.92,.47,z),Vector3(.55,.17,.74),Color("#98967e"))
+	for z in [.64,2.20]:
+		business._box(room,Vector3(-2.98,.55,z),Vector3(.68,.24,.12),Color("#777c65"))
+	# TV and simple sideboard, mounted against the front wall away from the entrance.
+	_solid(Vector3(-2.55,.33,3.36),Vector3(1.20,.66,.38),wood)
+	business._box(room,Vector3(-2.55,.94,3.48),Vector3(.88,.52,.09),dark)
+	business._box(room,Vector3(-2.55,.94,3.42),Vector3(.79,.43,.025),Color("#262b2c"))
+	business._box(room,Vector3(-2.55,.67,3.48),Vector3(.40,.04,.20),dark)
+	# Kitchen: worktop, sink, stove, fridge, cabinet doors and handles.
+	_solid(Vector3(-2.04,.43,-5.46),Vector3(2.40,.86,.60),Color("#8b8068"))
+	business._box(room,Vector3(-2.04,.88,-5.46),Vector3(2.44,.07,.64),cream)
+	for x in [-2.80,-2.25,-1.70,-1.15]:
+		business._box(room,Vector3(x,.45,-5.145),Vector3(.49,.65,.025),Color("#a49a81"))
+		business._box(room,Vector3(x,.68,-5.12),Vector3(.16,.025,.035),metal)
+	business._box(room,Vector3(-2.58,.928,-5.46),Vector3(.49,.018,.42),metal)
+	business._box(room,Vector3(-2.58,.94,-5.46),Vector3(.37,.012,.29),dark)
+	business._box(room,Vector3(-2.58,1.04,-5.68),Vector3(.035,.26,.035),metal)
+	business._box(room,Vector3(-2.58,1.16,-5.57),Vector3(.035,.035,.22),metal)
+	business._box(room,Vector3(-1.26,.93,-5.46),Vector3(.56,.035,.54),dark)
+	for x in [-1.40,-1.12]:
+		for z in [-5.60,-5.32]:
+			business._box(room,Vector3(x,.956,z),Vector3(.19,.018,.19),metal)
+	_solid(Vector3(-.02,.87,-5.44),Vector3(.65,1.74,.67),cream)
+	business._box(room,Vector3(-.02,1.24,-5.09),Vector3(.62,.025,.022),metal)
+	business._box(room,Vector3(-.26,.99,-5.07),Vector3(.035,.26,.04),metal)
+	business._box(room,Vector3(-.26,1.42,-5.07),Vector3(.035,.17,.04),metal)
+	for x in [-2.66,-1.84]:
+		business._box(room,Vector3(x,1.89,-5.68),Vector3(.79,.67,.38),Color("#a49a81"))
+		business._box(room,Vector3(x,1.74,-5.47),Vector3(.13,.025,.03),metal)
+	# Bathroom: small pedestal sink, toilet and separate shower zone.
+	_solid(Vector3(1.02,.43,-4.05),Vector3(.44,.86,.46),cream)
+	business._box(room,Vector3(1.04,.89,-4.05),Vector3(.62,.13,.52),cream)
+	business._box(room,Vector3(1.04,.96,-4.05),Vector3(.37,.018,.29),metal)
+	business._box(room,Vector3(.83,1.04,-4.05),Vector3(.07,.17,.035),metal)
+	business._box(room,Vector3(.64,1.54,-4.05),Vector3(.045,.58,.60),wood)
+	business._box(room,Vector3(.67,1.54,-4.05),Vector3(.012,.51,.53),Color("#99aab0"))
+	_solid(Vector3(2.77,.40,-4.24),Vector3(.45,.80,.30),cream)
+	_solid(Vector3(2.77,.22,-3.87),Vector3(.42,.44,.52),cream)
+	business._box(room,Vector3(2.77,.46,-3.87),Vector3(.45,.055,.52),Color("#efeadb"))
+	business._box(room,Vector3(2.77,.493,-3.87),Vector3(.27,.008,.34),Color("#b9b9ae"))
+	business._box(room,Vector3(2.42,.045,-5.42),Vector3(1.60,.08,.84),cream)
+	business._box(room,Vector3(2.42,.10,-4.99),Vector3(1.60,.13,.07),cream)
+	business._box(room,Vector3(3.23,1.77,-5.48),Vector3(.04,.70,.04),metal)
+	business._box(room,Vector3(3.13,2.10,-5.48),Vector3(.24,.04,.16),metal)
+	business._box(room,Vector3(2.42,2.20,-4.99),Vector3(1.60,.035,.035),metal)
+	# Warm domestic lighting in the two rear rooms.
+	for p in [Vector3(-1.40,2.55,-4.46),Vector3(1.94,2.55,-4.46)]:
+		business._box(room,p+Vector3.UP*.22,Vector3(.26,.08,.26),cream)
+		var lamp := OmniLight3D.new()
+		room.add_child(lamp)
+		lamp.position = p
+		lamp.light_color = Color("#ffe4c3")
+		lamp.light_energy = .65
+		lamp.omni_range = 3.1
+		lamp.shadow_enabled = false
+		party_lights.append(lamp)
+
 func _qa_furniture() -> void:
 	if not _qa_asset("mesa_domino",Vector3(0,0,-.7)):
 		business._box(room,Vector3(0,.76,-.7),Vector3(1.60,.08,1.55),Color("#725b42"))
@@ -426,18 +549,15 @@ func _qa_furniture() -> void:
 			business._box(room,p+Vector3(0,h-.025,0),Vector3(.49,.05,.48),Color("#725b42"))
 		var center := p+Vector3(0,h*.5,-.10).rotated(Vector3.UP,angle)
 		_qa_collision(center,Vector3(.49,h,.48),angle)
-	if not _qa_asset("mesa_bebidas",Vector3(3,0,2.7)):
-		business._box(room,Vector3(3,.815,2.7),Vector3(1.6,.055,.9),Color("#725b42"))
-	_qa_collision(Vector3(3,.425,2.7),Vector3(1.6,.85,.9))
-	if not _qa_asset("altavoz",Vector3(3,0,-3.2)):
-		business._box(room,Vector3(3,.725,-3.2),Vector3(.85,1.45,.5),Color("#30343c"))
-	_qa_collision(Vector3(3,.725,-3.2),Vector3(.85,1.45,.5))
-	for x in [-5.77,5.77]:
-		business._box(room,Vector3(x,.065,0),Vector3(.035,.13,11.5),Color("#574337"))
-	for z in [-5.77,5.77]:
-		business._box(room,Vector3(0,.065,z),Vector3(11.5,.13,.035),Color("#574337"))
-	for x in [-3.2,0.0,3.2]:
-		business._box(room,Vector3(x,3.02,-.5),Vector3(.38,.09,.38),Color("#393139"))
+	if not _qa_asset("mesa_bebidas",QA_DRINKS):
+		business._box(room,QA_DRINKS+Vector3.UP*.815,Vector3(1.6,.055,.9),Color("#725b42"))
+	_qa_collision(QA_DRINKS+Vector3.UP*.425,Vector3(1.6,.85,.9))
+	if not _qa_asset("altavoz",QA_SPEAKER):
+		business._box(room,QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5),Color("#30343c"))
+	_qa_collision(QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5))
+	for x in [-2.15,0.0,2.15]:
+		business._box(room,Vector3(x,2.76,-.5),Vector3(.30,.08,.30),Color("#ded1ae"))
+	_qa_home_details()
 
 func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	var person := Person.new()
@@ -504,19 +624,22 @@ func _enter() -> void:
 		state.rum_servings = 6
 		state.food_servings = 8
 	var wall := Color("#9b897e") if party_v5 else Color("#d2b8a0")
-	_solid(Vector3(0,-.10,0),Vector3(12,.20,12),Color("#776e65") if party_v5 else Color("#a99b88"))
-	_solid(Vector3(-5.9,1.6,0),Vector3(.2,3.2,12),wall)
-	_solid(Vector3(5.9,1.6,0),Vector3(.2,3.2,12),wall)
-	_solid(Vector3(0,1.6,-5.9),Vector3(12,3.2,.2),wall)
-	_solid(Vector3(0,1.6,5.9),Vector3(12,3.2,.2),wall)
-	_solid(Vector3(0,3.2,0),Vector3(12,.18,12),wall)
-	_solid(Vector3(0,1.05,5.72),Vector3(1.25,2.1,.12),Color("#77584c"))
+	if party_v5:
+		_qa_house_shell()
+	else:
+		_solid(Vector3(0,-.10,0),Vector3(12,.20,12),Color("#a99b88"))
+		_solid(Vector3(-5.9,1.6,0),Vector3(.2,3.2,12),wall)
+		_solid(Vector3(5.9,1.6,0),Vector3(.2,3.2,12),wall)
+		_solid(Vector3(0,1.6,-5.9),Vector3(12,3.2,.2),wall)
+		_solid(Vector3(0,1.6,5.9),Vector3(12,3.2,.2),wall)
+		_solid(Vector3(0,3.2,0),Vector3(12,.18,12),wall)
+		_solid(Vector3(0,1.05,5.72),Vector3(1.25,2.1,.12),Color("#77584c"))
 	# Move as soon as the safe shell exists, before optional props or NPCs.
 	# A visual asset failure must never strand the player outside.
 	_place_entry_player()
 	print("MyCity Daniel entrada: interior base y jugador colocados")
 	# Create the two-character test before optional party decoration.
-	daniel_actor = _guest(915,Vector3(-3,0,2.8),"Daniel",false)
+	daniel_actor = _guest(915,QA_HOST if party_v5 else Vector3(-3,0,2.8),"Daniel",false)
 	if is_instance_valid(daniel_actor): daniel_actor.rotation.y = 1.4
 	print("MyCity Daniel entrada: Daniel creado")
 	if preview_humans:
@@ -547,11 +670,12 @@ func _enter() -> void:
 		_solid(Vector3(3,.75,-3.2),Vector3(.85,1.5,.5),Color("#30343c"))
 		business._box(room,Vector3(3,.9,-2.93),Vector3(.62,.60,.06),Color("#12151b"))
 	# A small backup battery is physically beside the speaker.
-	business._box(room,Vector3(3.64,.24,-3.2),Vector3(.34,.44,.30),Color("#485258"))
-	business._box(room,Vector3(3.64,.48,-3.2),Vector3(.20,.05,.10),Color("#202527"))
+	var battery_base := QA_SPEAKER+Vector3(.51,0,0) if party_v5 else Vector3(3.64,0,-3.2)
+	business._box(room,battery_base+Vector3.UP*.24,Vector3(.34,.44,.30),Color("#485258"))
+	business._box(room,battery_base+Vector3.UP*.48,Vector3(.20,.05,.10),Color("#202527"))
 	party_photo = Node3D.new()
 	room.add_child(party_photo)
-	party_photo.position = Vector3(-5.74,1.70,2.65)
+	party_photo.position = Vector3(-3.29,1.70,1.35) if party_v5 else Vector3(-5.74,1.70,2.65)
 	party_photo.rotation.y = PI*.5
 	business._box(party_photo,Vector3.ZERO,Vector3(.54,.38,.06),Color("#74573d"))
 	business._box(party_photo,Vector3(0,0,.04),Vector3(.46,.30,.015),Color("#c5aa80"))
@@ -561,8 +685,9 @@ func _enter() -> void:
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
 	print("MyCity Daniel entrada: mobiliario listo")
 	if gathering=="Cumpleaños":
-		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
-		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
+		var cake_base := QA_DRINKS if party_v5 else Vector3(3,0,2.7)
+		business._box(room,cake_base+Vector3.UP*.96,Vector3(.36,.16,.36),Color("#ead3b0"))
+		for i in range(4): business._box(room,cake_base+Vector3(-.12+float(i)*.08,1.10,0),Vector3(.015,.12,.015),Color("#d67584"))
 	for i in range(3):
 		var p: Vector3 = QA_SEATS[i] if party_v5 else [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
 		var guest := _guest(920+i,p,(["Mario","Luis","Sofía"] if party_v5 else ["Mario","Luis","Rafa"])[i],false)
@@ -585,7 +710,7 @@ func _enter() -> void:
 	for i in range(3):
 		var light := OmniLight3D.new()
 		room.add_child(light)
-		light.position = Vector3(-3+float(i)*3,2.8,-.5)
+		light.position = Vector3(-2.1+float(i)*2.1,2.55,.15) if party_v5 else Vector3(-3+float(i)*3,2.8,-.5)
 		light.light_color = [Color("#ffc69d"),Color("#c29dff"),Color("#9fcbff")][i]
 		light.omni_range = 5.8 if party_v5 else 7.5
 		light.light_energy = [.68,.42,.62][i] if party_v5 else 1.1
@@ -602,7 +727,7 @@ func _enter() -> void:
 		party_lights.append(table_light)
 	speaker = AudioStreamPlayer3D.new()
 	room.add_child(speaker)
-	speaker.position = Vector3(3,1.25,-3.2)
+	speaker.position = QA_SPEAKER+Vector3.UP*1.25 if party_v5 else Vector3(3,1.25,-3.2)
 	speaker.unit_size = 5.0
 	speaker.max_distance = 25.0
 	speaker.volume_db = -7.0
@@ -620,7 +745,7 @@ func _enter() -> void:
 		business._button("¡Vamos a pasarla bien!",business.close)
 
 func _place_entry_player() -> void:
-	game.player.global_position = ROOM+(Vector3(0,.86,4.9) if party_v5 else (Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8)))
+	game.player.global_position = ROOM+(QA_ENTRY if party_v5 else (Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8)))
 	game.player.velocity = Vector3.ZERO
 	game.first_person = not preview_humans
 	game.yaw = 0.0 if party_v5 else (.55 if preview_humans else 0.0)
@@ -1007,7 +1132,7 @@ func tick(delta: float) -> void:
 	if inside and entry_settle_frames>0:
 		entry_settle_frames -= 1
 		if game.player.global_position.distance_to(ROOM)>12.0:
-			game.player.global_position = ROOM+Vector3(0,.86,3.8)
+			game.player.global_position = ROOM+(QA_ENTRY if party_v5 else Vector3(0,.86,3.8))
 			game.player.velocity = Vector3.ZERO
 			game.player.reset_physics_interpolation()
 		return
@@ -1315,17 +1440,18 @@ func _conversation(topic: int) -> void:
 func _build_refreshments() -> void:
 	rum_model = Node3D.new()
 	room.add_child(rum_model)
-	rum_model.position = Vector3(2.65,.89,2.55)
+	var shift := QA_DRINKS-Vector3(3,0,2.7) if party_v5 else Vector3.ZERO
+	rum_model.position = Vector3(2.65,.89,2.55)+shift
 	business._box(rum_model,Vector3(0,.14,0),Vector3(.11,.28,.11),Color("#996a36"))
 	business._box(rum_model,Vector3(0,.32,0),Vector3(.05,.10,.05),Color("#b68a54"))
 	business._box(rum_model,Vector3(0,.39,0),Vector3(.06,.04,.06),Color("#55452e"))
 	business._box(rum_model,Vector3(0,.14,.061),Vector3(.09,.10,.01),Color("#e9d1a4"))
 	for i in range(3):
-		business._box(room,Vector3(2.45+float(i)*.20,.94,2.91),Vector3(.08,.10,.08),Color("#b8d7d3"))
-	business._box(room,Vector3(3.35,.89,2.55),Vector3(.70,.04,.42),Color("#e1d9c2"))
+		business._box(room,Vector3(2.45+float(i)*.20,.94,2.91)+shift,Vector3(.08,.10,.08),Color("#b8d7d3"))
+	business._box(room,Vector3(3.35,.89,2.55)+shift,Vector3(.70,.04,.42),Color("#e1d9c2"))
 	food_models.clear()
 	for i in range(8):
-		var item: Node3D = business._box(room,Vector3(3.11+float(i%4)*.15,.94,2.45+float(i/4)*.16),Vector3(.10,.06,.07),Color("#b98244"))
+		var item: Node3D = business._box(room,Vector3(3.11+float(i%4)*.15,.94,2.45+float(i/4)*.16)+shift,Vector3(.10,.06,.07),Color("#b98244"))
 		food_models.append(item)
 	_refresh_refreshments()
 
