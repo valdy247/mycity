@@ -184,6 +184,10 @@ const AIRPORT_ANNOUNCEMENTS := ["Atención, pasajeros. Comprueben sus etiquetas 
 const NewGameReset = preload("res://new_game_reset.gd")
 
 func _ready() -> void:
+	# Workshop is an explicit local launch option; skip gameplay and saves.
+	if OS.get_environment("MYCITY_CREATIVE_LAB")=="1" or OS.get_cmdline_user_args().has("--creative-calabozo"):
+		get_tree().change_scene_to_file.call_deferred("res://creative_lab.tscn")
+		return
 	var tree := get_tree()
 	airport_taxi_test = OS.get_cmdline_user_args().has("--test-airport-taxi")
 	var fresh := OS.get_cmdline_user_args().has("--new-story") and not airport_taxi_test
