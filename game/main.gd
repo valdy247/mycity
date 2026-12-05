@@ -175,11 +175,16 @@ func _notification(what: int) -> void:
 func _ready() -> void:
 	_setup_building_reporter.call_deferred()
 	var args := OS.get_cmdline_user_args()
+	var party_qa := args.has("--test-fiesta-v5")
+	if party_qa and not OS.get_user_data_dir().contains("MyCity-Fiesta-QA-"):
+		push_error("Fiesta QA: usa PROBAR_FIESTA.ps1 para aislar la partida de prueba.")
+		get_tree().quit(2)
+		return
 	var fresh := args.has("--new-story")
 	if fresh and not bool(get_tree().get_meta("mycity_new_story_initialized",false)):
 		get_tree().change_scene_to_file.call_deferred("res://airport.tscn")
 		return
-	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival") or args.has("--test-humans") or args.has("--test-daniel-inside") or args.has("--test-daniel-house")
+	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival") or args.has("--test-humans") or args.has("--test-daniel-inside") or args.has("--test-daniel-house") or party_qa
 	print("MyCity HISTORIA: modo=", "adaptación" if adaptation_mode else "clásico", " | datos=",OS.get_user_data_dir())
 	mobile_mode = OS.has_feature("android") or OS.has_feature("ios") or args.has("--touch-controls")
 	if OS.has_feature("web"):
@@ -374,10 +379,13 @@ func _ready() -> void:
 			van.collision_mask = 0
 			van_ground_initialized = true
 			# Register only when the real model has loaded.
-			arrival_story = ArrivalStory.new()
-			add_child(arrival_story)
-			arrival_story.setup(self)
-			print("MyCity HISTORIA: llegada=",arrival_story.phase," | paso=",arrival_story.state.get("step",0)," | Albertico=",business.ledger.stage," | saldo=",business.ledger.cash)
+			if not party_qa:
+				arrival_story = ArrivalStory.new()
+				add_child(arrival_story)
+				arrival_story.setup(self)
+				print("MyCity HISTORIA: llegada=",arrival_story.phase," | paso=",arrival_story.state.get("step",0)," | Albertico=",business.ledger.stage," | saldo=",business.ledger.cash)
+			else:
+				print("Fiesta QA: entrada directa, partida separada en ",OS.get_user_data_dir())
 			if get_tree().has_meta("mycity_city_load_started"):
 				print("MyCity carga (ms): inicialización ciudad y llegada=",Time.get_ticks_msec()-int(get_tree().get_meta("mycity_city_load_started")))
 				get_tree().remove_meta("mycity_city_load_started")
@@ -596,10 +604,12 @@ func _make_player() -> void:
 	cam.far = 320.0 if cuba_world != null else 800.0
 	arm.add_child(cam)
 	add_child(player)
-	if OS.get_cmdline_user_args().has("--mixamo-v5"):
+	var party_qa := OS.get_cmdline_user_args().has("--test-fiesta-v5")
+	if party_qa or OS.get_cmdline_user_args().has("--mixamo-v5"):
 		var candidate := MixamoVisual.new()
 		candidate.name = "MixamoProtagonist"
-		if candidate.attach(avatar): mixamo_visual = candidate
+		var path := "res://characters/local/fiesta/protagonista.glb" if party_qa else MixamoVisual.MODEL_PATH
+		if candidate.attach(avatar,path): mixamo_visual = candidate
 		else: candidate.free()
 	if mixamo_visual==null and HumanoidVisual.available(HumanoidVisual.PLAYER_PATH):
 		var human := HumanoidVisual.new()
@@ -2396,7 +2406,7 @@ func _physics_process(delta: float) -> void:
 			reset_requested = false
 			return
 	if _hold_story_input(): return
-	if carlos_mission!=null and not building_mode: carlos_mission.tick(delta)
+	if carlos_mission!=null and not building_mode and not OS.get_cmdline_user_args().has("--test-fiesta-v5"): carlos_mission.tick(delta)
 	if _hold_story_input(): return
 	if daniel_mission!=null and not building_mode: daniel_mission.tick(delta)
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
