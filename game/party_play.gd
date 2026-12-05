@@ -230,11 +230,12 @@ func _qa_refresh_actions(g: Dictionary,hand: Array) -> void:
 	pass_button.disabled = not can_act or any_legal
 	if is_instance_valid(table_ends):
 		var chain: Array = g.get("chain",[])
-		var left_glow := 1 if can_act and can_left else 0
-		var right_glow := 2 if can_act and can_right else 0
+		# The chain stores its open left value in the first half of the
+		# first tile and its open right value in the second half of the last.
+		# Both ends stay marked regardless of the selected hand tile or turn.
 		if chain.is_empty(): table_ends.update_ends([],[])
-		elif chain.size()==1: table_ends.update_ends([chain.front()],[left_glow|right_glow])
-		else: table_ends.update_ends([chain.front(),chain.back()],[left_glow,right_glow])
+		elif chain.size()==1: table_ends.update_ends([chain.front()],[3])
+		else: table_ends.update_ends([chain.front(),chain.back()],[1,2])
 
 func _update_hand_hud(hand: Array) -> void:
 	if not is_instance_valid(hand_hud): return
