@@ -11,13 +11,13 @@ var proxy_meshes: Array[MeshInstance3D] = []
 var proxy_visibility: Array[bool] = []
 var model: Node3D
 
-func attach(actor: Node3D) -> bool:
-	if not FileAccess.file_exists(MODEL_PATH):
-		push_warning("MyCity V5: falta "+MODEL_PATH+"; se conserva el personaje anterior.")
+func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
+	if not FileAccess.file_exists(model_path):
+		push_warning("MyCity V5: falta "+model_path+"; se conserva el personaje anterior.")
 		return false
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
-	if document.append_from_file(ProjectSettings.globalize_path(MODEL_PATH),state)!=OK:
+	if document.append_from_file(ProjectSettings.globalize_path(model_path),state)!=OK:
 		push_warning("MyCity V5: no se pudo leer GLB.")
 		return false
 	model = document.generate_scene(state,30) as Node3D
