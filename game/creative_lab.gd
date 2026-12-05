@@ -109,9 +109,18 @@ func _build_hanging_lights() -> void:
 		push_warning("MyCity: bombillo_4ta.glb ausente o no válido; se usan las luces anteriores.")
 		return
 	_qa_disable_import_collisions(template)
+	_remove_imported_lights(template)
 	_hanging_lamp(template,Vector3(0,2.76,1.32),"Luz recibidor")
 	_hanging_lamp(template,Vector3(0,2.76,-3.52),"Luz compartimento")
 	template.free()
+
+func _remove_imported_lights(node: Node) -> void:
+	# A GLB may carry embedded lights. The visible bulb is the only source.
+	for child in node.get_children():
+		if child is Light3D:
+			child.free()
+		else:
+			_remove_imported_lights(child)
 
 func _hanging_lamp(template: Node3D,p: Vector3,label: String) -> void:
 	# Preserve the existing editor IDs and transforms, with the upper edge
@@ -143,14 +152,18 @@ func _hanging_lamp(template: Node3D,p: Vector3,label: String) -> void:
 		bulb_center = (lo+hi)*.5
 	var materials: Array[ShaderMaterial] = []
 	_color_hanging_mesh(fitted,fitted.transform,glass_bottom,glass_top,materials)
-	# Real light centered in the glass; its visible emission uses the same energy.
-	var lamp := OmniLight3D.new()
+	# A point source so close to the ceiling creates an exaggerated hotspot.
+	# Keep the origin within the glass but direct the broad beam downwards.
+	var lamp := SpotLight3D.new()
 	root.add_child(lamp)
 	lamp.position = bulb_center
+	lamp.rotation.x = -PI*.5
 	lamp.light_color = Color("#ffd39a")
 	lamp.light_energy = 1.3
-	lamp.omni_range = 4.5
-	lamp.omni_attenuation = 1.45
+	lamp.spot_range = 5.5
+	lamp.spot_angle = 80.0
+	lamp.spot_attenuation = .70
+	lamp.spot_angle_attenuation = .55
 	lamp.shadow_enabled = false
 	root.set_meta("creative_light",lamp)
 	root.set_meta("creative_light_shaders",materials)
@@ -207,7 +220,7 @@ void fragment() {
 	ALBEDO = mix(wire,warm,glass);
 	ROUGHNESS = mix(.78,.32,glass);
 	METALLIC = 0.0;
-	EMISSION = wire*.16*(1.0-glass)+warm*glass*bulb_energy*1.5;
+	EMISSION = wire*.16*(1.0-glass)+warm*glass*min(bulb_energy*.65,1.6);
 }
 """
 	return hanging_surface_shader
