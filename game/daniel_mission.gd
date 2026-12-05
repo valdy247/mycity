@@ -5,6 +5,10 @@ const Domino = preload("res://daniel_domino.gd")
 const Leisure = preload("res://leisure_rules.gd")
 const PartyPlay = preload("res://party_play.gd")
 const Night = preload("res://daniel_night.gd")
+const PartyMixamo = preload("res://party_mixamo.gd")
+var party_v5 := false
+var party_v5_loaded := 0
+const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"invitada_03",919:"invitada_01",925:"invitada_04",923:"invitado_01",931:"monarca",934:"invitado_02",937:"invitada_02"}
 var night: Night
 var food_prop: Node3D
 var food_time := 0.0
@@ -83,7 +87,15 @@ func setup(controller) -> void:
 	if not life.has("daniel_party"): life.daniel_party = {"stage":0,"activities":{},"drinks":0,"domino":{},"contacts":{},"track":0}
 	state = life.daniel_party
 	var args := OS.get_cmdline_user_args()
-	preview_humans = args.has("--test-humans")
+	party_v5 = args.has("--test-fiesta-v5")
+	preview_humans = args.has("--test-humans") or party_v5
+	if party_v5:
+		# Launcher isolates user://. Reset only the QA mission state.
+		state.clear()
+		state.merge({"stage":2,"activities":{},"drinks":0,"domino":{},"contacts":{},"track":0,"night_phase":"party","gathering":"Reunión entre amigos"})
+		var point: Vector3 = world.geography.project(DANIEL_LAT,DANIEL_LON)
+		state.house = {"x":point.x,"y":point.y,"z":point.z}
+		state.house_location_version = HOUSE_LOCATION_VERSION
 	preview_inside = args.has("--test-daniel-inside") or preview_humans
 	preview_enabled = (preview_inside or args.has("--test-daniel-house")) and game.adaptation_mode
 	preview_pending = preview_enabled
@@ -110,12 +122,16 @@ func setup(controller) -> void:
 	exterior.attenuation_filter_cutoff_hz = 1300.0
 	exterior.finished.connect(_next_track)
 	# Reenter the house after restart; never restore the player into an unloaded room.
+	if party_v5:
+		preview_pending = false
+		entry_requested = true
+		return
 	if int(state.stage)>=2 and not night.active() and _find_house():
 		if int(state.stage)==2: _target(false)
 		else: exterior.global_position = _house()+Vector3.UP
 
 func _save() -> void:
-	business.ledger.save_game()
+	if not party_v5: business.ledger.save_game()
 
 func completed() -> bool:
 	return int(state.stage)>=3
@@ -363,11 +379,20 @@ func _label(value: String,p: Vector3) -> void:
 func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	var person := Person.new()
 	room.add_child(person)
+	if party_v5: person.set_meta("party_mixamo_preview",true)
 	person.setup(style)
 	person.position = p
 	person.remove_from_group("social_people")
 	person.remove_from_group("pedestrian_spacing")
 	person.set_meta("citizen_name",name_value)
+	if party_v5:
+		# Two seated guests reuse models for the load test; all seven walking slots remain distinct.
+		var asset := String(PARTY_ASSETS.get(style,"invitado_01"))
+		if not dancing and style==922: asset = "invitada_03"
+		var visual := PartyMixamo.new()
+		visual.name = "PartyMixamo"
+		if visual.attach(person,asset,not dancing and style!=915): party_v5_loaded += 1
+		else: visual.free()
 	if dancing:
 		var entry := {"node":person,"p":p,"phase":float(dancers.size())*.9,"name":name_value,"personality":["sociable","tranquila","alegre","reservado"][dancers.size()%4],"role":"dance","timer":8.0+float(dancers.size())*3.0,"slot":dancers.size()}
 		dancers.append(entry)
@@ -379,6 +404,11 @@ func _enter() -> void:
 	entry_requested = false
 	print("MyCity Daniel entrada: iniciando desde ",game.player.global_position)
 	inside = true
+	party_v5_loaded = 0
+	if party_v5:
+		business.close()
+		if game.garage.inside: game.garage.inside = false
+		game.first_person = false
 	interaction_after = Time.get_ticks_msec()+ENTRY_GRACE_MS
 	game.interact_requested = false
 	if play.active(): play.end_session(false)
@@ -812,6 +842,10 @@ func _next_and_menu() -> void:
 	_music_menu()
 
 func _finish_party() -> void:
+	if party_v5:
+		business.close()
+		get_tree().quit()
+		return
 	if not completed():
 		if night.ready():
 			night.propose()
@@ -833,6 +867,9 @@ func _leave() -> void:
 	business._button("Quedarme",business.close)
 
 func _exit() -> void:
+	if party_v5:
+		get_tree().quit()
+		return
 	business.close()
 	play.end_session(false)
 	inside = false
@@ -906,7 +943,8 @@ func tick(delta: float) -> void:
 			elif not exterior.playing: exterior.play()
 		elif exterior.playing: exterior.stop()
 	if not inside: return
-	if is_instance_valid(human_fps): human_fps.text = "Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second()
+	if is_instance_valid(human_fps):
+		human_fps.text = ("Fiesta QA · %d NPC animados · %d FPS · V: cámara · F: conversar" % [party_v5_loaded,Engine.get_frames_per_second()]) if party_v5 else ("Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second())
 	elapsed += delta
 	play.tick(delta)
 	if food_time>0.0:
@@ -916,7 +954,7 @@ func tick(delta: float) -> void:
 		daniel_actor.animate(delta,false)
 		var direction: Vector3 = game.player.global_position-daniel_actor.global_position
 		if direction.length()<4.0: daniel_actor.rotation.y = lerp_angle(daniel_actor.rotation.y,atan2(direction.x,direction.z),delta*2.0)
-	if not completed() and not play.active() and not business.modal_open():
+	if not party_v5 and not completed() and not play.active() and not business.modal_open():
 		social_elapsed += delta
 		if night.ready() and social_elapsed>=18.0:
 			social_elapsed = 0.0
@@ -926,9 +964,32 @@ func tick(delta: float) -> void:
 	if guest_clock>=1.0:
 		guest_clock = 0.0
 		_refresh_party_phase()
-	_tick_party_events(delta)
+	if not party_v5: _tick_party_events(delta)
 	for entry in dancers:
-		_tick_guest(entry,delta)
+		var before: Vector3 = entry.node.position
+		if party_v5 and business.modal_open():
+			entry.node.animate(delta,false)
+		else: _tick_guest(entry,delta)
+		if party_v5:
+			var person: Person = entry.node
+			var moving := before.distance_to(person.position)>.001
+			var talking := String(entry.role)=="chat" or String(entry.role)=="dance"
+			if talking and not moving and not business.modal_open():
+				var nearest: Person
+				var best := 3.0
+				for other in dancers:
+					var peer: Person = other.node
+					if peer==person or not peer.visible: continue
+					var distance := peer.position.distance_to(person.position)
+					if distance<best: nearest = peer; best = distance
+				if is_instance_valid(nearest):
+					var facing := nearest.position-person.position
+					person.rotation.y = lerp_angle(person.rotation.y,atan2(facing.x,facing.z),minf(delta*3.0,1.0))
+			var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
+			if visual!=null: visual.update_motion(moving,talking)
+	if party_v5 and is_instance_valid(daniel_actor):
+		var host_visual := daniel_actor.get_node_or_null("PartyMixamo") as PartyMixamo
+		if host_visual!=null: host_visual.update_motion(false,business.modal_open() or fposmod(elapsed,11.0)<5.0)
 	if dance_active:
 		if not business.modal_open() or not is_instance_valid(beat_label): dance_active = false
 		else:
@@ -952,7 +1013,7 @@ func _refresh_party_phase() -> void:
 	# First mission always has a celebration, even if the player arrives early.
 	if not completed() or bool(state.get("gathering_pending",false)): count = maxi(4,count)
 	for entry in guests:
-		entry.desired = int(entry.slot)<count and not bool(entry.get("left_early",false))
+		entry.desired = party_v5 or (int(entry.slot)<count and not bool(entry.get("left_early",false)))
 	if not play.active(): business._notify(Leisure.phase_name(minute))
 
 func _invite(name_value: String) -> void:
@@ -1042,7 +1103,7 @@ func _tick_guest(entry: Dictionary,delta: float) -> void:
 	entry.timer = float(entry.timer)-delta
 	if float(entry.timer)<=0.0 and String(entry.role)!="arrive":
 		entry.timer = 12.0+float(posmod(int(entry.slot)*7+floori(elapsed),11))
-		var roles := ["dance","chat","drink","watch"]
+		var roles := ["chat","drink","watch","dance"] if party_v5 else ["dance","chat","drink","watch"]
 		entry.role = roles[posmod(floori(elapsed/10.0)+int(entry.slot),roles.size())]
 		entry.erase("nav_path")
 	var goal: Vector3 = entry.p
