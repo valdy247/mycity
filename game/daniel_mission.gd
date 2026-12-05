@@ -44,6 +44,19 @@ var music_volume := -7.0
 var fallback_music: AudioStreamWAV
 var social_elapsed := 0.0
 var daniel_actor: Person
+# QA host social routine. Sofa and open floor coordinates are room-local.
+const QA_SOFA_FRONT := Vector3(-2.05,0,1.42)
+const QA_SOFA_HOST := Vector3(-2.83,0,1.04)
+const QA_SOFA_GUEST := Vector3(-2.83,0,1.80)
+const QA_SOCIAL_HOST := Vector3(-1.83,0,1.40)
+const QA_SOCIAL_GUEST := Vector3(-1.05,0,1.40)
+var qa_host_phase := "approach_sofa"
+var qa_host_time := 0.0
+var qa_host_partner: Person
+var qa_host_route: Array[Vector3] = []
+var qa_partner_route: Array[Vector3] = []
+var qa_last_partner := ""
+var qa_host_rng := RandomNumberGenerator.new()
 # Dedicated interior layer: the old position overlapped Albertico's room at (60,110,0).
 # Exterior GPS, music and entrance remain tied to the saved WGS84 doorway.
 const ROOM := Vector3(65,140,0)
@@ -772,6 +785,12 @@ func _enter() -> void:
 	print("MyCity Daniel entrada: iniciando desde ",game.player.global_position)
 	inside = true
 	party_v5_loaded = 0
+	qa_host_phase = "approach_sofa"
+	qa_host_time = 0.0
+	qa_host_partner = null
+	qa_host_route.clear()
+	qa_partner_route.clear()
+	qa_host_rng.randomize()
 	if party_v5:
 		business.close()
 		if game.garage.inside:
@@ -1354,7 +1373,7 @@ func tick(delta: float) -> void:
 	if food_time>0.0:
 		food_time = maxf(0.0,food_time-delta)
 		if food_time<=0.0 and is_instance_valid(food_prop): food_prop.queue_free()
-	if is_instance_valid(daniel_actor):
+	if not party_v5 and is_instance_valid(daniel_actor):
 		daniel_actor.animate(delta,false)
 		var direction: Vector3 = game.player.global_position-daniel_actor.global_position
 		if direction.length()<4.0: daniel_actor.rotation.y = lerp_angle(daniel_actor.rotation.y,atan2(direction.x,direction.z),delta*2.0)
@@ -1370,11 +1389,10 @@ func tick(delta: float) -> void:
 		_refresh_party_phase()
 	if not party_v5: _tick_party_events(delta)
 	for entry in dancers:
-		if party_v5: _qa_tick_guest(entry,delta)
+		if party_v5:
+			if entry.node!=qa_host_partner: _qa_tick_guest(entry,delta)
 		else: _tick_guest(entry,delta)
-	if party_v5 and is_instance_valid(daniel_actor):
-		var host_visual := daniel_actor.get_node_or_null("PartyMixamo") as PartyMixamo
-		if host_visual!=null: host_visual.update_motion(false,business.modal_open() or fposmod(elapsed,11.0)<5.0,delta)
+	if party_v5 and is_instance_valid(daniel_actor): _qa_tick_host(delta)
 	if dance_active:
 		if not business.modal_open() or not is_instance_valid(beat_label): dance_active = false
 		else:
@@ -1388,6 +1406,172 @@ func tick(delta: float) -> void:
 	if drink_time>0.0:
 		drink_time = maxf(0.0,drink_time-delta)
 		if drink_time<=0.0 and is_instance_valid(drink_prop): drink_prop.queue_free()
+
+# Move on the open aisle, with player and guest clearance. A reserved
+# partner is controlled here instead of by the normal wandering routine.
+func _qa_social_move(person: Person,route: Array[Vector3],delta: float) -> bool:
+	if route.is_empty(): return true
+	var target := route.front()
+	var offset: Vector3 = target-person.position
+	offset.y = 0.0
+	if offset.length()<.075:
+		route.pop_front()
+		return route.is_empty()
+	var next := person.position.move_toward(target,delta*.92)
+	var player_at: Vector3 = game.player.global_position-ROOM
+	player_at.y = next.y
+	var blocked := next.distance_to(player_at)<.66 and next.distance_to(player_at)<person.position.distance_to(player_at)
+	for entry in guests:
+		var peer: Person = entry.node
+		if peer==person or not is_instance_valid(peer): continue
+		if next.distance_to(peer.position)<.48 and next.distance_to(peer.position)<person.position.distance_to(peer.position): blocked = true
+	if person!=daniel_actor and is_instance_valid(daniel_actor):
+		if next.distance_to(daniel_actor.position)<.48 and next.distance_to(daniel_actor.position)<person.position.distance_to(daniel_actor.position): blocked = true
+	person.rotation.y = lerp_angle(person.rotation.y,atan2(offset.x,offset.z),minf(1.0,delta*7.0))
+	var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
+	if not blocked: person.position = next
+	if visual!=null: visual.update_motion(not blocked,false,delta,.92)
+	else: person.animate(delta,not blocked,.92)
+	return false
+
+func _qa_social_pose(person: Person,clip: String,delta: float,face: float,seated_now: bool = false,lean: float = 0.0,sway: float = 0.0) -> void:
+	if not is_instance_valid(person): return
+	person.rotation.y = lerp_angle(person.rotation.y,face,minf(1.0,delta*6.0))
+	var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
+	if visual!=null:
+		visual.seated = seated_now
+		visual.position.y = lerpf(visual.position.y,.025 if seated_now else 0.0,minf(1.0,delta*7.0))
+		visual.rotation.x = lerpf(visual.rotation.x,lean,minf(1.0,delta*5.0))
+		visual.rotation.z = lerpf(visual.rotation.z,sway,minf(1.0,delta*8.0))
+		var key := clip
+		if not visual.clips.has(key): key = "sitting" if seated_now else "talk"
+		visual.play_motion(key,.85)
+	else: person.animate(delta,false)
+
+func _qa_social_stand(person: Person) -> void:
+	if not is_instance_valid(person): return
+	var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
+	if visual!=null:
+		visual.seated = false
+		visual.rotation = Vector3.ZERO
+		visual.position.y = 0.0
+		visual.play_motion("idle")
+
+func _qa_host_next(phase: String) -> void:
+	qa_host_phase = phase
+	qa_host_time = 0.0
+
+func _qa_host_release() -> void:
+	if is_instance_valid(qa_host_partner): _qa_social_stand(qa_host_partner)
+	qa_host_partner = null
+	qa_partner_route.clear()
+	qa_host_route.clear()
+	_qa_social_stand(daniel_actor)
+	_qa_host_next("approach_sofa")
+
+func _qa_host_invite() -> bool:
+	var candidates: Array[Person] = []
+	for entry in dancers:
+		var person: Person = entry.node
+		if String(entry.name) not in ["Laura","María","Ana"] or not is_instance_valid(person): continue
+		if not person.visible or not person.has_node("PartyMixamo"): continue
+		candidates.append(person)
+	if candidates.is_empty(): return false
+	var choice := qa_host_rng.randi_range(0,candidates.size()-1)
+	if candidates.size()>1 and String(candidates[choice].get_meta("citizen_name",""))==qa_last_partner: choice = (choice+1)%candidates.size()
+	qa_host_partner = candidates[choice]
+	qa_last_partner = String(qa_host_partner.get_meta("citizen_name",""))
+	# The sides of the domino table are connected by the open strip at z=1.4.
+	var side := -2.12 if qa_host_partner.position.x<0.0 else 2.08
+	qa_partner_route.assign([Vector3(side,0,qa_host_partner.position.z),Vector3(side,0,1.40),QA_SOCIAL_GUEST])
+	qa_host_route.assign([QA_SOCIAL_HOST])
+	return true
+
+func _qa_tick_host(delta: float) -> void:
+	var host := daniel_actor
+	if business.modal_open(): return
+	qa_host_time += delta
+	var peer := qa_host_partner
+	if not is_instance_valid(peer) and qa_host_phase in ["meet","chat","dance","sofa_pair","sit_pair","kiss","sofa_chat","return_guest"]:
+		_qa_host_release()
+		return
+	match qa_host_phase:
+		"approach_sofa":
+			if qa_host_route.is_empty(): qa_host_route.assign([QA_SOFA_FRONT])
+			if _qa_social_move(host,qa_host_route,delta):
+				_qa_host_next("sit_alone")
+			elif qa_host_time>16.0:
+				qa_host_route.clear()
+				_qa_host_next("idle")
+		"sit_alone":
+			host.position = host.position.move_toward(QA_SOFA_HOST,delta*1.8)
+			_qa_social_pose(host,"sitting",delta,PI*.5,true)
+			if qa_host_time>7.0: _qa_host_next("stand")
+		"stand":
+			_qa_social_stand(host)
+			host.position = host.position.move_toward(QA_SOFA_FRONT,delta*1.3)
+			if host.position.distance_to(QA_SOFA_FRONT)<.07:
+				if _qa_host_invite(): _qa_host_next("meet")
+				else: _qa_host_next("idle")
+		"meet":
+			var host_ready := _qa_social_move(host,qa_host_route,delta)
+			var guest_ready := _qa_social_move(peer,qa_partner_route,delta)
+			if host_ready: _qa_social_pose(host,"talk",delta,PI*.5)
+			if guest_ready: _qa_social_pose(peer,"idle",delta,-PI*.5)
+			if host_ready and guest_ready: _qa_host_next("chat")
+			elif qa_host_time>24.0: _qa_host_release()
+		"chat":
+			_qa_social_pose(host,"talk" if fposmod(qa_host_time,5.0)<2.5 else "idle",delta,PI*.5)
+			_qa_social_pose(peer,"idle" if fposmod(qa_host_time,5.0)<2.5 else "talk",delta,-PI*.5)
+			if qa_host_time>7.0: _qa_host_next("dance")
+		"dance":
+			var beat := _rhythm_clock()*TAU/_period()
+			var sway := sin(beat)*.085
+			var step := sin(beat*.5)*.12
+			var moving := not music_paused and not power_cut
+			host.position = QA_SOCIAL_HOST+Vector3(0,0,step if moving else 0.0)
+			peer.position = QA_SOCIAL_GUEST+Vector3(0,0,-step if moving else 0.0)
+			_qa_social_pose(host,"dance" if moving else "talk",delta,PI*.5,false,0.0,sway if moving else 0.0)
+			_qa_social_pose(peer,"dance" if moving else "talk",delta,-PI*.5,false,0.0,-sway if moving else 0.0)
+			if qa_host_time>12.0:
+				_qa_social_stand(host)
+				_qa_social_stand(peer)
+				qa_host_route.assign([Vector3(-2.04,0,1.04)])
+				qa_partner_route.assign([Vector3(-2.04,0,1.80)])
+				_qa_host_next("sofa_pair")
+		"sofa_pair":
+			var host_ready := _qa_social_move(host,qa_host_route,delta)
+			var guest_ready := _qa_social_move(peer,qa_partner_route,delta)
+			if host_ready and guest_ready: _qa_host_next("sit_pair")
+			elif qa_host_time>15.0: _qa_host_release()
+		"sit_pair":
+			host.position = host.position.move_toward(QA_SOFA_HOST,delta*1.4)
+			peer.position = peer.position.move_toward(QA_SOFA_GUEST,delta*1.4)
+			_qa_social_pose(host,"sitting_talking",delta,PI*.5,true)
+			_qa_social_pose(peer,"sitting",delta,PI*.5,true)
+			if qa_host_time>6.0: _qa_host_next("kiss" if qa_host_rng.randf()<.7 else "sofa_chat")
+		"kiss":
+			# Brief mutual lean; use a dedicated kiss clip if one is added later.
+			var weight := sin(clampf(qa_host_time/2.8,0.0,1.0)*PI)
+			_qa_social_pose(host,"kiss",delta,PI*.5-.65*weight,true,.16*weight,-.13*weight)
+			_qa_social_pose(peer,"sitting",delta,PI*.5+.65*weight,true,.16*weight,.13*weight)
+			if qa_host_time>2.8: _qa_host_next("sofa_chat")
+		"sofa_chat":
+			_qa_social_pose(host,"sitting",delta,PI*.5,true)
+			_qa_social_pose(peer,"sitting_talking",delta,PI*.5,true)
+			if qa_host_time>6.0:
+				_qa_social_stand(peer)
+				qa_partner_route.assign([Vector3(-2.04,0,1.80),Vector3(-2.04,0,1.42)])
+				_qa_host_next("return_guest")
+		"return_guest":
+			_qa_social_pose(host,"sitting",delta,PI*.5,true)
+			if _qa_social_move(peer,qa_partner_route,delta) or qa_host_time>10.0:
+				qa_host_partner = null
+				qa_partner_route.clear()
+				_qa_host_next("sit_alone")
+		_:
+			_qa_social_pose(host,"idle",delta,PI*.5)
+			if qa_host_time>4.0: _qa_host_next("approach_sofa")
 
 func _qa_tick_guest(entry: Dictionary,delta: float) -> void:
 	var person: Person = entry.node
