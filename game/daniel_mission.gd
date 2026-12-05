@@ -23,6 +23,17 @@ const QA_SPEAKER := Vector3(2.65,0,-2.37)
 const QA_SEATS := [Vector3(-1.20,0,-.7),Vector3(0,0,-1.90),Vector3(0,0,.50),Vector3(1.20,0,-.7)]
 const QA_SEAT_HEIGHTS := [.374,.419,.395,.42]
 const QA_FURNITURE_DIR := "res://characters/local/fiesta/"
+# Raw local GLBs are decoded once per session, then instantiated from a
+# detached template. Meshes and textures remain shared; node transforms do not.
+var qa_prop_templates: Dictionary = {}
+var qa_prop_cache_hits := 0
+var qa_prop_imports := 0
+var qa_prop_import_ms := 0
+
+func _exit_tree() -> void:
+	for template in qa_prop_templates.values():
+		if is_instance_valid(template): template.free()
+	qa_prop_templates.clear()
 var night: Night
 var food_prop: Node3D
 var food_time := 0.0
@@ -411,13 +422,28 @@ func _solid(p: Vector3,size: Vector3,color: Color) -> void:
 func _label(value: String,p: Vector3) -> void:
 	business._label(room,value,p)
 
-func _qa_asset(name_value: String,p: Vector3,angle: float = 0.0,y_scale: float = 1.0) -> bool:
+func _qa_prop_instance(name_value: String) -> Node3D:
 	var path := QA_FURNITURE_DIR+name_value+".glb"
-	if not FileAccess.file_exists(path): return false
+	if not FileAccess.file_exists(path): return null
+	if qa_prop_templates.has(path):
+		var cached := qa_prop_templates[path] as Node3D
+		if is_instance_valid(cached):
+			qa_prop_cache_hits += 1
+			return cached.duplicate() as Node3D
+	var started := Time.get_ticks_msec()
 	var doc := GLTFDocument.new()
 	var data := GLTFState.new()
-	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
+	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return null
 	var obj := doc.generate_scene(data) as Node3D
+	if obj==null: return null
+	_qa_disable_import_collisions(obj)
+	qa_prop_templates[path] = obj
+	qa_prop_imports += 1
+	qa_prop_import_ms += Time.get_ticks_msec()-started
+	return obj.duplicate() as Node3D
+
+func _qa_asset(name_value: String,p: Vector3,angle: float = 0.0,y_scale: float = 1.0) -> bool:
+	var obj := _qa_prop_instance(name_value)
 	if obj==null: return false
 	room.add_child(obj)
 	obj.position = p
@@ -497,12 +523,7 @@ func _qa_speaker_materials(node: Node) -> void:
 	for child in node.get_children(): _qa_speaker_materials(child)
 
 func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0,solid: bool = true,exact_size: bool = false) -> bool:
-	var path := QA_FURNITURE_DIR+name_value+".glb"
-	if not FileAccess.file_exists(path): return false
-	var doc := GLTFDocument.new()
-	var data := GLTFState.new()
-	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
-	var obj := doc.generate_scene(data) as Node3D
+	var obj := _qa_prop_instance(name_value)
 	if obj==null: return false
 	var bounds := _qa_mesh_bounds(obj,obj.transform)
 	if not bounds.has_volume():
@@ -741,6 +762,12 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 
 func _enter() -> void:
 	if inside: return
+	var enter_started := Time.get_ticks_msec()
+	var prop_started := 0
+	var npc_started := 0
+	qa_prop_cache_hits = 0
+	qa_prop_imports = 0
+	qa_prop_import_ms = 0
 	entry_requested = false
 	print("MyCity Daniel entrada: iniciando desde ",game.player.global_position)
 	inside = true
@@ -807,8 +834,10 @@ func _enter() -> void:
 		human_fps.add_theme_constant_override("outline_size",4)
 		human_fps.text = "Prueba de dos personajes · V: cambiar cámara"
 	if party_v5:
+		prop_started = Time.get_ticks_msec()
 		_qa_furniture()
 		_build_refreshments()
+		print("MyCity carga (ms): muebles=",Time.get_ticks_msec()-prop_started," | GLB nuevos=",qa_prop_imports," | reutilizados=",qa_prop_cache_hits," | decode ms=",qa_prop_import_ms)
 	else:
 		_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
 		for x in [-.65,.65]:
@@ -841,6 +870,7 @@ func _enter() -> void:
 		var cake_base := QA_DRINKS if party_v5 else Vector3(3,0,2.7)
 		business._box(room,cake_base+Vector3.UP*.96,Vector3(.36,.16,.36),Color("#ead3b0"))
 		for i in range(4): business._box(room,cake_base+Vector3(-.12+float(i)*.08,1.10,0),Vector3(.015,.12,.015),Color("#d67584"))
+	npc_started = Time.get_ticks_msec()
 	for i in range(3):
 		var p: Vector3 = QA_SEATS[i] if party_v5 else [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
 		var guest := _guest(920+i,p,(["Mario","Luis","Sofía"] if party_v5 else ["Mario","Luis","Rafa"])[i],false)
@@ -860,6 +890,7 @@ func _enter() -> void:
 			_guest([919,922,925,923][i],p,["Laura","María","Ana","Javier"][i],true)
 		for i in range(3):
 			_guest([931,934,937][i],Vector3(-1.8+float(i)*1.0,0,3.1),["Lili","Elena","Nora"][i],true)
+	if party_v5: print("MyCity carga (ms): invitados=",Time.get_ticks_msec()-npc_started)
 	for i in range(3):
 		var light := OmniLight3D.new()
 		room.add_child(light)
@@ -891,6 +922,7 @@ func _enter() -> void:
 	_refresh_party_phase()
 	_play_track()
 	print("MyCity Daniel entrada: terminada | jugador=",game.player.global_position)
+	if party_v5: print("MyCity carga (ms): fiesta total=",Time.get_ticks_msec()-enter_started)
 	if not bool(state.get("welcomed",false)):
 		state.welcomed = true
 		_save()
@@ -1633,12 +1665,7 @@ func _qa_glass_materials(node: Node,material: StandardMaterial3D) -> void:
 	for child in node.get_children(): _qa_glass_materials(child,material)
 
 func _qa_glass(parent: Node3D,p: Vector3) -> bool:
-	var path := QA_FURNITURE_DIR+"vaso_daniel.glb"
-	if not FileAccess.file_exists(path): return false
-	var doc := GLTFDocument.new()
-	var data := GLTFState.new()
-	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
-	var obj := doc.generate_scene(data) as Node3D
+	var obj := _qa_prop_instance("vaso_daniel")
 	if obj==null: return false
 	var bounds := _qa_mesh_bounds(obj,obj.transform)
 	if not bounds.has_volume():
