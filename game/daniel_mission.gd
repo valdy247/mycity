@@ -12,8 +12,8 @@ const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"inv
 const QA_ROUTES := [
 	[Vector3(-2.35,0,-1.75),Vector3(-2.35,0,-.75),Vector3(-2.35,0,-1.75)],
 	[Vector3(-2.35,0,.25),Vector3(-2.30,0,.95),Vector3(-2.35,0,.25)],
-	[Vector3(2.55,0,-1.15),Vector3(2.55,0,-.35),Vector3(2.55,0,.25)],
-	[Vector3(1.55,0,1.05),Vector3(1.55,0,1.65),Vector3(1.9,0,1.65)]
+	[Vector3(2.85,0,-.85),Vector3(2.85,0,-.10),Vector3(2.85,0,-.85)],
+	[Vector3(2.85,0,.80),Vector3(2.85,0,1.40),Vector3(2.85,0,.80)]
 ]
 const QA_ENTRY := Vector3(0,.86,2.95)
 const QA_DOOR := Vector3(0,1.05,3.70)
@@ -425,6 +425,64 @@ func _qa_asset(name_value: String,p: Vector3,angle: float = 0.0,y_scale: float =
 	obj.scale.y = y_scale
 	return true
 
+# Imported furniture is fitted to a real-world footprint, even if the GLB
+# has a non-metric scale or its origin is not on the floor.
+func _qa_mesh_bounds(node: Node3D,transform_from_root: Transform3D) -> AABB:
+	var bounds := AABB()
+	var found := false
+	if node is MeshInstance3D:
+		var mesh_node := node as MeshInstance3D
+		if mesh_node.mesh != null:
+			bounds = transform_from_root * mesh_node.get_aabb()
+			found = true
+	for child in node.get_children():
+		if not child is Node3D: continue
+		var item := child as Node3D
+		var part := _qa_mesh_bounds(item,transform_from_root*item.transform)
+		if not part.has_volume(): continue
+		bounds = bounds.merge(part) if found else part
+		found = true
+	return bounds
+
+func _qa_disable_import_collisions(node: Node) -> void:
+	if node is CollisionObject3D:
+		var body := node as CollisionObject3D
+		body.collision_layer = 0
+		body.collision_mask = 0
+	for child in node.get_children(): _qa_disable_import_collisions(child)
+
+func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false) -> bool:
+	var path := QA_FURNITURE_DIR+name_value+".glb"
+	if not FileAccess.file_exists(path): return false
+	var doc := GLTFDocument.new()
+	var data := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
+	var obj := doc.generate_scene(data) as Node3D
+	if obj==null: return false
+	var bounds := _qa_mesh_bounds(obj,obj.transform)
+	if not bounds.has_volume():
+		obj.free()
+		return false
+	var fit := Node3D.new()
+	fit.name = name_value
+	room.add_child(fit)
+	fit.add_child(obj)
+	_qa_disable_import_collisions(obj)
+	if align_long and (bounds.size.x>bounds.size.z)!=(limit.x>limit.z):
+		var turn := Basis(Vector3.UP,PI*.5)
+		obj.transform = Transform3D(turn,Vector3.ZERO)*obj.transform
+		bounds = _qa_mesh_bounds(obj,obj.transform)
+	var factor := minf(limit.x/bounds.size.x,minf(limit.y/bounds.size.y,limit.z/bounds.size.z))
+	fit.scale = Vector3.ONE*factor
+	var bottom_center := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
+	fit.position = p-bottom_center*factor
+	var extent := bounds.size*factor
+	# One predictable inset collider instead of imported invisible hitboxes.
+	var collision_size := Vector3(maxf(.05,extent.x-.04),minf(extent.y,.95),maxf(.05,extent.z-.04))
+	_qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size)
+	print("MyCity furniture: ",name_value," | fitted ",extent)
+	return true
+
 func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> void:
 	var body := StaticBody3D.new()
 	room.add_child(body)
@@ -442,7 +500,18 @@ func _qa_house_shell() -> void:
 	var trim := Color("#665042")
 	var floor_color := Color("#8b8072")
 	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color)
-	_solid(Vector3(-3.4,1.43,-1.1),Vector3(.16,2.86,9.8),plaster)
+	# Door from the kitchen into Daniel's separate bedroom.
+	for section in [Vector2(-6.0,-4.65),Vector2(-3.45,3.8)]:
+		_solid(Vector3(-3.4,1.43,(section.x+section.y)*.5),Vector3(.16,2.86,section.y-section.x),plaster)
+	_solid(Vector3(-3.4,2.50,-4.05),Vector3(.16,.72,1.20),plaster)
+	for edge in [-4.65,-3.45]:
+		business._box(room,Vector3(-3.4,1.05,edge),Vector3(.21,2.10,.045),trim)
+	business._box(room,Vector3(-3.4,2.10,-4.05),Vector3(.21,.06,1.20),trim)
+	_solid(Vector3(-5.0,-.10,-4.45),Vector3(3.2,.20,3.10),floor_color)
+	_solid(Vector3(-6.60,1.43,-4.45),Vector3(.16,2.86,3.10),plaster)
+	for z in [-5.92,-2.98]:
+		_solid(Vector3(-5.0,1.43,z),Vector3(3.2,2.86,.16),plaster)
+	_solid(Vector3(-5.0,2.88,-4.45),Vector3(3.2,.14,3.10),Color("#c5bba9"))
 	_solid(Vector3(3.4,1.43,-1.1),Vector3(.16,2.86,9.8),plaster)
 	_solid(Vector3(0,1.43,-5.92),Vector3(6.8,2.86,.16),plaster)
 	_solid(Vector3(0,1.43,3.72),Vector3(6.8,2.86,.16),plaster)
@@ -477,12 +546,21 @@ func _qa_home_details() -> void:
 	var metal := Color("#8c9290")
 	var dark := Color("#414547")
 	# Living-room sofa along the side wall, leaving a walking strip beside the table.
-	_solid(Vector3(-2.98,.22,1.42),Vector3(.68,.44,1.60),wood)
-	business._box(room,Vector3(-3.20,.59,1.42),Vector3(.21,.70,1.60),Color("#777c65"))
-	for z in [1.04,1.80]:
-		business._box(room,Vector3(-2.92,.47,z),Vector3(.55,.17,.74),Color("#98967e"))
-	for z in [.64,2.20]:
-		business._box(room,Vector3(-2.98,.55,z),Vector3(.68,.24,.12),Color("#777c65"))
+	if not _qa_fitted_asset("mueble_daniel",Vector3(-2.93,0,1.42),Vector3(.75,1.10,1.75),true):
+		_solid(Vector3(-2.98,.22,1.42),Vector3(.68,.44,1.60),wood)
+		business._box(room,Vector3(-3.20,.59,1.42),Vector3(.21,.70,1.60),Color("#777c65"))
+		for z in [1.04,1.80]:
+			business._box(room,Vector3(-2.92,.47,z),Vector3(.55,.17,.74),Color("#98967e"))
+		for z in [.64,2.20]:
+			business._box(room,Vector3(-2.98,.55,z),Vector3(.68,.24,.12),Color("#777c65"))
+	# Private bedroom; a full-size bed and small bedside table.
+	if not _qa_fitted_asset("cama_daniel",Vector3(-5.57,0,-4.67),Vector3(1.45,1.00,2.00),true):
+		_solid(Vector3(-5.57,.22,-4.67),Vector3(1.40,.44,1.98),wood)
+		business._box(room,Vector3(-5.57,.51,-4.67),Vector3(1.36,.16,1.94),cream)
+		business._box(room,Vector3(-5.57,.65,-5.50),Vector3(1.38,.90,.075),wood)
+		business._box(room,Vector3(-5.57,.64,-5.28),Vector3(.70,.10,.34),Color("#ebe3d4"))
+	_solid(Vector3(-4.45,.27,-5.55),Vector3(.44,.54,.43),wood)
+	business._box(room,Vector3(-4.45,.57,-5.55),Vector3(.44,.06,.43),cream)
 	# TV and simple sideboard, mounted against the front wall away from the entrance.
 	_solid(Vector3(-2.55,.33,3.36),Vector3(1.20,.66,.38),wood)
 	business._box(room,Vector3(-2.55,.94,3.48),Vector3(.88,.52,.09),dark)
@@ -526,7 +604,7 @@ func _qa_home_details() -> void:
 	business._box(room,Vector3(3.13,2.10,-5.48),Vector3(.24,.04,.16),metal)
 	business._box(room,Vector3(2.42,2.20,-4.99),Vector3(1.60,.035,.035),metal)
 	# Warm domestic lighting in the two rear rooms.
-	for p in [Vector3(-1.40,2.55,-4.46),Vector3(1.94,2.55,-4.46)]:
+	for p in [Vector3(-1.40,2.55,-4.46),Vector3(1.94,2.55,-4.46),Vector3(-5.0,2.55,-4.45)]:
 		business._box(room,p+Vector3.UP*.22,Vector3(.26,.08,.26),cream)
 		var lamp := OmniLight3D.new()
 		room.add_child(lamp)
@@ -548,13 +626,15 @@ func _qa_furniture() -> void:
 		if not _qa_asset("silla_domino",p,angle,h/.40):
 			business._box(room,p+Vector3(0,h-.025,0),Vector3(.49,.05,.48),Color("#725b42"))
 		var center := p+Vector3(0,h*.5,-.10).rotated(Vector3.UP,angle)
-		_qa_collision(center,Vector3(.49,h,.48),angle)
+		# Keep the seat solid without blocking the entire space beneath it.
+		_qa_collision(center,Vector3(.34,h,.34),angle)
 	if not _qa_asset("mesa_bebidas",QA_DRINKS):
 		business._box(room,QA_DRINKS+Vector3.UP*.815,Vector3(1.6,.055,.9),Color("#725b42"))
 	_qa_collision(QA_DRINKS+Vector3.UP*.425,Vector3(1.6,.85,.9))
-	if not _qa_asset("altavoz",QA_SPEAKER):
-		business._box(room,QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5),Color("#30343c"))
-	_qa_collision(QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5))
+	if not _qa_fitted_asset("equipo_musica_daniel",QA_SPEAKER,Vector3(.85,1.45,.50)):
+		if not _qa_asset("altavoz",QA_SPEAKER):
+			business._box(room,QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5),Color("#30343c"))
+		_qa_collision(QA_SPEAKER+Vector3.UP*.725,Vector3(.85,1.45,.5))
 	for x in [-2.15,0.0,2.15]:
 		business._box(room,Vector3(x,2.76,-.5),Vector3(.30,.08,.30),Color("#ded1ae"))
 	_qa_home_details()
