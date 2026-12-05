@@ -297,6 +297,7 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		(item as Label3D).layers = 0
 	# Explicit story and airport attachments run before the deferred watcher.
 	# Daniel keeps his dedicated story rig before generic streaming begins.
+	if has_meta("party_mixamo_preview"): return
 	if style==915 and not worker and not ambient and DanielHumanoid.available():
 		_attach_daniel_humanoid.call_deferred()
 	_request_real_visual.call_deferred()
