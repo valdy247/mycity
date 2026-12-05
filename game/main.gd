@@ -1420,6 +1420,16 @@ func _home_return_input(event: InputEvent) -> bool:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
+		var editor = daniel_mission.creative
+		if is_instance_valid(editor):
+			if editor.active:
+				editor.handle(event)
+				return
+			if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2:
+				if not daniel_mission.play.active():
+					business.close()
+					editor.open()
+				return
 		if daniel_mission.play.active():
 			daniel_mission.play.handle(event)
 			return
@@ -2081,7 +2091,7 @@ func _update_hud() -> void:
 		return
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
 		status.visible = not daniel_mission.play.active()
-		status.text = "CASA DE DANIEL · PRUEBA V2\nWASD · V cámara · R recuperar\n"+daniel_mission.action_text()
+		status.text = "CASA DE DANIEL · PRUEBA V2\nWASD · V cámara · R recuperar · F2 creativo\n"+daniel_mission.action_text()
 		performance_label.hide()
 		gps_label.hide()
 		if is_instance_valid(business.mission_panel): business.mission_panel.hide()
@@ -2458,6 +2468,10 @@ func _physics_process(delta: float) -> void:
 		return
 	# Isolated mission preview: no other city controller owns the player.
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5:
+		if is_instance_valid(daniel_mission.creative) and daniel_mission.creative.active:
+			daniel_mission.creative.tick(delta)
+			player.velocity = Vector3.ZERO
+			return
 		daniel_mission.tick(delta)
 		if daniel_mission.inside: _tick_party_qa_player(delta)
 		return
