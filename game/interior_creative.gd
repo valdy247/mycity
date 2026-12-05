@@ -20,6 +20,8 @@ var solid_box: CheckBox
 var light_panel: VBoxContainer
 var light_slider: HSlider
 var light_value: Label
+var material_panel: VBoxContainer
+var material_mode: OptionButton
 var paint: ColorPickerButton
 var hint: Label
 var dialog: FileDialog
@@ -139,6 +141,16 @@ func _make_ui() -> void:
 	_button(light_actions,"Normal",_set_light.bind(1.0))
 	_button(light_actions,"Más luz",_set_light.bind(2.0))
 	light_panel.hide()
+	material_panel = VBoxContainer.new()
+	col.add_child(material_panel)
+	var material_label := Label.new()
+	material_label.text = "Material del objeto"
+	material_panel.add_child(material_label)
+	material_mode = OptionButton.new()
+	for label in ["Color corregido","Original GLB","Sin iluminación (ver textura)"]:
+		material_mode.add_item(label)
+	material_panel.add_child(material_mode)
+	material_mode.item_selected.connect(_material_changed)
 	var tools := HBoxContainer.new()
 	col.add_child(tools)
 	_button(tools,"Colocar",_place_mode)
@@ -227,7 +239,7 @@ func tick(delta: float) -> void:
 # Control consumes unhandled events. Leave the inspector and popups alone.
 func handle_scene_pointer(event: InputEvent) -> bool:
 	if not active: return false
-	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible: return false
+	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible: return false
 	if event is InputEventMouseMotion and dragging:
 		handle(event)
 		return true
@@ -383,6 +395,8 @@ func _sync() -> void:
 	for i in range(fields.size()): fields[i].editable = valid and (not is_light or i<6)
 	solid_box.disabled = not valid or is_light
 	light_panel.visible = is_light
+	material_panel.visible = valid and not is_light and not bool(records.get(selected,{}).get("base",false))
+	if material_panel.visible: material_mode.select(clampi(int(records[selected].get("material_mode",0)),0,2))
 	if is_light:
 		var lamp := nodes[selected].get_meta("creative_light") as Light3D
 		light_slider.value = lamp.light_energy
@@ -487,12 +501,59 @@ func _paint(value: Color) -> void:
 func _open_import() -> void:
 	dialog.popup_centered_ratio(.75)
 
+# Keep the imported albedo, UVs, vertex colors and texture resources.
+# Material overrides are per instance, never edits to the source GLB.
+func _apply_import_material(node: Node,mode: int) -> void:
+	if node is MeshInstance3D:
+		var mesh_node := node as MeshInstance3D
+		if mesh_node.mesh!=null:
+			if not mesh_node.has_meta("creative_original_materials"):
+				var originals: Array[Material] = []
+				for i in range(mesh_node.mesh.get_surface_count()):
+					originals.append(mesh_node.get_active_material(i))
+				mesh_node.set_meta("creative_original_materials",originals)
+			var stored: Array = mesh_node.get_meta("creative_original_materials")
+			for i in range(stored.size()):
+				var original := stored[i] as BaseMaterial3D
+				if mode==1 or original==null:
+					mesh_node.set_surface_override_material(i,stored[i])
+					continue
+				var mat := original.duplicate() as BaseMaterial3D
+				# Some generated assets use a black tint over valid baked colors.
+				var tint := mat.albedo_color
+				if mat.albedo_texture!=null and maxf(tint.r,maxf(tint.g,tint.b))<.035:
+					mat.albedo_color = Color(1.0,1.0,1.0,tint.a)
+				if mode==2:
+					mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				elif mat.shading_mode!=BaseMaterial3D.SHADING_MODE_UNSHADED:
+					mat.metallic = minf(mat.metallic,.15)
+					mat.metallic_texture = null
+					mat.roughness = maxf(mat.roughness,.48)
+					mat.ao_enabled = false
+					if not mat.emission_enabled:
+						mat.emission_enabled = true
+						mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+						mat.emission = mat.albedo_color
+						mat.emission_texture = mat.albedo_texture
+						mat.emission_energy_multiplier = .32
+					else:
+						mat.emission_energy_multiplier = maxf(mat.emission_energy_multiplier,.32)
+				mesh_node.set_surface_override_material(i,mat)
+	for child in node.get_children(): _apply_import_material(child,mode)
+
+func _material_changed(mode: int) -> void:
+	if updating or not nodes.has(selected) or _is_light(selected): return
+	records[selected].material_mode = mode
+	_apply_import_material(nodes[selected],mode)
+	_note("Material actualizado. Guarda para conservarlo.")
+
 func _template(asset: String) -> Node3D:
 	if templates.has(asset): return (templates[asset] as Node3D).duplicate() as Node3D
 	var path := ASSETS+asset
 	if asset!=asset.get_file() or not asset.ends_with(".glb") or not FileAccess.file_exists(path): return null
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
+	state.handle_binary_image = 3 # Embed original images uncompressed at runtime.
 	if doc.append_from_file(ProjectSettings.globalize_path(path),state)!=OK: return null
 	var obj := doc.generate_scene(state) as Node3D
 	if obj==null: return null
@@ -507,6 +568,7 @@ func _spawn(id: String,asset: String) -> bool:
 	room.add_child(root)
 	root.add_child(obj)
 	nodes[id] = root
+	_apply_import_material(root,0)
 	return true
 
 func _new_id() -> String:
@@ -543,7 +605,7 @@ func _import(path: String) -> void:
 	at = at.clamp(Vector3(-6.1,0,-5.5),Vector3(3.0,2.0,3.3))
 	at.y = 0.0
 	n.position = at-Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)*factor
-	records[id] = {"asset":asset,"base":false,"solid":false,"deleted":false}
+	records[id] = {"asset":asset,"base":false,"solid":false,"deleted":false,"material_mode":0}
 	_capture(id)
 	selected = id
 	_refresh_list()
@@ -561,6 +623,7 @@ func _duplicate() -> void:
 	n.transform = nodes[selected].transform
 	n.position.x += .25
 	records[id] = source.duplicate(true)
+	_apply_import_material(n,int(records[id].get("material_mode",0)))
 	_capture(id)
 	_rebuild_body(id)
 	selected = id
@@ -656,6 +719,7 @@ func _load() -> void:
 		n.rotation_degrees = _read_vec(row.get("r"),n.rotation_degrees)
 		n.scale = _read_vec(row.get("s"),n.scale).clamp(Vector3(.001,.001,.001),Vector3(1000,1000,1000))
 		records[id] = row
+		if not is_base: _apply_import_material(n,clampi(int(row.get("material_mode",0)),0,2))
 		n.visible = not bool(row.get("deleted",false))
 		if _is_light(id):
 			var lamp := n.get_meta("creative_light") as Light3D
