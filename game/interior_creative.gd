@@ -17,6 +17,9 @@ var panel: PanelContainer
 var choices: OptionButton
 var fields: Array[SpinBox] = []
 var solid_box: CheckBox
+var light_panel: VBoxContainer
+var light_slider: HSlider
+var light_value: Label
 var paint: ColorPickerButton
 var hint: Label
 var dialog: FileDialog
@@ -51,6 +54,10 @@ func setup(owner_node,wall_material: ShaderMaterial) -> void:
 			n += 1
 		nodes[id] = child
 		records[id] = {"asset":asset,"base":true,"solid":child.has_meta("creative_body"),"deleted":false}
+		if child.has_meta("creative_light"):
+			records[id].kind = "light"
+			var lamp := child.get_meta("creative_light") as Light3D
+			records[id].energy = lamp.light_energy
 		if child.has_meta("creative_body"): bodies[id] = child.get_meta("creative_body")
 		_capture(id)
 	_load()
@@ -114,6 +121,23 @@ func _make_ui() -> void:
 	solid_box.text = "Colisión sólida"
 	col.add_child(solid_box)
 	solid_box.toggled.connect(_solid_changed)
+	light_panel = VBoxContainer.new()
+	col.add_child(light_panel)
+	light_value = Label.new()
+	light_panel.add_child(light_value)
+	light_slider = HSlider.new()
+	light_slider.min_value = 0.0
+	light_slider.max_value = 4.0
+	light_slider.step = .05
+	light_slider.custom_minimum_size = Vector2(285,24)
+	light_panel.add_child(light_slider)
+	light_slider.value_changed.connect(_light_changed)
+	var light_actions := HBoxContainer.new()
+	light_panel.add_child(light_actions)
+	_button(light_actions,"Apagar",_set_light.bind(0.0))
+	_button(light_actions,"Normal",_set_light.bind(1.0))
+	_button(light_actions,"Más luz",_set_light.bind(2.0))
+	light_panel.hide()
 	var tools := HBoxContainer.new()
 	col.add_child(tools)
 	_button(tools,"Colocar",_place_mode)
@@ -216,6 +240,9 @@ func _note(value: String) -> void:
 
 func _place_mode() -> void:
 	if not nodes.has(selected): return
+	if _is_light(selected):
+		_note("Ajusta la posición de la lámpara con X/Y/Z.")
+		return
 	place_pending = true
 	_note("Haz clic en el suelo para colocar el objeto seleccionado.")
 
@@ -280,11 +307,41 @@ func _choose(index: int) -> void:
 	selected = String(choices.get_item_metadata(index))
 	_sync()
 
+func _is_light(id: String) -> bool:
+	return nodes.has(id) and is_instance_valid(nodes[id]) and nodes[id].has_meta("creative_light")
+
+func _apply_light(id: String,energy: float) -> void:
+	if not _is_light(id): return
+	var node: Node3D = nodes[id]
+	var lamp := node.get_meta("creative_light") as Light3D
+	if not is_instance_valid(lamp): return
+	lamp.light_energy = clampf(energy,0.0,4.0)
+	var mat := node.get_meta("creative_light_material",null) as StandardMaterial3D
+	if mat!=null: mat.emission_energy_multiplier = lamp.light_energy*.45
+	records[id].kind = "light"
+	records[id].energy = lamp.light_energy
+
+func _set_light(value: float) -> void:
+	if not _is_light(selected): return
+	light_slider.value = value
+
+func _light_changed(value: float) -> void:
+	if updating or not _is_light(selected): return
+	_apply_light(selected,value)
+	light_value.text = "Intensidad de luz · %d%%" % roundi(value*100.0)
+	_note("Intensidad modificada. Guarda para conservarla.")
+
 func _sync() -> void:
 	updating = true
 	var valid := nodes.has(selected) and is_instance_valid(nodes[selected])
-	for f in fields: f.editable = valid
-	solid_box.disabled = not valid
+	var is_light := valid and _is_light(selected)
+	for i in range(fields.size()): fields[i].editable = valid and (not is_light or i<6)
+	solid_box.disabled = not valid or is_light
+	light_panel.visible = is_light
+	if is_light:
+		var lamp := nodes[selected].get_meta("creative_light") as Light3D
+		light_slider.value = lamp.light_energy
+		light_value.text = "Intensidad de luz · %d%%" % roundi(lamp.light_energy*100.0)
 	if valid:
 		var n: Node3D = nodes[selected]
 		var values := _vec(n.position)+_vec(n.rotation_degrees)+_vec(n.scale)
@@ -303,7 +360,7 @@ func _edited(_value: float) -> void:
 	_note("Cambio sin guardar · "+String(records[selected].asset))
 
 func _solid_changed(value: bool) -> void:
-	if updating or not records.has(selected): return
+	if updating or not records.has(selected) or _is_light(selected): return
 	records[selected].solid = value
 	_rebuild_body(selected)
 
@@ -311,14 +368,14 @@ func _rebuild_body(id: String) -> void:
 	if bodies.has(id) and is_instance_valid(bodies[id]):
 		bodies[id].free()
 	bodies.erase(id)
-	if not bool(records[id].solid) or bool(records[id].deleted): return
+	if _is_light(id) or not bool(records[id].solid) or bool(records[id].deleted): return
 	var n: Node3D = nodes[id]
 	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
 	if not bounds.has_volume(): return
 	bodies[id] = host._qa_collision(bounds.get_center(),bounds.size)
 
 func _floor() -> void:
-	if not nodes.has(selected): return
+	if not nodes.has(selected) or _is_light(selected): return
 	var n: Node3D = nodes[selected]
 	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
 	n.position.y -= bounds.position.y
@@ -455,6 +512,7 @@ func _export() -> void:
 	var omitted := 0
 	for id in records:
 		var row: Dictionary = records[id]
+		if String(row.get("kind",""))=="light": continue
 		var base := bool(row.get("base",false))
 		if not base and bool(row.get("deleted",false)): continue
 		var asset := String(row.get("asset",""))
@@ -501,6 +559,9 @@ func _load() -> void:
 		n.scale = _read_vec(row.get("s"),n.scale).clamp(Vector3(.001,.001,.001),Vector3(1000,1000,1000))
 		records[id] = row
 		n.visible = not bool(row.get("deleted",false))
+		if _is_light(id):
+			var lamp := n.get_meta("creative_light") as Light3D
+			_apply_light(id,float(row.get("energy",lamp.light_energy)))
 		if not is_base or not n.transform.is_equal_approx(previous) or old_solid!=bool(row.get("solid",false)) or not n.visible:
 			_rebuild_body(id)
 
