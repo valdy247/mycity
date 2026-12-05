@@ -16,6 +16,12 @@ var gate_open := false
 var gate_blocked := false
 const GATE_Z := -.955
 const GATE_TRAVEL := 1.23
+var entry_door: AnimatableBody3D
+var entry_open := false
+var entry_blocked := false
+const ENTRY_Z := 3.72
+const ENTRY_HINGE := Vector3(-.55,0,3.60)
+const ENTRY_ANGLE := PI*.5
 
 func _ready() -> void:
 	var started := Time.get_ticks_msec()
@@ -78,8 +84,12 @@ func _build_lab() -> void:
 	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color,floor_mat)
 	for x in [-3.40,3.40]:
 		_solid(Vector3(x,1.43,-1.1),Vector3(.16,2.86,9.8),plaster,creative_wall)
-	for z in [-5.92,3.72]:
-		_solid(Vector3(0,1.43,z),Vector3(6.8,2.86,.16),plaster,creative_wall)
+	_solid(Vector3(0,1.43,-5.92),Vector3(6.8,2.86,.16),plaster,creative_wall)
+	# The entrance occupies a real opening in the reception's exterior wall.
+	for x in [-2.0,2.0]:
+		_solid(Vector3(x,1.43,ENTRY_Z),Vector3(2.8,2.86,.16),plaster,creative_wall)
+	_solid(Vector3(0,2.51,ENTRY_Z),Vector3(1.20,.70,.16),plaster,creative_wall)
+	_build_entry_door()
 	var ceiling_color := Color("#dedbd2")
 	var ceiling_mat := _load_horizontal_texture(ceiling_color,"techo_4ta.png",true)
 	_solid(Vector3(0,2.88,-1.1),Vector3(6.8,.14,9.8),ceiling_color,ceiling_mat)
@@ -88,6 +98,71 @@ func _build_lab() -> void:
 	_solid(Vector3(0,2.50,-1.1),Vector3(1.20,.72,.14),plaster,creative_wall)
 	_build_jail_gate()
 	_build_hanging_lights()
+
+func _build_entry_door() -> void:
+	var wood := Color("#59412d")
+	var panel_color := Color("#75543a")
+	var edge := Color("#493727")
+	var metal := Color("#8d8979")
+	# Narrow masonry opening and timber jambs.
+	for x in [-.575,.575]:
+		_box(room,Vector3(x,1.075,ENTRY_Z),Vector3(.07,2.15,.23),edge)
+	_box(room,Vector3(0,2.125,ENTRY_Z),Vector3(1.20,.07,.23),edge)
+	entry_door = AnimatableBody3D.new()
+	entry_door.name = "PuertaEntrada4ta"
+	entry_door.sync_to_physics = false
+	room.add_child(entry_door)
+	entry_door.position = ENTRY_HINGE
+	_box(entry_door,Vector3(.55,1.055,0),Vector3(1.10,2.09,.065),wood)
+	# Two recessed-looking timber panels on each face; restrained worn wood tones.
+	for side in [-1.0,1.0]:
+		for y in [.56,1.52]:
+			_box(entry_door,Vector3(.55,y,side*.036),Vector3(.86,.84,.012),edge)
+			_box(entry_door,Vector3(.55,y,side*.044),Vector3(.75,.73,.013),panel_color)
+			for i in range(7):
+				var x := .24+float(i)*.102
+				_box(entry_door,Vector3(x,y,side*.052),Vector3(.006,.70,.002),wood.lightened(float(i%3)*.025))
+		_box(entry_door,Vector3(.96,1.04,side*.044),Vector3(.075,.19,.022),metal)
+		_box(entry_door,Vector3(.96,1.08,side*.082),Vector3(.04,.035,.08),metal)
+		_box(entry_door,Vector3(.905,1.08,side*.116),Vector3(.15,.036,.035),metal)
+	for y in [.22,1.85]:
+		_box(entry_door,Vector3(.012,y,0),Vector3(.045,.11,.085),metal)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(1.10,2.09,.075)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	collider.position = Vector3(.55,1.055,0)
+	entry_door.add_child(collider)
+	entry_door.collision_layer = 1
+	entry_door.collision_mask = 0
+	# A small safe exterior threshold for this isolated test scene.
+	# Full street/exterior connection will be added when integrating the unit.
+	_solid(Vector3(0,-.10,4.24),Vector3(1.50,.20,1.04),Color("#77746d"))
+	_qa_collision(Vector3(0,1.05,4.78),Vector3(1.50,2.10,.10))
+	for x in [-.76,.76]:
+		_qa_collision(Vector3(x,1.05,4.24),Vector3(.10,2.10,1.04))
+
+func _entry_near(at: Vector3) -> bool:
+	var p := room.to_local(at)
+	return Vector2(p.x,p.z).distance_to(Vector2(0,ENTRY_Z))<=1.8
+
+func _tick_entry_door(delta: float) -> void:
+	if not is_instance_valid(entry_door): return
+	var angle := entry_door.rotation.y
+	var target := ENTRY_ANGLE if entry_open else 0.0
+	var next := move_toward(angle,target,delta*2.0)
+	entry_blocked = false
+	if is_equal_approx(angle,next): return
+	# Test the next leaf segment before moving it into the character.
+	var p := room.to_local(player.global_position)
+	var hinge := Vector2(ENTRY_HINGE.x,ENTRY_HINGE.z)
+	var direction := Vector2(cos(next),-sin(next))
+	var relative := Vector2(p.x,p.z)-hinge
+	var closest := direction*clampf(relative.dot(direction),0.0,1.10)
+	if relative.distance_to(closest)<.35:
+		entry_blocked = true
+		return
+	entry_door.rotation.y = next
 
 func _build_hanging_lights() -> void:
 	var path := "res://characters/local/fiesta/bombillo_4ta.glb"
@@ -450,6 +525,9 @@ func _update_hud() -> void:
 		if is_instance_valid(player) and _gate_near(player.global_position):
 			status.text += "\n[F] "+("Cerrar reja" if gate_open else "Abrir reja")
 			if gate_blocked: status.text += " · apártate de la puerta"
+		elif is_instance_valid(player) and _entry_near(player.global_position):
+			status.text += "\n[F] "+("Cerrar entrada" if entry_open else "Abrir entrada")
+			if entry_blocked: status.text += " · apártate de la puerta"
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(creative): return
@@ -458,10 +536,15 @@ func _input(event: InputEvent) -> void:
 		else: creative.open()
 		get_viewport().set_input_as_handled()
 		return
-	if not creative.active and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F and _gate_near(player.global_position):
-		gate_open = not gate_open
-		get_viewport().set_input_as_handled()
-		return
+	if not creative.active and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F:
+		if _gate_near(player.global_position):
+			gate_open = not gate_open
+			get_viewport().set_input_as_handled()
+			return
+		if _entry_near(player.global_position):
+			entry_open = not entry_open
+			get_viewport().set_input_as_handled()
+			return
 	if creative.active and creative.handle_scene_pointer(event):
 		get_viewport().set_input_as_handled()
 
@@ -484,6 +567,7 @@ func _physics_process(delta: float) -> void:
 		creative.tick(delta)
 		return
 	_tick_jail_gate(delta)
+	_tick_entry_door(delta)
 	_update_hud()
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): lab_looking = false
 	var move := Vector3.ZERO
