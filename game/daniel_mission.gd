@@ -496,7 +496,7 @@ func _qa_speaker_materials(node: Node) -> void:
 				item.set_surface_override_material(i,lit)
 	for child in node.get_children(): _qa_speaker_materials(child)
 
-func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0,solid: bool = true) -> bool:
+func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0,solid: bool = true,exact_size: bool = false) -> bool:
 	var path := QA_FURNITURE_DIR+name_value+".glb"
 	if not FileAccess.file_exists(path): return false
 	var doc := GLTFDocument.new()
@@ -519,11 +519,13 @@ func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: b
 		obj.transform = Transform3D(turn,Vector3.ZERO)*obj.transform
 		bounds = _qa_mesh_bounds(obj,obj.transform)
 	var factor := minf(limit.x/bounds.size.x,minf(limit.y/bounds.size.y,limit.z/bounds.size.z))
-	fit.scale = Vector3.ONE*factor
+	# The domino tabletop must match its existing rack and chain coordinates.
+	var fitted_scale := limit/bounds.size if exact_size else Vector3.ONE*factor
+	fit.scale = fitted_scale
 	fit.rotation.y = rotation_y
 	var bottom_center := Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
-	fit.position = p-(bottom_center*factor).rotated(Vector3.UP,rotation_y)
-	var extent := bounds.size*factor
+	fit.position = p-(bottom_center*fitted_scale).rotated(Vector3.UP,rotation_y)
+	var extent := bounds.size*fitted_scale
 	# One predictable inset collider instead of imported invisible hitboxes.
 	var collision_size := Vector3(maxf(.05,extent.x-.04),minf(extent.y,.95),maxf(.05,extent.z-.04))
 	if solid: _qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
@@ -663,8 +665,9 @@ func _qa_home_details() -> void:
 		party_lights.append(lamp)
 
 func _qa_furniture() -> void:
-	if not _qa_asset("mesa_domino",Vector3(0,0,-.7)):
-		business._box(room,Vector3(0,.76,-.7),Vector3(1.60,.08,1.55),Color("#725b42"))
+	if not _qa_fitted_asset("mesa_daniel",Vector3(0,0,-.7),Vector3(1.60,.805,1.55),false,0.0,false,true):
+		if not _qa_asset("mesa_domino",Vector3(0,0,-.7)):
+			business._box(room,Vector3(0,.76,-.7),Vector3(1.60,.08,1.55),Color("#725b42"))
 	# Inset the solid tabletop footprint slightly; the table remains impassable.
 	_qa_collision(Vector3(0,.40,-.7),Vector3(1.48,.80,1.43))
 	for i in range(QA_SEATS.size()):
