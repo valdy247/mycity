@@ -297,6 +297,34 @@ func _layout_qa_chain(chain: Array) -> void:
 				return
 	qa_chain_values = chain.duplicate(true)
 
+# All four seats use the same rack geometry. Rotations are relative to
+# the player's rack on the positive X edge of the table.
+func _qa_rack_rotation(who: int) -> float:
+	return [0.0,PI,PI*.5,-PI*.5][who]
+
+func _qa_rack_point(who: int,offset: Vector3) -> Vector3:
+	return TABLE+offset.rotated(Vector3.UP,_qa_rack_rotation(who))
+
+func _qa_build_rack(who: int) -> void:
+	var rack := Node3D.new()
+	table_root.add_child(rack)
+	rack.position = _qa_rack_point(who,Vector3(.66,0,0))
+	rack.rotation.y = _qa_rack_rotation(who)
+	party.business._box(rack,Vector3(0,.009,0),Vector3(.12,.035,RACK_LENGTH),Color("#593c26"))
+	party.business._box(rack,Vector3(-.045,.040,0),Vector3(.022,.072,RACK_LENGTH),Color("#795138"))
+	party.business._box(rack,Vector3(.051,.022,0),Vector3(.018,.028,RACK_LENGTH),Color("#93673f"))
+
+func _qa_rack_tile_position(who: int,index: int,count: int) -> Vector3:
+	var along := (float(index)-float(count-1)*.5)*QA_TILE_SPACING
+	return _qa_rack_point(who,Vector3(.665,RACK_Y-TABLE.y,along))
+
+func _qa_rack_tile(who: int,index: int,count: int,value: Array) -> Node3D:
+	var p := _qa_rack_tile_position(who,index,count)
+	if who==0 and index==selected and mode=="domino": p.y += .025
+	var node := _make_tile(table_root,p,int(value[0]),int(value[1]),PI*.5+_qa_rack_rotation(who),who==0)
+	node.rotate_object_local(Vector3.RIGHT,1.15)
+	return node
+
 func rebuild_table() -> void:
 	if not is_instance_valid(party.room): return
 	if is_instance_valid(table_root):
@@ -308,10 +336,7 @@ func rebuild_table() -> void:
 	chain_nodes.clear()
 	var g: Dictionary = party.state.domino
 	if party.party_v5:
-		# Real-scale wooden rack; never change its dimensions when taking a seat.
-		party.business._box(table_root,Vector3(.66,.824,-.7),Vector3(.12,.035,RACK_LENGTH),Color("#593c26"))
-		party.business._box(table_root,Vector3(.615,.855,-.7),Vector3(.022,.072,RACK_LENGTH),Color("#795138"))
-		party.business._box(table_root,Vector3(.711,.837,-.7),Vector3(.018,.028,RACK_LENGTH),Color("#93673f"))
+		for who in range(4): _qa_build_rack(who)
 	if g.is_empty(): return
 	var chain: Array = g.get("chain",[])
 	if party.party_v5:
@@ -339,19 +364,21 @@ func rebuild_table() -> void:
 		var tile: Array = hand[i]
 		var p := TABLE+Vector3(.66,.035 if i==selected and mode=="domino" else 0.0,-.64+float(i)*.14)
 		if party.party_v5:
-			p = Vector3(.665,RACK_Y+(.025 if i==selected and mode=="domino" else 0.0),-.7+(float(i)-float(hand.size()-1)*.5)*QA_TILE_SPACING)
-		var node := _make_tile(table_root,p,int(tile[0]),int(tile[1]),PI*.5)
-		if party.party_v5: node.rotate_object_local(Vector3.RIGHT,1.15)
-		hand_nodes.append(node)
+			hand_nodes.append(_qa_rack_tile(0,i,hand.size(),tile))
+		else:
+			hand_nodes.append(_make_tile(table_root,p,int(tile[0]),int(tile[1]),PI*.5))
 	for i in range(1,4):
-		for j in range(g.hands[i].size()):
-			var p := _opponent_tile_position(i,j,g.hands[i].size())
-			_make_tile(table_root,p,0,0,PI*.5 if i==1 else 0.0,false)
+		var opponent_hand: Array = g.hands[i]
+		for j in range(opponent_hand.size()):
+			if party.party_v5:
+				_qa_rack_tile(i,j,opponent_hand.size(),opponent_hand[j])
+			else:
+				var p := _opponent_tile_position(i,j,opponent_hand.size())
+				_make_tile(table_root,p,0,0,PI*.5 if i==1 else 0.0,false)
 
 func _opponent_tile_position(who: int,index: int,count: int) -> Vector3:
 	if party.party_v5:
-		var along := (float(index)-float(count-1)*.5)*.108
-		return TABLE+Vector3(-.66,0,along) if who==1 else TABLE+Vector3(along,0,-.72 if who==2 else .72)
+		return _qa_rack_tile_position(who,index,count)
 	return TABLE+Vector3(-.66,0,-.63+float(index)*.14) if who==1 else TABLE+Vector3(-.63+float(index)*.14,0,-.72 if who==2 else .72)
 
 func _begin(kind: String) -> void:
