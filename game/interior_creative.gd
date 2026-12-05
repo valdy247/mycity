@@ -34,6 +34,7 @@ var dragging := false
 var place_pending := false
 var missing_assets := 0
 var serial := 0
+var drop_pending := false
 
 func setup(owner_node,wall_material: ShaderMaterial) -> void:
 	host = owner_node
@@ -41,7 +42,7 @@ func setup(owner_node,wall_material: ShaderMaterial) -> void:
 	wall = wall_material
 	camera = Camera3D.new()
 	camera.far = 45.0
-	camera.near = .04
+	camera.near = .025
 	add_child(camera)
 	_make_ui()
 	for child in room.get_children():
@@ -142,6 +143,7 @@ func _make_ui() -> void:
 	col.add_child(tools)
 	_button(tools,"Colocar",_place_mode)
 	_button(tools,"Al suelo",_floor)
+	_button(col,"Dejar caer sobre superficie",_request_drop)
 	_button(tools,"Duplicar",_duplicate)
 	_button(tools,"Borrar",_delete)
 	paint = ColorPickerButton.new()
@@ -185,13 +187,14 @@ func open() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	layer.show()
 	_refresh_list()
-	_note("Clic: seleccionar · clic derecho + mouse: mirar · WASD: mover · Q/E: bajar/subir · F2: salir."+("\nModelos ausentes: "+str(missing_assets) if missing_assets>0 else ""))
+	_note("Clic: seleccionar · rueda: zoom · Shift + rueda: zoom fino · clic derecho: mirar · WASD: mover · Q/E: altura · F2: salir."+("\nModelos ausentes: "+str(missing_assets) if missing_assets>0 else ""))
 
 func close() -> void:
 	if not active: return
 	active = false
 	dragging = false
 	place_pending = false
+	drop_pending = false
 	if is_instance_valid(host.human_fps): host.human_fps.show()
 	dialog.hide()
 	layer.hide()
@@ -203,6 +206,9 @@ func close() -> void:
 
 func tick(delta: float) -> void:
 	if not active or dialog.visible: return
+	if drop_pending:
+		drop_pending = false
+		_drop()
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): dragging = false
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is LineEdit: return
@@ -231,7 +237,7 @@ func handle_scene_pointer(event: InputEvent) -> bool:
 		handle(event)
 		return true
 	if panel.get_global_rect().has_point(event.position): return false
-	if event.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]: return false
+	if event.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]: return false
 	handle(event)
 	return true
 
@@ -241,7 +247,9 @@ func handle(event: InputEvent) -> void:
 		if event.keycode in [KEY_ESCAPE,KEY_F2]: close()
 		elif event.keycode==KEY_DELETE: _delete()
 	if event is InputEventMouseButton:
-		if event.button_index==MOUSE_BUTTON_RIGHT: dragging = event.pressed
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and event.pressed:
+			_zoom(event)
+		elif event.button_index==MOUSE_BUTTON_RIGHT: dragging = event.pressed
 		elif event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
 			var focused := get_viewport().gui_get_focus_owner()
 			if focused!=null: focused.release_focus()
@@ -251,6 +259,14 @@ func handle(event: InputEvent) -> void:
 		yaw -= event.relative.x*.004
 		pitch = clampf(pitch-event.relative.y*.004,-1.48,1.48)
 		camera.rotation = Vector3(pitch,yaw,0)
+
+func _zoom(event: InputEventMouseButton) -> void:
+	# Dolly toward the mouse, not just the center of the screen.
+	var sign_value := 1.0 if event.button_index==MOUSE_BUTTON_WHEEL_UP else -1.0
+	var stride := .12 if event.shift_pressed else .42
+	var ray := camera.project_ray_normal(event.position)
+	var next := camera.position+ray*sign_value*stride*maxf(event.factor,.1)
+	camera.position = next.clamp(Vector3(-6.35,.20,-5.70),Vector3(3.15,2.73,3.45))
 
 func _note(value: String) -> void:
 	hint.text = value
@@ -403,6 +419,58 @@ func _rebuild_body(id: String) -> void:
 	var bounds: AABB = host._qa_mesh_bounds(n,n.transform)
 	if not bounds.has_volume(): return
 	bodies[id] = host._qa_collision(bounds.get_center(),bounds.size)
+
+func _request_drop() -> void:
+	if not nodes.has(selected) or _is_light(selected): return
+	drop_pending = true
+
+# Inspect visible mesh triangles, not just collision bodies. Imported
+# decorative GLBs may intentionally have no physics collision, and table
+# colliders can be lower than the real tabletop.
+func _drop_surface(node: Node,excluded: Node3D,origin: Vector3,best: float) -> float:
+	if node==excluded or node==self or node==host.daniel_actor or node==host.play.table_root: return best
+	if node is Node3D and not (node as Node3D).is_visible_in_tree(): return best
+	if node is CharacterBody3D or node is Light3D or node is Camera3D: return best
+	if node is MeshInstance3D:
+		var mesh_node := node as MeshInstance3D
+		if mesh_node.mesh!=null:
+			var transform_value := mesh_node.global_transform
+			if absf(transform_value.basis.determinant())>.00000001:
+				var inv := transform_value.affine_inverse()
+				var local_start := inv*origin
+				var local_dir := (inv.basis*Vector3.DOWN).normalized()
+				var world_bounds := transform_value*mesh_node.get_aabb()
+				if world_bounds.end.y>=best and world_bounds.position.y<=origin.y and mesh_node.get_aabb().intersects_ray(local_start,local_dir)!=null:
+					var faces := mesh_node.mesh.get_faces()
+					for i in range(0,faces.size()-2,3):
+						var hit: Variant = Geometry3D.ray_intersects_triangle(local_start,local_dir,faces[i],faces[i+1],faces[i+2])
+						if hit is Vector3:
+							var world_hit: Vector3 = transform_value*hit
+							if world_hit.y<=origin.y+.001 and world_hit.y>best:
+								best = world_hit.y
+	for child in node.get_children():
+		best = _drop_surface(child,excluded,origin,best)
+	return best
+
+func _drop() -> void:
+	if not nodes.has(selected) or _is_light(selected): return
+	var n: Node3D = nodes[selected]
+	var bounds: AABB = host._qa_mesh_bounds(n,n.global_transform)
+	if not bounds.has_volume(): return
+	var center := bounds.get_center()
+	# Start at the base plus a small tolerance: never jump to a shelf
+	# above the object. Preserve X/Z, rotation and scale.
+	var origin := Vector3(center.x,bounds.position.y+.025,center.z)
+	var floor_y := room.global_position.y
+	var support := _drop_surface(room,n,origin,floor_y)
+	if support>origin.y or bounds.position.y<floor_y-.03:
+		_note("Eleva primero el objeto por encima de la superficie.")
+		return
+	n.position.y += support-bounds.position.y+.002
+	_capture(selected)
+	_rebuild_body(selected)
+	_sync()
+	_note("Objeto apoyado a %.2f m de altura. Guarda para conservarlo." % (support-floor_y))
 
 func _floor() -> void:
 	if not nodes.has(selected) or _is_light(selected): return
