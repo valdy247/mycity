@@ -11,7 +11,7 @@ static func read(key: String) -> Dictionary:
 	if manifest.is_empty(): return {}
 	var expected := String(manifest.get("scene_digest",""))
 	if expected.length()!=64 or not expected.is_valid_hex_number(): return {}
-	var path := SCENE_PREFIX+expected+".res"
+	var path := Derived.qa_cache_path(SCENE_PREFIX+expected+".res")
 	if not FileAccess.file_exists(path): return {}
 	var file := FileAccess.open(path,FileAccess.READ)
 	if file==null or file.get_length()>MAX_SCENE_BYTES: return {}
@@ -23,7 +23,7 @@ static func read(key: String) -> Dictionary:
 
 static func write(key: String,scene: PackedScene,data: Dictionary) -> bool:
 	if key.is_empty(): return false
-	var temp := SCENE_PREFIX+str(OS.get_process_id())+".tmp.res"
+	var temp := Derived.qa_cache_path(SCENE_PREFIX+str(OS.get_process_id())+".tmp.res")
 	if ResourceSaver.save(scene,temp,ResourceSaver.FLAG_COMPRESS)!=OK: return false
 	var file := FileAccess.open(temp,FileAccess.READ)
 	if file==null: return false
@@ -36,7 +36,7 @@ static func write(key: String,scene: PackedScene,data: Dictionary) -> bool:
 	if digest.length()!=64:
 		DirAccess.remove_absolute(temp)
 		return false
-	var path := SCENE_PREFIX+digest+".res"
+	var path := Derived.qa_cache_path(SCENE_PREFIX+digest+".res")
 	if not FileAccess.file_exists(path):
 		if DirAccess.rename_absolute(temp,path)!=OK:
 			DirAccess.remove_absolute(temp)
@@ -49,6 +49,9 @@ static func write(key: String,scene: PackedScene,data: Dictionary) -> bool:
 	# after verifying that the manifest commit actually succeeded.
 	var verified := Derived.read(MANIFEST,key)
 	if String(verified.get("scene_digest",""))!=digest: return false
+	# Shared QA snapshots may be in use by another running preview.
+	# Keep them rather than deleting another process\'s generation.
+	if Derived.qa_cache_path(MANIFEST)!=MANIFEST: return true
 	for name_value in DirAccess.get_files_at("user://"):
 		if name_value.begins_with("mycity_compiled_buildings_v1_") and name_value.ends_with(".res") and not name_value.ends_with(".tmp.res") and name_value!="mycity_compiled_buildings_v1_"+digest+".res":
 			DirAccess.remove_absolute("user://"+name_value)
