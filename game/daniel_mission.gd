@@ -34,9 +34,10 @@ const ROOM := Vector3(65,140,0)
 const DANIEL_LAT := 23.1217265
 const DANIEL_LON := -82.3672583
 const HOUSE_LOCATION_VERSION := 1
-const TRACKS := ["01_fuego","02_my_oxygen","03_reggaeton_fiesta","04_music_box","05_tumbao","06_old_school_salsa","07_rumba","08_afro_cuban","09_bailando","10_bajo_la_luna"]
+const TRACKS := ["01_fuego","02_my_oxygen","03_reggaeton_fiesta","04_music_box","05_tumbao","06_old_school_salsa","07_rumba","08_afro_cuban","09_bailando","10_bajo_la_luna","11_latin_games","12_urban_latin_reggaeton"]
 # Initial rhythm-game tempos, adjustable after listening to the real audio.
-const TEMPOS := [95,95,100,92,108,100,110,105,125,125]
+const TEMPOS := [95,95,100,92,108,100,110,105,125,125,95,95]
+const TRACK_TITLES := ["Fuego","My Oxygen","Reggaeton Fiesta","Music Box","Cuban Tumbao","Old School Salsa","Tumbao Rumba","Afro-Cuban Latin Salsa","Bailando en tu Piel","Bajo la Luna Bailando","Latin Games","Urban Latin Reggaeton"]
 var game
 var world
 var business
@@ -915,7 +916,7 @@ func _music_menu() -> void:
 	business._button("Subir volumen",_change_volume.bind(3.0))
 	business._button("Bajar volumen",_change_volume.bind(-3.0))
 	for i in range(TRACKS.size()):
-		if _stream(i)!=null: business._button(TRACKS[i],_select_track.bind(i))
+		if _stream(i)!=null: business._button(TRACK_TITLES[i],_select_track.bind(i))
 	business._button("Instrumental original",_select_instrumental)
 	business._button("Siguiente canción",_next_and_menu)
 	business._button("Volver",business.close)
