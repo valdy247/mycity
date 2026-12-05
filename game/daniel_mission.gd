@@ -636,13 +636,16 @@ func _qa_home_details() -> void:
 	for x in [-2.66,-1.84]:
 		business._box(room,Vector3(x,1.89,-5.68),Vector3(.79,.67,.38),Color("#a49a81"))
 		business._box(room,Vector3(x,1.74,-5.47),Vector3(.13,.025,.03),metal)
-	# Bathroom: small pedestal sink, toilet and separate shower zone.
-	_solid(Vector3(1.02,.43,-4.05),Vector3(.44,.86,.46),cream)
-	business._box(room,Vector3(1.04,.89,-4.05),Vector3(.62,.13,.52),cream)
-	business._box(room,Vector3(1.04,.96,-4.05),Vector3(.37,.018,.29),metal)
-	business._box(room,Vector3(.83,1.04,-4.05),Vector3(.07,.17,.035),metal)
-	business._box(room,Vector3(.64,1.54,-4.05),Vector3(.045,.58,.60),wood)
-	business._box(room,Vector3(.67,1.54,-4.05),Vector3(.012,.51,.53),Color("#99aab0"))
+	# Bathroom fixtures use the original downloaded materials and face into the room.
+	if not _qa_fitted_asset("lavamanos_daniel",Vector3(.94,0,-4.05),Vector3(.65,1.05,.60),false,PI*.5,true):
+		_solid(Vector3(1.02,.43,-4.05),Vector3(.44,.86,.46),cream)
+		business._box(room,Vector3(1.04,.89,-4.05),Vector3(.62,.13,.52),cream)
+		business._box(room,Vector3(1.04,.96,-4.05),Vector3(.37,.018,.29),metal)
+		business._box(room,Vector3(.83,1.04,-4.05),Vector3(.07,.17,.035),metal)
+	# Wall-mounted mirror has no blocking collider; its lower edge clears the basin.
+	if not _qa_fitted_asset("espejo_daniel",Vector3(.71,1.19,-4.05),Vector3(.62,.80,.17),false,PI*.5,false):
+		business._box(room,Vector3(.64,1.54,-4.05),Vector3(.045,.58,.60),wood)
+		business._box(room,Vector3(.67,1.54,-4.05),Vector3(.012,.51,.53),Color("#99aab0"))
 	_solid(Vector3(2.77,.40,-4.24),Vector3(.45,.80,.30),cream)
 	_solid(Vector3(2.77,.22,-3.87),Vector3(.42,.44,.52),cream)
 	business._box(room,Vector3(2.77,.46,-3.87),Vector3(.45,.055,.52),Color("#efeadb"))
