@@ -12,8 +12,8 @@ const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"inv
 const QA_ROUTES := [
 	[Vector3(-4.5,0,-3.8),Vector3(-4.5,0,-1.6),Vector3(-3.4,0,-1.6),Vector3(-3.4,0,-3.8)],
 	[Vector3(-2.5,0,-3.8),Vector3(-2.5,0,-2.1),Vector3(-2.2,0,-3.4)],
-	[Vector3(3.9,0,-1.6),Vector3(3.9,0,.55),Vector3(2.65,0,.55),Vector3(2.65,0,-1.6)],
-	[Vector3(1.25,0,3.55),Vector3(-.35,0,3.55),Vector3(-1.45,0,3.55),Vector3(-.35,0,4.35)]
+	[Vector3(3.9,0,-1.6),Vector3(4.5,0,-1.6),Vector3(4.5,0,.55),Vector3(3.9,0,.55)],
+	[Vector3(2.45,0,-1.35),Vector3(2.45,0,.8),Vector3(1.85,0,1.55),Vector3(2.15,0,.8)]
 ]
 const QA_SEATS := [Vector3(-1.20,0,-.7),Vector3(0,0,-1.90),Vector3(0,0,.50),Vector3(1.20,0,-.7)]
 const QA_SEAT_HEIGHTS := [.374,.419,.395,.42]
@@ -343,6 +343,7 @@ func action_text() -> String:
 			return "[E] Equipo de música"
 		if p.distance_to(Vector3(3,.86,2.5))<2.2: return "[E] Bebidas y comida"
 		if p.distance_to(Vector3(-3,.86,2.8))<2.2: return "[E] Conversar con Daniel"
+		if party_v5: return "[F] Conversar con invitados"
 		if p.distance_to(Vector3(-3,.86,-3.0))<2.0: return "[E] Bailar · [F] Invitar / conversar"
 		return "[F] Invitar / conversar"
 	if int(state.stage)>=2 and _house().is_finite() and not _busy() and not game.garage.inside and game.player.global_position.distance_to(_house()+Vector3.UP*.86)<2.8:
@@ -370,6 +371,7 @@ func interact() -> bool:
 	elif action.contains("Bebidas"): _drink_menu()
 	elif action.contains("Daniel"): _daniel_menu()
 	elif action.begins_with("[E] Bailar"): play.begin_dance(false)
+	elif party_v5: _social_menu()
 	return true
 
 func _solid(p: Vector3,size: Vector3,color: Color) -> void:
@@ -562,7 +564,7 @@ func _enter() -> void:
 		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
 	for i in range(3):
 		var p: Vector3 = QA_SEATS[i] if party_v5 else [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
-		var guest := _guest(920+i,p,["Mario","Luis","Rafa"][i],false)
+		var guest := _guest(920+i,p,(["Mario","Luis","Sofía"] if party_v5 else ["Mario","Luis","Rafa"])[i],false)
 		guest.rotation.y = atan2(-p.x,-.7-p.z)
 		guest.position.y = 0.0 if party_v5 and guest.has_node("PartyMixamo") else -.34
 		for leg in guest.limbs: leg.rotation.x = -1.35
@@ -588,6 +590,15 @@ func _enter() -> void:
 		light.light_energy = [.68,.42,.62][i] if party_v5 else 1.1
 		light.shadow_enabled = false
 		party_lights.append(light)
+	if party_v5:
+		var table_light := OmniLight3D.new()
+		room.add_child(table_light)
+		table_light.position = Vector3(0,2.55,-.7)
+		table_light.light_color = Color("#ffe1bc")
+		table_light.light_energy = .70
+		table_light.omni_range = 3.8
+		table_light.shadow_enabled = false
+		party_lights.append(table_light)
 	speaker = AudioStreamPlayer3D.new()
 	room.add_child(speaker)
 	speaker.position = Vector3(3,1.25,-3.2)
@@ -676,6 +687,10 @@ func _social_menu() -> void:
 		var facing: Vector3 = game.player.global_position-person.global_position
 		person.rotation.y = atan2(facing.x,facing.z)
 		_guest_conversation(String(nearest.name))
+		return
+	if party_v5:
+		business._open("Invitados","Acércate a alguien para conversar.")
+		business._button("Volver",business.close)
 		return
 	business._open("Pista de baile","Comparte con los invitados o practica el ritmo.")
 	business._button("Bailar",play.begin_dance.bind(false))
@@ -1020,6 +1035,7 @@ func tick(delta: float) -> void:
 		elif exterior.playing: exterior.stop()
 	if not inside: return
 	if is_instance_valid(human_fps):
+		human_fps.visible = not (party_v5 and play.active())
 		human_fps.text = ("Fiesta QA V2 · %d NPC animados · %d FPS · R: recuperar · F: conversar" % [party_v5_loaded,Engine.get_frames_per_second()]) if party_v5 else ("Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second())
 	elapsed += delta
 	play.tick(delta)
@@ -1075,7 +1091,7 @@ func _qa_tick_guest(entry: Dictionary,delta: float) -> void:
 		entry.wait = maxf(0.0,float(entry.wait)-delta)
 		entry.block_wait = maxf(0.0,float(entry.block_wait)-delta)
 		if float(entry.wait)>0.0:
-			var buddy: Person = dancers[slot^1].node
+			var buddy: Person = dancers[slot ^ 1].node
 			var facing := buddy.position-person.position
 			if facing.length() < 3.7:
 				person.rotation.y = lerp_angle(person.rotation.y,atan2(facing.x,facing.z),minf(delta*2.3,1.0))
@@ -1377,7 +1393,7 @@ func _guest_conversation(name_value: String) -> void:
 	business._open(name_value,words)
 	business._button("Estoy empezando de cero, poco a poco.",_guest_reply.bind(name_value,0))
 	business._button("Hoy prefiero disfrutar la fiesta.",_guest_reply.bind(name_value,1))
-	business._button("Invitar a bailar",_invite.bind(name_value))
+	if not party_v5: business._button("Invitar a bailar",_invite.bind(name_value))
 	business._button("Nos vemos",business.close)
 
 func _guest_reply(name_value: String,choice: int) -> void:
