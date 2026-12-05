@@ -681,7 +681,7 @@ func _qa_wood_window() -> void:
 		for row in [-.58,0.0,.58]:
 			business._box(shutter,Vector3(-.025,row,side*.33),Vector3(.026,.065,.62),wood)
 		for i in range(12):
-			var slat := business._box(shutter,Vector3(-.028,-.52+float(i)*.095,side*.33),Vector3(.045,.062,.55),wood.lightened(float(i%3)*.025))
+			var slat: MeshInstance3D = business._box(shutter,Vector3(-.028,-.52+float(i)*.095,side*.33),Vector3(.045,.062,.55),wood.lightened(float(i%3)*.025))
 			slat.rotation.z = -.32
 		for row in [-.43,.43]:
 			business._box(room,Vector3(x-.115,y+row,z+side*.745),Vector3(.035,.065,.075),metal)
