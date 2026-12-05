@@ -10,6 +10,11 @@ var lab_pitch := -.08
 var lab_looking := false
 var shared_box := BoxMesh.new()
 var material_cache: Dictionary = {}
+var jail_gate: AnimatableBody3D
+var gate_open := false
+var gate_blocked := false
+const GATE_Z := -.955
+const GATE_TRAVEL := 1.23
 
 func _ready() -> void:
 	var started := Time.get_ticks_msec()
@@ -78,12 +83,68 @@ func _build_lab() -> void:
 	for x in [-2.0,2.0]:
 		_solid(Vector3(x,1.43,-1.1),Vector3(2.8,2.86,.14),plaster,creative_wall)
 	_solid(Vector3(0,2.50,-1.1),Vector3(1.20,.72,.14),plaster,creative_wall)
-	# Plain, open frame. No furniture, props, characters or prior layouts.
-	for x in [-.60,.60]:
-		_box(room,Vector3(x,1.07,-1.1),Vector3(.045,2.14,.19),Color("#77786f"))
-	_box(room,Vector3(0,2.14,-1.1),Vector3(1.24,.045,.19),Color("#77786f"))
+	_build_jail_gate()
 	_qa_ceiling_lamp(Vector3(0,2.76,1.32),"Luz recibidor",1.3,5.0)
 	_qa_ceiling_lamp(Vector3(0,2.76,-3.52),"Luz compartimento",1.3,5.0)
+
+func _build_jail_gate() -> void:
+	# Full-size steel sliding gate in the existing 1.2 m doorway.
+	var steel := Color("#414747")
+	var worn := Color("#646967")
+	for x in [-.60,.60]:
+		_box(room,Vector3(x,1.07,-1.1),Vector3(.045,2.14,.19),steel)
+	_box(room,Vector3(0,2.14,-1.1),Vector3(1.24,.045,.19),steel)
+	# Visible track runs along the reception side of the partition.
+	_box(room,Vector3(.615,2.18,GATE_Z),Vector3(2.46,.075,.12),steel)
+	jail_gate = AnimatableBody3D.new()
+	jail_gate.name = "PuertaReja"
+	jail_gate.sync_to_physics = false
+	room.add_child(jail_gate)
+	jail_gate.position = Vector3(0,0,GATE_Z)
+	for x in [-.565,.565]:
+		_box(jail_gate,Vector3(x,1.07,0),Vector3(.045,2.06,.065),steel)
+	for y in [.065,1.05,2.075]:
+		_box(jail_gate,Vector3(0,y,0),Vector3(1.16,.045,.065),steel)
+	# Round bars and the steel cross braces share materials.
+	var bar_mesh := CylinderMesh.new()
+	bar_mesh.top_radius = .014
+	bar_mesh.bottom_radius = .014
+	bar_mesh.height = 1.98
+	bar_mesh.radial_segments = 8
+	for i in range(9):
+		var bar := MeshInstance3D.new()
+		bar.mesh = bar_mesh
+		bar.material_override = _mat(worn)
+		jail_gate.add_child(bar)
+		bar.position = Vector3(-.45+float(i)*.1125,1.07,0)
+	_box(jail_gate,Vector3(-.49,1.10,.035),Vector3(.12,.19,.045),steel)
+	_box(jail_gate,Vector3(-.43,1.10,.073),Vector3(.07,.16,.035),worn)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(1.16,2.08,.08)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	collider.position.y = 1.07
+	jail_gate.add_child(collider)
+	jail_gate.collision_layer = 1
+	jail_gate.collision_mask = 0
+
+func _gate_near(at: Vector3) -> bool:
+	var p := room.to_local(at)
+	return Vector2(p.x,p.z).distance_to(Vector2(0,GATE_Z))<=2.05
+
+func _tick_jail_gate(delta: float) -> void:
+	if not is_instance_valid(jail_gate): return
+	var x := jail_gate.position.x
+	var target := GATE_TRAVEL if gate_open else 0.0
+	var next := move_toward(x,target,delta*1.55)
+	gate_blocked = false
+	if is_equal_approx(x,next): return
+	# Pause the moving gate if the character is in its swept path.
+	var p := room.to_local(player.global_position)
+	if absf(p.z-GATE_Z)<.38 and p.x>minf(x,next)-.88 and p.x<maxf(x,next)+.88:
+		gate_blocked = true
+		return
+	jail_gate.position.x = next
 
 func _load_floor_texture(fallback: Color) -> ShaderMaterial:
 	var path := "res://characters/local/fiesta/suelo_4ta.png"
@@ -194,13 +255,20 @@ func set_party_hud_hidden(hidden: bool) -> void:
 
 func _update_hud() -> void:
 	if is_instance_valid(status):
-		status.text = "CALABOZO · VISTA DE PRUEBA | F2 editar | WASD caminar | clic derecho mirar"
+		status.text = "CALABOZO · F2 editar | WASD caminar | clic derecho mirar"
+		if is_instance_valid(player) and _gate_near(player.global_position):
+			status.text += "\n[F] "+("Cerrar reja" if gate_open else "Abrir reja")
+			if gate_blocked: status.text += " · apártate de la puerta"
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(creative): return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2:
 		if creative.active: creative.close()
 		else: creative.open()
+		get_viewport().set_input_as_handled()
+		return
+	if not creative.active and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F and _gate_near(player.global_position):
+		gate_open = not gate_open
 		get_viewport().set_input_as_handled()
 		return
 	if creative.active and creative.handle_scene_pointer(event):
@@ -224,6 +292,8 @@ func _physics_process(delta: float) -> void:
 	if creative.active:
 		creative.tick(delta)
 		return
+	_tick_jail_gate(delta)
+	_update_hud()
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): lab_looking = false
 	var move := Vector3.ZERO
 	if Input.is_physical_key_pressed(KEY_W): move.z -= 1
