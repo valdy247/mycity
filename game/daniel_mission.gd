@@ -8,7 +8,16 @@ const Night = preload("res://daniel_night.gd")
 const PartyMixamo = preload("res://party_mixamo.gd")
 var party_v5 := false
 var party_v5_loaded := 0
-const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"invitada_03",919:"invitada_01",925:"invitada_04",923:"invitado_01",931:"monarca",934:"invitado_02",937:"invitada_02"}
+const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"invitada_03",919:"invitada_01",925:"invitada_04",931:"monarca",937:"invitada_02"}
+const QA_ROUTES := [
+	[Vector3(-4.5,0,-3.8),Vector3(-4.5,0,-1.6),Vector3(-3.4,0,-1.6),Vector3(-3.4,0,-3.8)],
+	[Vector3(-2.5,0,-3.8),Vector3(-2.5,0,-2.1),Vector3(-2.2,0,-3.4)],
+	[Vector3(3.9,0,-1.6),Vector3(3.9,0,.55),Vector3(2.65,0,.55),Vector3(2.65,0,-1.6)],
+	[Vector3(1.25,0,3.55),Vector3(-.35,0,3.55),Vector3(-1.45,0,3.55),Vector3(-.35,0,4.35)]
+]
+const QA_SEATS := [Vector3(-1.20,0,-.7),Vector3(0,0,-1.90),Vector3(0,0,.50),Vector3(1.20,0,-.7)]
+const QA_SEAT_HEIGHTS := [.374,.419,.395,.42]
+const QA_FURNITURE_DIR := "res://characters/local/fiesta/"
 var night: Night
 var food_prop: Node3D
 var food_time := 0.0
@@ -96,6 +105,7 @@ func setup(controller) -> void:
 		var point: Vector3 = world.geography.project(DANIEL_LAT,DANIEL_LON)
 		state.house = {"x":point.x,"y":point.y,"z":point.z}
 		state.house_location_version = HOUSE_LOCATION_VERSION
+		business.life.state.minutes = 1320.0
 	preview_inside = args.has("--test-daniel-inside") or preview_humans
 	preview_enabled = (preview_inside or args.has("--test-daniel-house")) and game.adaptation_mode
 	preview_pending = preview_enabled
@@ -376,6 +386,56 @@ func _solid(p: Vector3,size: Vector3,color: Color) -> void:
 func _label(value: String,p: Vector3) -> void:
 	business._label(room,value,p)
 
+func _qa_asset(name_value: String,p: Vector3,angle: float = 0.0,y_scale: float = 1.0) -> bool:
+	var path := QA_FURNITURE_DIR+name_value+".glb"
+	if not FileAccess.file_exists(path): return false
+	var doc := GLTFDocument.new()
+	var data := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
+	var obj := doc.generate_scene(data) as Node3D
+	if obj==null: return false
+	room.add_child(obj)
+	obj.position = p
+	obj.rotation.y = angle
+	obj.scale.y = y_scale
+	return true
+
+func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> void:
+	var body := StaticBody3D.new()
+	room.add_child(body)
+	body.position = p
+	body.rotation.y = angle
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+
+func _qa_furniture() -> void:
+	if not _qa_asset("mesa_domino",Vector3(0,0,-.7)):
+		business._box(room,Vector3(0,.76,-.7),Vector3(1.60,.08,1.55),Color("#725b42"))
+	_qa_collision(Vector3(0,.40,-.7),Vector3(1.60,.80,1.55))
+	for i in range(QA_SEATS.size()):
+		var p: Vector3 = QA_SEATS[i]
+		var angle := atan2(-p.x,-.7-p.z)
+		var h: float = QA_SEAT_HEIGHTS[i]
+		if not _qa_asset("silla_domino",p,angle,h/.40):
+			business._box(room,p+Vector3(0,h-.025,0),Vector3(.49,.05,.48),Color("#725b42"))
+		var center := p+Vector3(0,h*.5,-.10).rotated(Vector3.UP,angle)
+		_qa_collision(center,Vector3(.49,h,.48),angle)
+	if not _qa_asset("mesa_bebidas",Vector3(3,0,2.7)):
+		business._box(room,Vector3(3,.815,2.7),Vector3(1.6,.055,.9),Color("#725b42"))
+	_qa_collision(Vector3(3,.425,2.7),Vector3(1.6,.85,.9))
+	if not _qa_asset("altavoz",Vector3(3,0,-3.2)):
+		business._box(room,Vector3(3,.725,-3.2),Vector3(.85,1.45,.5),Color("#30343c"))
+	_qa_collision(Vector3(3,.725,-3.2),Vector3(.85,1.45,.5))
+	for x in [-5.77,5.77]:
+		business._box(room,Vector3(x,.065,0),Vector3(.035,.13,11.5),Color("#574337"))
+	for z in [-5.77,5.77]:
+		business._box(room,Vector3(0,.065,z),Vector3(11.5,.13,.035),Color("#574337"))
+	for x in [-3.2,0.0,3.2]:
+		business._box(room,Vector3(x,3.02,-.5),Vector3(.38,.09,.38),Color("#393139"))
+
 func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	var person := Person.new()
 	room.add_child(person)
@@ -386,9 +446,8 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	person.remove_from_group("pedestrian_spacing")
 	person.set_meta("citizen_name",name_value)
 	if party_v5:
-		# Seated guests reuse models for the load test; all seven walking slots remain distinct.
+		# QA V2 uses one distinct model per named guest.
 		var asset := String(PARTY_ASSETS.get(style,"invitado_01"))
-		if not dancing and style==922: asset = "invitada_03"
 		var visual := PartyMixamo.new()
 		visual.name = "PartyMixamo"
 		if visual.attach(person,asset,not dancing and style!=915): party_v5_loaded += 1
@@ -397,6 +456,11 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 		var entry := {"node":person,"p":p,"phase":float(dancers.size())*.9,"name":name_value,"personality":["sociable","tranquila","alegre","reservado"][dancers.size()%4],"role":"dance","timer":8.0+float(dancers.size())*3.0,"slot":dancers.size()}
 		dancers.append(entry)
 		guests.append(entry)
+		if party_v5:
+			entry.route_index = 0
+			entry.wait = 3.5+float(dancers.size())*1.3
+			entry.block_wait = 0.0
+			entry.role = "chat"
 	return person
 
 func _enter() -> void:
@@ -436,8 +500,8 @@ func _enter() -> void:
 	if completed():
 		state.rum_servings = 6
 		state.food_servings = 8
-	var wall := Color("#d2b8a0")
-	_solid(Vector3(0,-.10,0),Vector3(12,.20,12),Color("#a99b88"))
+	var wall := Color("#9b897e") if party_v5 else Color("#d2b8a0")
+	_solid(Vector3(0,-.10,0),Vector3(12,.20,12),Color("#776e65") if party_v5 else Color("#a99b88"))
 	_solid(Vector3(-5.9,1.6,0),Vector3(.2,3.2,12),wall)
 	_solid(Vector3(5.9,1.6,0),Vector3(.2,3.2,12),wall)
 	_solid(Vector3(0,1.6,-5.9),Vector3(12,3.2,.2),wall)
@@ -463,18 +527,22 @@ func _enter() -> void:
 		human_fps.add_theme_color_override("font_outline_color",Color.BLACK)
 		human_fps.add_theme_constant_override("outline_size",4)
 		human_fps.text = "Prueba de dos personajes · V: cambiar cámara"
-	_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
-	for x in [-.65,.65]:
-		for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
-	for p in [Vector3(1.07,0,-.7),Vector3(-1.08,0,-.7),Vector3(0,0,-1.82),Vector3(0,0,.42)]:
-		business._box(room,p+Vector3.UP*.43,Vector3(.45,.09,.45),Color("#856649"))
-		for dx in [-.17,.17]:
-			for dz in [-.17,.17]: business._box(room,p+Vector3(dx,.20,dz),Vector3(.045,.40,.045),Color("#594634"))
-	_solid(Vector3(3,.8,2.7),Vector3(1.6,.14,.9),Color("#725b42"))
-	_build_refreshments()
-	# The playable domino controller builds the actual hand and chain.
-	_solid(Vector3(3,.75,-3.2),Vector3(.85,1.5,.5),Color("#30343c"))
-	business._box(room,Vector3(3,.9,-2.93),Vector3(.62,.60,.06),Color("#12151b"))
+	if party_v5:
+		_qa_furniture()
+		_build_refreshments()
+	else:
+		_solid(Vector3(0,.74,-.7),Vector3(1.60,.12,1.55),Color("#725b42"))
+		for x in [-.65,.65]:
+			for z in [-1.32,-.08]: business._box(room,Vector3(x,.35,z),Vector3(.09,.70,.09),Color("#5c4735"))
+		for p in [Vector3(1.07,0,-.7),Vector3(-1.08,0,-.7),Vector3(0,0,-1.82),Vector3(0,0,.42)]:
+			business._box(room,p+Vector3.UP*.43,Vector3(.45,.09,.45),Color("#856649"))
+			for dx in [-.17,.17]:
+				for dz in [-.17,.17]: business._box(room,p+Vector3(dx,.20,dz),Vector3(.045,.40,.045),Color("#594634"))
+		_solid(Vector3(3,.8,2.7),Vector3(1.6,.14,.9),Color("#725b42"))
+		_build_refreshments()
+		# The playable domino controller builds the actual hand and chain.
+		_solid(Vector3(3,.75,-3.2),Vector3(.85,1.5,.5),Color("#30343c"))
+		business._box(room,Vector3(3,.9,-2.93),Vector3(.62,.60,.06),Color("#12151b"))
 	# A small backup battery is physically beside the speaker.
 	business._box(room,Vector3(3.64,.24,-3.2),Vector3(.34,.44,.30),Color("#485258"))
 	business._box(room,Vector3(3.64,.48,-3.2),Vector3(.20,.05,.10),Color("#202527"))
@@ -493,26 +561,31 @@ func _enter() -> void:
 		business._box(room,Vector3(3.0,.96,2.7),Vector3(.36,.16,.36),Color("#ead3b0"))
 		for i in range(4): business._box(room,Vector3(2.88+float(i)*.08,1.10,2.7),Vector3(.015,.12,.015),Color("#d67584"))
 	for i in range(3):
-		var p: Vector3 = [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
+		var p: Vector3 = QA_SEATS[i] if party_v5 else [Vector3(-1.1,0,-.7),Vector3(0,0,-1.9),Vector3(0,0,.5)][i]
 		var guest := _guest(920+i,p,["Mario","Luis","Rafa"][i],false)
 		guest.rotation.y = atan2(-p.x,-.7-p.z)
-		guest.position.y = -.34
+		guest.position.y = 0.0 if party_v5 and guest.has_node("PartyMixamo") else -.34
 		for leg in guest.limbs: leg.rotation.x = -1.35
 		for knee in guest.knees: knee.rotation.x = 1.40
 		for arm in guest.arms: arm.rotation.x = -1.0
 		play.register_opponent(guest)
-	for i in range(4):
-		var p := Vector3(-3.6+float(i%2)*1.15,0,-3.5+floorf(float(i)/2.0)*2.0)
-		_guest([919,922,925,923][i],p,["Laura","María","Ana","Javier"][i],true)
-	for i in range(3):
-		_guest([931,934,937][i],Vector3(-1.8+float(i)*1.0,0,3.1),["Lili","Elena","Nora"][i],true)
+	if party_v5:
+		for i in range(QA_ROUTES.size()):
+			var p: Vector3 = QA_ROUTES[i][0]
+			_guest([919,937,925,931][i],p,["Laura","María","Ana","Monarca"][i],true)
+	else:
+		for i in range(4):
+			var p := Vector3(-3.6+float(i%2)*1.15,0,-3.5+floorf(float(i)/2.0)*2.0)
+			_guest([919,922,925,923][i],p,["Laura","María","Ana","Javier"][i],true)
+		for i in range(3):
+			_guest([931,934,937][i],Vector3(-1.8+float(i)*1.0,0,3.1),["Lili","Elena","Nora"][i],true)
 	for i in range(3):
 		var light := OmniLight3D.new()
 		room.add_child(light)
 		light.position = Vector3(-3+float(i)*3,2.8,-.5)
 		light.light_color = [Color("#ffc69d"),Color("#c29dff"),Color("#9fcbff")][i]
-		light.omni_range = 7.5
-		light.light_energy = 1.1
+		light.omni_range = 5.8 if party_v5 else 7.5
+		light.light_energy = [.68,.42,.62][i] if party_v5 else 1.1
 		light.shadow_enabled = false
 		party_lights.append(light)
 	speaker = AudioStreamPlayer3D.new()
@@ -535,12 +608,13 @@ func _enter() -> void:
 		business._button("¡Vamos a pasarla bien!",business.close)
 
 func _place_entry_player() -> void:
-	game.player.global_position = ROOM+(Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8))
+	game.player.global_position = ROOM+(Vector3(0,.86,4.9) if party_v5 else (Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8)))
 	game.player.velocity = Vector3.ZERO
 	game.first_person = not preview_humans
-	game.yaw = .55 if preview_humans else 0.0
+	game.yaw = 0.0 if party_v5 else (.55 if preview_humans else 0.0)
 	game.pitch = -.12 if preview_humans else -.08
-	if preview_humans: game.avatar.rotation.y = -1.32
+	if party_v5: game.avatar.rotation.y = PI
+	elif preview_humans: game.avatar.rotation.y = -1.32
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
 	game.play_camera.make_current()
 	game._apply_camera_mode()
@@ -946,7 +1020,7 @@ func tick(delta: float) -> void:
 		elif exterior.playing: exterior.stop()
 	if not inside: return
 	if is_instance_valid(human_fps):
-		human_fps.text = ("Fiesta QA · %d NPC animados · %d FPS · V: cámara · F: conversar" % [party_v5_loaded,Engine.get_frames_per_second()]) if party_v5 else ("Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second())
+		human_fps.text = ("Fiesta QA V2 · %d NPC animados · %d FPS · R: recuperar · F: conversar" % [party_v5_loaded,Engine.get_frames_per_second()]) if party_v5 else ("Protagonista + Daniel · %d FPS · V: cambiar cámara" % Engine.get_frames_per_second())
 	elapsed += delta
 	play.tick(delta)
 	if food_time>0.0:
@@ -968,32 +1042,11 @@ func tick(delta: float) -> void:
 		_refresh_party_phase()
 	if not party_v5: _tick_party_events(delta)
 	for entry in dancers:
-		var before: Vector3 = entry.node.position
-		if party_v5 and business.modal_open():
-			entry.node.animate(delta,false)
+		if party_v5: _qa_tick_guest(entry,delta)
 		else: _tick_guest(entry,delta)
-		if party_v5:
-			var person: Person = entry.node
-			var moving := before.distance_to(person.position)>.001
-			var talking := String(entry.role)=="chat" or String(entry.role)=="dance"
-			if talking and not moving and not business.modal_open():
-				var nearest: Person
-				var best := 3.0
-				for other in dancers:
-					var peer: Person = other.node
-					if peer==person or not peer.visible: continue
-					var distance := peer.position.distance_to(person.position)
-					if distance<best:
-						nearest = peer
-						best = distance
-				if is_instance_valid(nearest):
-					var facing := nearest.position-person.position
-					person.rotation.y = lerp_angle(person.rotation.y,atan2(facing.x,facing.z),minf(delta*3.0,1.0))
-			var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
-			if visual!=null: visual.update_motion(moving,talking)
 	if party_v5 and is_instance_valid(daniel_actor):
 		var host_visual := daniel_actor.get_node_or_null("PartyMixamo") as PartyMixamo
-		if host_visual!=null: host_visual.update_motion(false,business.modal_open() or fposmod(elapsed,11.0)<5.0)
+		if host_visual!=null: host_visual.update_motion(false,business.modal_open() or fposmod(elapsed,11.0)<5.0,delta)
 	if dance_active:
 		if not business.modal_open() or not is_instance_valid(beat_label): dance_active = false
 		else:
@@ -1007,6 +1060,50 @@ func tick(delta: float) -> void:
 	if drink_time>0.0:
 		drink_time = maxf(0.0,drink_time-delta)
 		if drink_time<=0.0 and is_instance_valid(drink_prop): drink_prop.queue_free()
+
+func _qa_tick_guest(entry: Dictionary,delta: float) -> void:
+	var person: Person = entry.node
+	if not is_instance_valid(person): return
+	var slot := int(entry.slot)
+	var route: Array = QA_ROUTES[slot]
+	var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
+	var moving := false
+	var talking := false
+	if business.modal_open() or play.active():
+		talking = business.modal_open() and person.position.distance_to(game.player.global_position-ROOM)<2.5
+	else:
+		entry.wait = maxf(0.0,float(entry.wait)-delta)
+		entry.block_wait = maxf(0.0,float(entry.block_wait)-delta)
+		if float(entry.wait)>0.0:
+			var buddy: Person = dancers[slot^1].node
+			var facing := buddy.position-person.position
+			if facing.length() < 3.7:
+				person.rotation.y = lerp_angle(person.rotation.y,atan2(facing.x,facing.z),minf(delta*2.3,1.0))
+				talking = fposmod(elapsed+float(slot)*2.4,8.0)<4.1
+		else:
+			var index := int(entry.route_index)
+			var goal: Vector3 = route[index]
+			var diff := goal-person.position
+			if diff.length()<.08:
+				entry.route_index = (index+1)%route.size()
+				entry.wait = 3.0+float(slot%3)*1.6
+			elif float(entry.block_wait)<=0.0:
+				var angle := atan2(diff.x,diff.z)
+				person.rotation.y = lerp_angle(person.rotation.y,angle,minf(delta*6.0,1.0))
+				var step := person.position.move_toward(goal,delta*1.12)
+				var player_at: Vector3 = game.player.global_position-ROOM-Vector3.UP*.86
+				var blocked := step.distance_to(player_at)<.66 and step.distance_to(player_at)<person.position.distance_to(player_at)
+				for other in guests:
+					var peer: Person = other.node
+					if peer==person: continue
+					if step.distance_to(peer.position)<.58 and step.distance_to(peer.position)<person.position.distance_to(peer.position): blocked = true
+				if blocked:
+					entry.block_wait = .45
+				elif absf(angle_difference(person.rotation.y,angle))<.50:
+					person.position = step
+					moving = true
+	if visual!=null: visual.update_motion(moving,talking,delta,1.12)
+	else: person.animate(delta,moving,1.12)
 
 func _refresh_party_phase() -> void:
 	var minute := float(business.life.state.minutes)
