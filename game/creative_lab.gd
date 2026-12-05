@@ -86,8 +86,60 @@ func _build_lab() -> void:
 		_solid(Vector3(x,1.43,-1.1),Vector3(2.8,2.86,.14),plaster,creative_wall)
 	_solid(Vector3(0,2.50,-1.1),Vector3(1.20,.72,.14),plaster,creative_wall)
 	_build_jail_gate()
-	_qa_ceiling_lamp(Vector3(0,2.76,1.32),"Luz recibidor",1.3,5.0)
-	_qa_ceiling_lamp(Vector3(0,2.76,-3.52),"Luz compartimento",1.3,5.0)
+	_build_hanging_lights()
+
+func _build_hanging_lights() -> void:
+	var path := "res://characters/local/fiesta/bombillo_4ta.glb"
+	var template: Node3D = null
+	if FileAccess.file_exists(path):
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		state.handle_binary_image = 3
+		if doc.append_from_file(ProjectSettings.globalize_path(path),state)==OK:
+			template = doc.generate_scene(state) as Node3D
+	if template!=null:
+		var bounds := _qa_mesh_bounds(template,template.transform)
+		if not bounds.has_volume():
+			template.free()
+			template = null
+	if template==null:
+		_qa_ceiling_lamp(Vector3(0,2.76,1.32),"Luz recibidor",1.3,5.0)
+		_qa_ceiling_lamp(Vector3(0,2.76,-3.52),"Luz compartimento",1.3,5.0)
+		push_warning("MyCity: bombillo_4ta.glb ausente o no válido; se usan las luces anteriores.")
+		return
+	_qa_disable_import_collisions(template)
+	_hanging_lamp(template,Vector3(0,2.76,1.32),"Luz recibidor")
+	_hanging_lamp(template,Vector3(0,2.76,-3.52),"Luz compartimento")
+	template.free()
+
+func _hanging_lamp(template: Node3D,p: Vector3,label: String) -> void:
+	# Preserve the existing editor IDs and transforms, with the upper edge
+	# touching the ceiling underside (2.81 m). Both fixtures share GLB meshes.
+	var root := Node3D.new()
+	room.add_child(root)
+	root.position = p
+	root.set_meta("creative_asset",label)
+	var fitted := Node3D.new()
+	root.add_child(fitted)
+	var model := template.duplicate() as Node3D
+	fitted.add_child(model)
+	var bounds := _qa_mesh_bounds(model,model.transform)
+	var factor := minf(.52/bounds.size.y,minf(1.15/bounds.size.x,.85/bounds.size.z))
+	fitted.scale = Vector3.ONE*factor
+	var center := bounds.get_center()
+	fitted.position = Vector3(-center.x*factor,.05-bounds.end.y*factor,-center.z*factor)
+	# Put a real warm light inside the lower bulb instead of at the ceiling.
+	var lamp := OmniLight3D.new()
+	root.add_child(lamp)
+	lamp.position = Vector3(0,.05-bounds.size.y*factor+minf(.045,bounds.size.y*factor*.12),0)
+	lamp.light_color = Color("#ffd39a")
+	lamp.light_energy = 1.3
+	lamp.omni_range = 5.0
+	lamp.omni_attenuation = 1.3
+	lamp.shadow_enabled = false
+	root.set_meta("creative_light",lamp)
+	party_lights.append(lamp)
+	print("MyCity: bombillo instalado: ",label," | altura ",bounds.size.y*factor)
 
 func _build_jail_gate() -> void:
 	# Full-size steel sliding gate in the existing 1.2 m doorway.
