@@ -1299,6 +1299,13 @@ func _input(event: InputEvent) -> void:
 			if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2:
 				daniel_mission.creative.close()
 				get_viewport().set_input_as_handled()
+			elif daniel_mission.creative.handle_scene_pointer(event):
+				get_viewport().set_input_as_handled()
+			return
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2 and not daniel_mission.play.active():
+			business.close()
+			daniel_mission.creative.open()
+			get_viewport().set_input_as_handled()
 			return
 	if _arrival_window_input(event):
 		get_viewport().set_input_as_handled()
