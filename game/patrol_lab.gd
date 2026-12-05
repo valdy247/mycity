@@ -13,6 +13,10 @@ var steer := 0.0
 var orbit := .85
 var door_left: Node3D
 var door_right: Node3D
+var door_rear_left: Node3D
+var door_rear_right: Node3D
+var rear_left_open := false
+var rear_right_open := false
 var driver_anchor: Node3D
 var left_open := false
 var right_open := false
@@ -54,6 +58,8 @@ func _ready() -> void:
 	add_child(car)
 	door_left = car.find_child("Door_FL",true,false) as Node3D
 	door_right = car.find_child("Door_FR",true,false) as Node3D
+	door_rear_left = car.find_child("Door_RL",true,false) as Node3D
+	door_rear_right = car.find_child("Door_RR",true,false) as Node3D
 	driver_anchor = car.find_child("Camera_Driver",true,false) as Node3D
 	for name_value in ["Wheel_FL","Wheel_FR","Wheel_RL","Wheel_RR"]:
 		var wheel := car.find_child(name_value,true,false) as Node3D
@@ -103,6 +109,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if absf(speed)>.15: return
 	if event.keycode==KEY_F and is_instance_valid(door_left): left_open = not left_open
 	if event.keycode==KEY_G and is_instance_valid(door_right): right_open = not right_open
+	if event.keycode==KEY_H and is_instance_valid(door_rear_left): rear_left_open = not rear_left_open
+	if event.keycode==KEY_J and is_instance_valid(door_rear_right): rear_right_open = not rear_right_open
 
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(car): return
@@ -112,13 +120,19 @@ func _physics_process(delta: float) -> void:
 	var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 	var target := 8.0 if forward else (-3.0 if reverse else 0.0)
 	if Input.is_physical_key_pressed(KEY_SPACE): target = 0.0
-	if left_open or right_open: target = 0.0
+	if left_open or right_open or rear_left_open or rear_right_open: target = 0.0
 	if is_instance_valid(door_left):
 		door_left.rotation.y = move_toward(door_left.rotation.y,-deg_to_rad(72.0) if left_open else 0.0,delta*1.7)
 		if absf(door_left.rotation.y)>.02: target = 0.0
 	if is_instance_valid(door_right):
 		door_right.rotation.y = move_toward(door_right.rotation.y,deg_to_rad(72.0) if right_open else 0.0,delta*1.7)
 		if absf(door_right.rotation.y)>.02: target = 0.0
+	if is_instance_valid(door_rear_left):
+		door_rear_left.rotation.y = move_toward(door_rear_left.rotation.y,-deg_to_rad(68.0) if rear_left_open else 0.0,delta*1.7)
+		if absf(door_rear_left.rotation.y)>.02: target = 0.0
+	if is_instance_valid(door_rear_right):
+		door_rear_right.rotation.y = move_toward(door_rear_right.rotation.y,deg_to_rad(68.0) if rear_right_open else 0.0,delta*1.7)
+		if absf(door_rear_right.rotation.y)>.02: target = 0.0
 	speed = move_toward(speed,target,delta*(14.0 if Input.is_physical_key_pressed(KEY_SPACE) else 4.0))
 	var steer_target := (1.0 if left else 0.0)-(1.0 if right else 0.0)
 	steer = move_toward(steer,steer_target*.48,delta*2.5)
@@ -135,7 +149,7 @@ func _physics_process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_Q): orbit += delta*1.2
 	if Input.is_physical_key_pressed(KEY_E): orbit -= delta*1.2
 	_update_camera(delta)
-	hud.text = "PATRULLA PNR 666  |  %d km/h  |  Ruedas %d/4\nWASD / flechas: conducir · Espacio: frenar · Q/E: girar cámara\nF: puerta conductor · G: puerta copiloto · V: vista interior" % [roundi(absf(speed)*3.6),wheels.size()]
+	hud.text = "PATRULLA PNR 666  |  %d km/h  |  Ruedas %d/4\nWASD / flechas: conducir · Espacio: frenar · Q/E: girar cámara\nF/G: puertas delanteras · H/J: puertas traseras · V: vista interior" % [roundi(absf(speed)*3.6),wheels.size()]
 
 func _update_camera(delta: float) -> void:
 	if not is_instance_valid(camera): return
