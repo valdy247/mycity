@@ -4,6 +4,14 @@ const DIR := "res://characters/local/fiesta/"
 const SAVE := DIR+"creative_layout.json"
 const ASSETS := DIR+"creative_assets/"
 var host
+var scene_key := "daniel"
+var save_path := SAVE
+var wall_style: OptionButton
+var uniform_field: LineEdit
+var uniform_row: HBoxContainer
+var camera_min := Vector3(-6.35,.25,-5.70)
+var camera_max := Vector3(3.15,2.70,3.45)
+var keyboard_edit := ""
 var room: Node3D
 var active := false
 var records: Dictionary = {}
@@ -49,8 +57,13 @@ var missing_assets := 0
 var serial := 0
 var drop_pending := false
 
-func setup(owner_node,wall_material: ShaderMaterial) -> void:
+func setup(owner_node,wall_material: ShaderMaterial,scene_name: String = "daniel") -> void:
 	host = owner_node
+	scene_key = scene_name
+	if scene_key=="calabozo":
+		save_path = DIR+"creative_calabozo.json"
+		camera_min = Vector3(-3.15,.25,-5.70)
+		camera_max = Vector3(3.15,2.70,3.45)
 	room = host.room
 	wall = wall_material
 	camera = Camera3D.new()
@@ -148,7 +161,7 @@ func _make_ui() -> void:
 	var bar := HBoxContainer.new()
 	top.add_child(bar)
 	var title := Label.new()
-	title.text = "MYCITY  /  CREATIVO  ·  DANIEL"
+	title.text = "MYCITY  /  CREATIVO  ·  "+scene_key.to_upper()
 	title.add_theme_font_size_override("font_size",15)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(title)
@@ -196,6 +209,19 @@ func _make_ui() -> void:
 		col.add_child(section)
 		transform_rows.append(section)
 		_heading(section,["POSICIÓN · M","ROTACIÓN · °","ESCALA"][group])
+		if group==2:
+			uniform_row = HBoxContainer.new()
+			section.add_child(uniform_row)
+			_heading(uniform_row,"GENERAL ×")
+			uniform_field = LineEdit.new()
+			uniform_field.text = "1.0"
+			uniform_field.custom_minimum_size.x = 55
+			uniform_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			uniform_row.add_child(uniform_field)
+			uniform_field.text_submitted.connect(_uniform_submit)
+			_button(uniform_row,"Aplicar",_uniform_apply)
+			_button(uniform_row,"−",_uniform_scale.bind(.90))
+			_button(uniform_row,"+",_uniform_scale.bind(1.10))
 		var line := HBoxContainer.new()
 		section.add_child(line)
 		for i in range(3):
@@ -260,6 +286,10 @@ func _make_ui() -> void:
 	paint.color = wall.get_shader_parameter("base_tint") if wall!=null else Color.WHITE
 	col.add_child(paint)
 	paint.color_changed.connect(_paint)
+	wall_style = OptionButton.new()
+	for label in ["Pintura envejecida","Pintura lisa","Bloques de cemento","Ladrillo"]: wall_style.add_item(label)
+	col.add_child(wall_style)
+	wall_style.item_selected.connect(_wall_style_changed)
 	var bottom := _pane(Control.PRESET_BOTTOM_WIDE,Vector4(12,-52,-12,-12))
 	hint = Label.new()
 	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -285,12 +315,80 @@ func _button(parent: Control,label: String,action: Callable) -> Button:
 	return b
 
 func _set_tool(value: String) -> void:
+	_finish_keyboard_edit()
 	if transform_drag: _finish_transform()
 	tool_mode = value
 	place_pending = false
 	for key in tool_buttons:
 		(tool_buttons[key] as Button).set_pressed_no_signal(key==value)
-	if hint!=null: _note("Herramienta: "+String({"select":"Seleccionar","move":"Mover","rotate":"Rotar","scale":"Escalar"}.get(value,value))+" · clic izquierdo y arrastra")
+	if hint!=null: _note("Herramienta: "+String({"select":"Seleccionar","move":"Mover","rotate":"Rotar","scale":"Escalar"}.get(value,value))+" · flechas o arrastra · Shift precisión")
+
+func _uniform_submit(_value: String) -> void:
+	_uniform_apply()
+
+func _uniform_apply() -> void:
+	var value := uniform_field.text.strip_edges().replace(",",".")
+	if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float()<=0.0:
+		_note("Introduce un multiplicador positivo, por ejemplo 1.5.")
+		return
+	_uniform_scale(value.to_float())
+	uniform_field.release_focus()
+
+func _uniform_scale(factor: float) -> void:
+	if not nodes.has(selected) or _is_light(selected): return
+	var n: Node3D = nodes[selected]
+	var sc := n.scale
+	var low := .001/minf(sc.x,minf(sc.y,sc.z))
+	var high := 1000.0/maxf(sc.x,maxf(sc.y,sc.z))
+	n.scale = sc*clampf(factor,low,high)
+	uniform_field.text = "1.0"
+	_capture(selected)
+	_rebuild_body(selected)
+	_sync()
+	_note("Escala general aplicada · guarda para conservarla.")
+
+func _wall_style_changed(index: int) -> void:
+	if wall!=null: wall.set_shader_parameter("wall_style",index)
+
+func _keyboard_transform(delta: float) -> void:
+	var direction := Vector2(
+		float(Input.is_physical_key_pressed(KEY_RIGHT))-float(Input.is_physical_key_pressed(KEY_LEFT)),
+		float(Input.is_physical_key_pressed(KEY_UP))-float(Input.is_physical_key_pressed(KEY_DOWN)))
+	if direction==Vector2.ZERO or not nodes.has(selected) or tool_mode=="select" or transform_drag:
+		_finish_keyboard_edit()
+		return
+	if keyboard_edit!=selected:
+		_finish_keyboard_edit()
+		keyboard_edit = selected
+	var n: Node3D = nodes[selected]
+	var axis := axis_select.selected
+	var fine := .2 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
+	if tool_mode=="move":
+		var amount := delta*.80*fine
+		var movement := Vector3(direction.x,0,-direction.y).rotated(Vector3.UP,yaw)
+		if axis>0:
+			movement = Vector3.ZERO
+			movement[axis-1] = direction.y if axis==2 else (direction.x if direction.x!=0.0 else direction.y)
+		n.position += movement*amount
+	elif tool_mode=="rotate":
+		var r := n.rotation_degrees
+		if axis>0: r[axis-1] += (direction.x if direction.x!=0.0 else direction.y)*delta*60.0*fine
+		else:
+			r.y += direction.x*delta*60.0*fine
+			r.x += direction.y*delta*60.0*fine
+		n.rotation_degrees = r
+	elif tool_mode=="scale" and not _is_light(selected):
+		var multiplier := exp((direction.x+direction.y)*delta*.85*fine)
+		var sc := n.scale
+		if axis>0: sc[axis-1] = clampf(sc[axis-1]*multiplier,.001,1000.0)
+		else: sc *= clampf(multiplier,.001/minf(sc.x,minf(sc.y,sc.z)),1000.0/maxf(sc.x,maxf(sc.y,sc.z)))
+		n.scale = sc
+	_capture(selected)
+	_sync()
+
+func _finish_keyboard_edit() -> void:
+	if not keyboard_edit.is_empty() and nodes.has(keyboard_edit): _rebuild_body(keyboard_edit)
+	keyboard_edit = ""
 
 func _field_submitted(_text: String,index: int) -> void:
 	_field_commit(index)
@@ -381,6 +479,7 @@ func close() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is LineEdit: focused.release_focus()
 	if transform_drag: _finish_transform()
+	_finish_keyboard_edit()
 	active = false
 	light_drag_id = ""
 	dragging = false
@@ -411,7 +510,10 @@ func tick(delta: float) -> void:
 		_drop()
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): dragging = false
 	var focused := get_viewport().gui_get_focus_owner()
-	if focused is LineEdit: return
+	if focused is LineEdit or focused is HSlider or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible or wall_style.get_popup().visible:
+		_finish_keyboard_edit()
+		return
+	_keyboard_transform(delta)
 	var move := Vector3.ZERO
 	if Input.is_physical_key_pressed(KEY_W): move.z -= 1
 	if Input.is_physical_key_pressed(KEY_S): move.z += 1
@@ -422,14 +524,14 @@ func tick(delta: float) -> void:
 	if move.length_squared()>0:
 		var speed := 4.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 2.0
 		var next := camera.position+(move.normalized().rotated(Vector3.UP,yaw))*delta*speed
-		camera.position = next.clamp(Vector3(-6.35,.25,-5.70),Vector3(3.15,2.70,3.45))
+		camera.position = next.clamp(camera_min,camera_max)
 
 # Viewport pointer input must reach the scene even if an unrelated HUD
 # Control consumes unhandled events. Leave the inspector and popups alone.
 func handle_scene_pointer(event: InputEvent) -> bool:
 	if not active: return false
 	if _handle_light_pointer(event): return true
-	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible: return false
+	if dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible or wall_style.get_popup().visible: return false
 	if event is InputEventMouseMotion and (dragging or transform_drag):
 		handle(event)
 		return true
@@ -518,7 +620,7 @@ func _zoom(event: InputEventMouseButton) -> void:
 	var stride := .12 if event.shift_pressed else .42
 	var ray := camera.project_ray_normal(event.position)
 	var next := camera.position+ray*sign_value*stride*maxf(event.factor,.1)
-	camera.position = next.clamp(Vector3(-6.35,.20,-5.70),Vector3(3.15,2.73,3.45))
+	camera.position = next.clamp(camera_min,camera_max)
 
 func _note(value: String) -> void:
 	hint.text = value
@@ -539,7 +641,7 @@ func _place_at(point: Vector2) -> void:
 	var distance := (room.global_position.y-start.y)/direction.y
 	if distance<=0.0: return
 	var at := room.to_local(start+direction*distance)
-	if at.x< -6.35 or at.x>3.15 or at.z< -5.70 or at.z>3.45:
+	if at.x<camera_min.x or at.x>camera_max.x or at.z<camera_min.z or at.z>camera_max.z:
 		_note("Selecciona un punto dentro de la casa.")
 		return
 	var n: Node3D = nodes[selected]
@@ -621,7 +723,7 @@ func _apply_light(id: String,energy: float) -> void:
 	records[id].energy = lamp.light_energy
 
 func _handle_light_pointer(event: InputEvent) -> bool:
-	if not light_panel.is_visible_in_tree() or dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible:
+	if not light_panel.is_visible_in_tree() or dialog.visible or choices.get_popup().visible or paint.get_popup().visible or material_mode.get_popup().visible or axis_select.get_popup().visible or wall_style.get_popup().visible:
 		light_drag_id = ""
 		return false
 	if event is InputEventMouseButton:
@@ -667,7 +769,7 @@ func _sync() -> void:
 	for i in range(fields.size()): fields[i].editable = valid and (not is_light or i<6)
 	solid_box.disabled = not valid or is_light
 	solid_box.visible = valid and not is_light
-	transform_rows[2].visible = not is_light
+	transform_rows[2].visible = valid and not is_light
 	selection_title.text = ("LUZ" if is_light else "OBJETO 3D") if valid else "SIN SELECCIÓN"
 	light_panel.visible = is_light
 	material_panel.visible = valid and not is_light and not bool(records.get(selected,{}).get("base",false))
@@ -707,7 +809,8 @@ func _request_drop() -> void:
 # decorative GLBs may intentionally have no physics collision, and table
 # colliders can be lower than the real tabletop.
 func _drop_surface(node: Node,excluded: Node3D,origin: Vector3,best: float) -> float:
-	if node==excluded or node==self or node==host.daniel_actor or node==host.play.table_root: return best
+	if node==excluded or node==self or node==host.daniel_actor: return best
+	if is_instance_valid(host.play) and node==host.play.table_root: return best
 	if node.has_meta("citizen_name"): return best
 	if node is Node3D and not (node as Node3D).is_visible_in_tree(): return best
 	if node is CharacterBody3D or node is Light3D or node is Camera3D: return best
@@ -868,7 +971,7 @@ func _import(path: String) -> void:
 	var factor := minf(1.0,1.2/maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z)))
 	n.scale = Vector3.ONE*factor
 	var at := room.to_local(camera.global_position-camera.global_transform.basis.z*1.4)
-	at = at.clamp(Vector3(-6.1,0,-5.5),Vector3(3.0,2.0,3.3))
+	at = at.clamp(Vector3(camera_min.x,0,camera_min.z),Vector3(camera_max.x,2.0,camera_max.z))
 	at.y = 0.0
 	n.position = at-Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)*factor
 	records[id] = {"asset":asset,"base":false,"solid":false,"deleted":false,"material_mode":0}
@@ -909,14 +1012,16 @@ func _save() -> bool:
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is LineEdit: focused.release_focus()
 	if transform_drag: _finish_transform()
-	var data := {"version":1,"scene":"daniel","wall":paint.color.to_html(false),"objects":records}
-	var file := FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
+	_finish_keyboard_edit()
+	var data := {"version":1,"scene":scene_key,"wall":paint.color.to_html(false),"wall_style":wall_style.selected,"objects":records}
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
+	var file := FileAccess.open(save_path+".tmp",FileAccess.WRITE)
 	if file==null:
 		_note("No se pudo guardar el layout.")
 		return false
 	file.store_string(JSON.stringify(data,"  "))
 	file.close()
-	var result := DirAccess.rename_absolute(ProjectSettings.globalize_path(SAVE+".tmp"),ProjectSettings.globalize_path(SAVE))
+	var result := DirAccess.rename_absolute(ProjectSettings.globalize_path(save_path+".tmp"),ProjectSettings.globalize_path(save_path))
 	_note("Escena guardada en creative_layout.json" if result==OK else "No se pudo publicar el layout; los cambios siguen abiertos.")
 	return result==OK
 
@@ -932,12 +1037,12 @@ func _export() -> void:
 	if not _save(): return
 	var folder := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if folder.is_empty(): folder = ProjectSettings.globalize_path(DIR)
-	var path := folder.path_join("MyCity_Daniel_"+str(int(Time.get_unix_time_from_system()))+".zip")
+	var path := folder.path_join("MyCity_"+scene_key+"_"+str(int(Time.get_unix_time_from_system()))+".zip")
 	var zip := ZIPPacker.new()
 	if zip.open(path)!=OK:
 		_note("No se pudo crear el ZIP.")
 		return
-	var ok := _zip_add(zip,SAVE,"characters/local/fiesta/creative_layout.json")
+	var ok := _zip_add(zip,save_path,"characters/local/fiesta/"+save_path.get_file())
 	var seen: Dictionary = {}
 	var omitted := 0
 	for id in records:
@@ -959,12 +1064,14 @@ func _export() -> void:
 	OS.shell_open(folder)
 
 func _load() -> void:
-	if not FileAccess.file_exists(SAVE): return
-	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if not FileAccess.file_exists(save_path): return
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path))
 	if not raw is Dictionary or int(raw.get("version",0))!=1: return
 	if raw.get("wall") is String:
 		paint.color = Color.from_string(raw.wall,paint.color)
 		_paint(paint.color)
+	wall_style.select(clampi(int(raw.get("wall_style",0)),0,3))
+	_wall_style_changed(wall_style.selected)
 	var saved: Variant = raw.get("objects",{})
 	if not saved is Dictionary: return
 	for id in saved:
