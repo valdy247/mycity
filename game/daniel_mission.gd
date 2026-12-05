@@ -6,6 +6,9 @@ const Leisure = preload("res://leisure_rules.gd")
 const PartyPlay = preload("res://party_play.gd")
 const Night = preload("res://daniel_night.gd")
 const PartyMixamo = preload("res://party_mixamo.gd")
+const InteriorCreative = preload("res://interior_creative.gd")
+var creative: InteriorCreative
+var creative_wall: ShaderMaterial
 var party_v5 := false
 var party_v5_loaded := 0
 const PARTY_ASSETS := {915:"daniel",920:"invitado_01",921:"invitado_02",922:"invitada_03",919:"invitada_01",925:"invitada_04",931:"monarca",937:"invitada_02"}
@@ -567,11 +570,16 @@ func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: b
 	fit.position = p-(bottom_center*fitted_scale).rotated(Vector3.UP,rotation_y)
 	# One predictable inset collider instead of imported invisible hitboxes.
 	var collision_size := Vector3(maxf(.05,extent.x-.04),minf(extent.y,.95),maxf(.05,extent.z-.04))
-	if solid: _qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
+	var body: StaticBody3D
+	if solid: body = _qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
+	# Keep gameplay-critical seating, domino racks and music anchors fixed in V1.
+	if name_value in ["cama_daniel","lavamanos_daniel","espejo_daniel","inodoro_daniel"]:
+		fit.set_meta("creative_asset",name_value)
+		if body!=null: fit.set_meta("creative_body",body)
 	print("MyCity furniture: ",name_value," | fitted ",extent)
 	return true
 
-func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> void:
+func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	room.add_child(body)
 	body.position = p
@@ -581,6 +589,7 @@ func _qa_collision(p: Vector3,size: Vector3,angle: float = 0.0) -> void:
 	shape.size = size
 	collision.shape = shape
 	body.add_child(collision)
+	return body
 
 # Compact neighborhood home: real partitions, walkable doorways and furnished rooms.
 # Shared procedural finishes: subtle plaster variation and worn ceramic tiles.
@@ -661,6 +670,7 @@ func _qa_house_shell() -> void:
 	var trim := Color("#674329")
 	var floor_color := Color("#a57d58")
 	var wall_finish := _qa_house_finish(plaster,false)
+	creative_wall = wall_finish
 	var floor_finish := _qa_house_finish(floor_color,true)
 	_solid(Vector3(0,-.10,-1.1),Vector3(6.8,.20,9.8),floor_color,floor_finish)
 	# Door from the kitchen into Daniel's separate bedroom.
@@ -714,6 +724,52 @@ func _qa_house_shell() -> void:
 		business._box(room,Vector3(x,.055,.39),Vector3(.025,.11,6.54),trim)
 	for z in [-2.82,3.62]:
 		if z>0: business._box(room,Vector3(0,.055,z),Vector3(6.60,.11,.025),trim)
+
+func _qa_wet_floor() -> void:
+	# Wet-room floor, no raised tray, shower head or curtain rail.
+	var stain := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1.55,.85)
+	stain.mesh = plane
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled;
+void fragment() {
+	vec2 p=UV*2.0-1.0;
+	float edge=1.0-smoothstep(.22,.97,length(p));
+	float n=sin(UV.x*48.0+sin(UV.y*29.0))*sin(UV.y*53.0+sin(UV.x*21.0));
+	float mottled=smoothstep(-.35,.7,n);
+	ALBEDO=mix(vec3(.21,.23,.15),vec3(.12,.17,.09),mottled);
+	ROUGHNESS=.52;
+	ALPHA=edge*(.12+.33*mottled);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	stain.material_override = mat
+	stain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	room.add_child(stain)
+	stain.position = Vector3(2.42,.012,-5.42)
+	business._box(room,Vector3(2.42,.015,-5.42),Vector3(.13,.008,.13),Color("#595852"))
+	for i in range(5):
+		business._box(room,Vector3(2.38+float(i)*.02,.020,-5.42),Vector3(.008,.002,.09),Color("#272b28"))
+
+func _qa_ceiling_lamp(p: Vector3) -> void:
+	var fixture := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = .13
+	mesh.bottom_radius = .10
+	mesh.height = .055
+	fixture.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#eee5d1")
+	mat.emission_enabled = true
+	mat.emission = Color("#ffe9bc")
+	mat.emission_energy_multiplier = .55
+	fixture.material_override = mat
+	room.add_child(fixture)
+	fixture.position = p
 
 func _qa_home_details() -> void:
 	var wood := Color("#756049")
@@ -777,14 +833,10 @@ func _qa_home_details() -> void:
 		_solid(Vector3(2.77,.22,-3.87),Vector3(.42,.44,.52),cream)
 		business._box(room,Vector3(2.77,.46,-3.87),Vector3(.45,.055,.52),Color("#efeadb"))
 		business._box(room,Vector3(2.77,.493,-3.87),Vector3(.27,.008,.34),Color("#b9b9ae"))
-	business._box(room,Vector3(2.42,.045,-5.42),Vector3(1.60,.08,.84),cream)
-	business._box(room,Vector3(2.42,.10,-4.99),Vector3(1.60,.13,.07),cream)
-	business._box(room,Vector3(3.23,1.77,-5.48),Vector3(.04,.70,.04),metal)
-	business._box(room,Vector3(3.13,2.10,-5.48),Vector3(.24,.04,.16),metal)
-	business._box(room,Vector3(2.42,2.20,-4.99),Vector3(1.60,.035,.035),metal)
+	_qa_wet_floor()
 	# Warm domestic lighting in the two rear rooms.
 	for p in [Vector3(-1.40,2.55,-4.46),Vector3(1.94,2.55,-4.46),Vector3(-5.0,2.55,-4.45)]:
-		business._box(room,p+Vector3.UP*.22,Vector3(.26,.08,.26),cream)
+		_qa_ceiling_lamp(Vector3(p.x,2.77,p.z))
 		var lamp := OmniLight3D.new()
 		room.add_child(lamp)
 		lamp.position = p
@@ -829,7 +881,7 @@ func _qa_furniture() -> void:
 	fill.shadow_enabled = false
 	party_lights.append(fill)
 	for x in [-2.15,0.0,2.15]:
-		business._box(room,Vector3(x,2.76,-.5),Vector3(.30,.08,.30),Color("#ded1ae"))
+		_qa_ceiling_lamp(Vector3(x,2.77,.15))
 	_qa_home_details()
 
 func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
@@ -1023,6 +1075,10 @@ func _enter() -> void:
 	speaker.max_distance = 25.0
 	speaker.volume_db = -7.0
 	speaker.finished.connect(_next_track)
+	if party_v5:
+		creative = InteriorCreative.new()
+		room.add_child(creative)
+		creative.setup(self,creative_wall)
 	_place_entry_player()
 	_build_guest_nav()
 	play.rebuild_table()
