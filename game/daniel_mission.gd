@@ -496,7 +496,7 @@ func _qa_speaker_materials(node: Node) -> void:
 				item.set_surface_override_material(i,lit)
 	for child in node.get_children(): _qa_speaker_materials(child)
 
-func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0) -> bool:
+func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: bool = false,rotation_y: float = 0.0,solid: bool = true) -> bool:
 	var path := QA_FURNITURE_DIR+name_value+".glb"
 	if not FileAccess.file_exists(path): return false
 	var doc := GLTFDocument.new()
@@ -526,7 +526,7 @@ func _qa_fitted_asset(name_value: String,p: Vector3,limit: Vector3,align_long: b
 	var extent := bounds.size*factor
 	# One predictable inset collider instead of imported invisible hitboxes.
 	var collision_size := Vector3(maxf(.05,extent.x-.04),minf(extent.y,.95),maxf(.05,extent.z-.04))
-	_qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
+	if solid: _qa_collision(p+Vector3.UP*collision_size.y*.5,collision_size,rotation_y)
 	print("MyCity furniture: ",name_value," | fitted ",extent)
 	return true
 
@@ -671,8 +671,10 @@ func _qa_furniture() -> void:
 		var p: Vector3 = QA_SEATS[i]
 		var angle := atan2(-p.x,-.7-p.z)
 		var h: float = QA_SEAT_HEIGHTS[i]
-		if not _qa_asset("silla_domino",p,angle,h/.40):
-			business._box(room,p+Vector3(0,h-.025,0),Vector3(.49,.05,.48),Color("#725b42"))
+		# Fit the new chair to the original seat footprint without altering its materials.
+		if not _qa_fitted_asset("silla_daniel",p,Vector3(.49,.85*h/.40,.52),false,angle,false):
+			if not _qa_asset("silla_domino",p,angle,h/.40):
+				business._box(room,p+Vector3(0,h-.025,0),Vector3(.49,.05,.48),Color("#725b42"))
 		# Chairs are visual seating props in QA. A second solid box this close
 		# to the table traps the player's 0.66 m capsule in narrow gaps.
 		# Sitting and standing are handled by PartyPlay, not chair physics.
