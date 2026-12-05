@@ -79,7 +79,9 @@ func _build_lab() -> void:
 		_solid(Vector3(x,1.43,-1.1),Vector3(.16,2.86,9.8),plaster,creative_wall)
 	for z in [-5.92,3.72]:
 		_solid(Vector3(0,1.43,z),Vector3(6.8,2.86,.16),plaster,creative_wall)
-	_solid(Vector3(0,2.88,-1.1),Vector3(6.8,.14,9.8),Color("#dedbd2"))
+	var ceiling_color := Color("#dedbd2")
+	var ceiling_mat := _load_horizontal_texture(ceiling_color,"techo_4ta.png",true)
+	_solid(Vector3(0,2.88,-1.1),Vector3(6.8,.14,9.8),ceiling_color,ceiling_mat)
 	for x in [-2.0,2.0]:
 		_solid(Vector3(x,1.43,-1.1),Vector3(2.8,2.86,.14),plaster,creative_wall)
 	_solid(Vector3(0,2.50,-1.1),Vector3(1.20,.72,.14),plaster,creative_wall)
@@ -146,13 +148,17 @@ func _tick_jail_gate(delta: float) -> void:
 		return
 	jail_gate.position.x = next
 
-func _load_floor_texture(fallback: Color) -> ShaderMaterial:
-	var path := "res://characters/local/fiesta/suelo_4ta.png"
-	if not FileAccess.file_exists(path): return _qa_house_finish(fallback,true)
+func _load_floor_texture(fallback: Color) -> Material:
+	return _load_horizontal_texture(fallback,"suelo_4ta.png")
+
+func _load_horizontal_texture(fallback: Color,filename: String,ceiling: bool = false) -> Material:
+	var path := "res://characters/local/fiesta/"+filename
+	if not FileAccess.file_exists(path):
+		return _mat(fallback) if ceiling else _qa_house_finish(fallback,true)
 	var image := Image.load_from_file(ProjectSettings.globalize_path(path))
 	if image==null or image.is_empty():
-		push_warning("MyCity: textura de suelo no válida.")
-		return _qa_house_finish(fallback,true)
+		push_warning("MyCity: textura no válida: "+filename)
+		return _mat(fallback) if ceiling else _qa_house_finish(fallback,true)
 	var aspect := float(image.get_width())/float(image.get_height())
 	var factor := minf(1.0,2048.0/float(maxi(image.get_width(),image.get_height())))
 	if factor<1.0:
@@ -164,6 +170,7 @@ shader_type spatial;
 uniform sampler2D floor_image : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec3 floor_center;
 uniform vec2 crop = vec2(1.0);
+uniform float surface_roughness = .82;
 varying vec3 world_pos;
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
@@ -175,17 +182,18 @@ void fragment() {
 	vec2 floor_uv = vec2(p.y/9.8,p.x/6.8)+vec2(.5);
 	floor_uv = (floor_uv-vec2(.5))*crop+vec2(.5);
 	ALBEDO = texture(floor_image,clamp(floor_uv,vec2(0.0),vec2(1.0))).rgb;
-	ROUGHNESS = .82;
+	ROUGHNESS = surface_roughness;
 }
 """
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("floor_image",ImageTexture.create_from_image(image))
 	mat.set_shader_parameter("floor_center",room.global_position+Vector3(0,0,-1.1))
+	mat.set_shader_parameter("surface_roughness",.95 if ceiling else .82)
 	# Crop rather than stretch so square ceramic tiles stay square.
 	var target_aspect := 9.8/6.8
 	mat.set_shader_parameter("crop",Vector2(minf(1.0,target_aspect/aspect),minf(1.0,aspect/target_aspect)))
-	print("MyCity: suelo 4ta aplicado una sola vez sobre 6.8 x 9.8 m.")
+	print("MyCity: ",filename," aplicada una sola vez sobre 6.8 x 9.8 m.")
 	return mat
 
 func _load_wall_texture() -> void:
