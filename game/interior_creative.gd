@@ -1060,7 +1060,7 @@ func _export() -> void:
 	if wall_style.item_count>4:
 		if not _zip_add(zip,DIR+"pared_4ta.png","characters/local/fiesta/pared_4ta.png"): omitted += 1
 	if scene_key=="calabozo":
-		for texture_name in ["suelo_4ta.png","techo_4ta.png"]:
+		for texture_name in ["suelo_4ta.png","techo_4ta.png","bombillo_4ta.glb"]:
 			if FileAccess.file_exists(DIR+texture_name):
 				if not _zip_add(zip,DIR+texture_name,"characters/local/fiesta/"+texture_name): omitted += 1
 	for id in records:
