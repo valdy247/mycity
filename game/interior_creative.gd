@@ -285,7 +285,7 @@ func _set_tool(value: String) -> void:
 	place_pending = false
 	for key in tool_buttons:
 		(tool_buttons[key] as Button).set_pressed_no_signal(key==value)
-	if hint!=null: _note("Herramienta: "+value+" · clic izquierdo y arrastra")
+	if hint!=null: _note("Herramienta: "+String({"select":"Seleccionar","move":"Mover","rotate":"Rotar","scale":"Escalar"}.get(value,value))+" · clic izquierdo y arrastra")
 
 func _field_submitted(_text: String,index: int) -> void:
 	_field_commit(index)
@@ -297,6 +297,9 @@ func _field_commit(index: int) -> void:
 	if not value.is_valid_float() or not is_finite(value.to_float()):
 		_sync()
 		return
+	var n: Node3D = nodes[selected]
+	var values := _vec(n.position)+_vec(n.rotation_degrees)+_vec(n.scale)
+	if absf(float(values[index])-value.to_float())<.00051: return
 	_set_field(index,value.to_float())
 
 func _step_field(index: int,direction: float) -> void:
@@ -370,6 +373,8 @@ func open() -> void:
 
 func close() -> void:
 	if not active: return
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit: focused.release_focus()
 	if transform_drag: _finish_transform()
 	active = false
 	dragging = false
@@ -384,6 +389,10 @@ func close() -> void:
 	Input.mouse_mode = mouse_before
 	host.game.player.velocity = Vector3.ZERO
 	host.game._update_hud()
+
+func _process(_delta: float) -> void:
+	if active and Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func tick(delta: float) -> void:
 	if not active: return
@@ -449,8 +458,8 @@ func handle(event: InputEvent) -> void:
 			if focused!=null: focused.release_focus()
 			if place_pending: _place_at(event.position)
 			else:
-				_pick(event.position)
-				if tool_mode!="select" and nodes.has(selected):
+				var picked := _pick(event.position)
+				if picked and tool_mode!="select" and nodes.has(selected):
 					transform_drag = true
 					drag_id = selected
 		elif event.button_index==MOUSE_BUTTON_LEFT and not event.pressed and transform_drag:
@@ -535,7 +544,7 @@ func _place_at(point: Vector2) -> void:
 	_sync()
 	_note("Objeto colocado. Guarda la escena al terminar.")
 
-func _pick(point: Vector2) -> void:
+func _pick(point: Vector2) -> bool:
 	var start := camera.project_ray_origin(point)
 	var direction := camera.project_ray_normal(point)
 	var best := INF
@@ -565,8 +574,9 @@ func _pick(point: Vector2) -> void:
 		selected = chosen
 		_refresh_list()
 		_note("Seleccionado: "+String(records[selected].asset)+(" · ajusta la intensidad." if _is_light(selected) else " · ajusta su transformación."))
-	else:
-		_note("No se encontró un objeto editable aquí. Prueba la lista de objetos del panel.")
+		return true
+	_note("No se encontró un objeto editable aquí. Prueba la lista de objetos del panel.")
+	return false
 
 func _refresh_list() -> void:
 	choices.clear()
@@ -858,6 +868,9 @@ func _delete() -> void:
 	_note("Objeto eliminado de esta escena. Guarda para conservar el cambio.")
 
 func _save() -> bool:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit: focused.release_focus()
+	if transform_drag: _finish_transform()
 	var data := {"version":1,"scene":"daniel","wall":paint.color.to_html(false),"objects":records}
 	var file := FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
 	if file==null:
