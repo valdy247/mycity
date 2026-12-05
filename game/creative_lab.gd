@@ -10,6 +10,7 @@ var lab_pitch := -.08
 var lab_looking := false
 var shared_box := BoxMesh.new()
 var material_cache: Dictionary = {}
+var hanging_surface_shader: Shader
 var jail_gate: AnimatableBody3D
 var gate_open := false
 var gate_blocked := false
@@ -99,7 +100,7 @@ func _build_hanging_lights() -> void:
 			template = doc.generate_scene(state) as Node3D
 	if template!=null:
 		var bounds := _qa_mesh_bounds(template,template.transform)
-		if not bounds.has_volume():
+		if not bounds.has_volume() or minf(bounds.size.x,minf(bounds.size.y,bounds.size.z))<.00001:
 			template.free()
 			template = null
 	if template==null:
@@ -128,18 +129,121 @@ func _hanging_lamp(template: Node3D,p: Vector3,label: String) -> void:
 	fitted.scale = Vector3.ONE*factor
 	var center := bounds.get_center()
 	fitted.position = Vector3(-center.x*factor,.05-bounds.end.y*factor,-center.z*factor)
-	# Put a real warm light inside the lower bulb instead of at the ceiling.
+	# The glass is the lowest part of this upright hanging fixture. Find
+	# its actual vertices rather than guessing its X/Z from the entire cable span.
+	var height := bounds.size.y*factor
+	var glass_bottom := .05-height
+	var glass_top := glass_bottom+height*.23
+	var lower: Dictionary = {"found":false,"lo":Vector3.ZERO,"hi":Vector3.ZERO}
+	_collect_bulb_vertices(fitted,fitted.transform,glass_top,lower)
+	var bulb_center := Vector3(0,lerpf(glass_bottom,glass_top,.48),0)
+	if bool(lower.found):
+		var lo: Vector3 = lower.lo
+		var hi: Vector3 = lower.hi
+		bulb_center = (lo+hi)*.5
+	var materials: Array[ShaderMaterial] = []
+	_color_hanging_mesh(fitted,fitted.transform,glass_bottom,glass_top,materials)
+	# Real light centered in the glass; its visible emission uses the same energy.
 	var lamp := OmniLight3D.new()
 	root.add_child(lamp)
-	lamp.position = Vector3(0,.05-bounds.size.y*factor+minf(.045,bounds.size.y*factor*.12),0)
+	lamp.position = bulb_center
 	lamp.light_color = Color("#ffd39a")
 	lamp.light_energy = 1.3
-	lamp.omni_range = 5.0
-	lamp.omni_attenuation = 1.3
+	lamp.omni_range = 4.5
+	lamp.omni_attenuation = 1.45
 	lamp.shadow_enabled = false
 	root.set_meta("creative_light",lamp)
+	root.set_meta("creative_light_shaders",materials)
 	party_lights.append(lamp)
-	print("MyCity: bombillo instalado: ",label," | altura ",bounds.size.y*factor)
+	print("MyCity: bombillo instalado: ",label," | luz en ",bulb_center)
+
+func _collect_bulb_vertices(node: Node3D,relative: Transform3D,top: float,result: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var inst := node as MeshInstance3D
+		if inst.mesh!=null:
+			for vertex in inst.mesh.get_faces():
+				var point: Vector3 = relative*vertex
+				if point.y>top: continue
+				if not bool(result.found):
+					result.found = true
+					result.lo = point
+					result.hi = point
+				else:
+					var lo: Vector3 = result.lo
+					var hi: Vector3 = result.hi
+					result.lo = lo.min(point)
+					result.hi = hi.max(point)
+	for child in node.get_children():
+		if child is Node3D:
+			var part := child as Node3D
+			_collect_bulb_vertices(part,relative*part.transform,top,result)
+
+func _hanging_shader() -> Shader:
+	if hanging_surface_shader!=null: return hanging_surface_shader
+	hanging_surface_shader = Shader.new()
+	hanging_surface_shader.code = """
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+uniform sampler2D original_image : source_color, filter_linear_mipmap, repeat_enable;
+uniform bool has_image = false;
+uniform bool use_vertex_color = false;
+uniform vec4 original_tint : source_color = vec4(1.0);
+uniform vec4 height_plane;
+uniform float glass_bottom;
+uniform float glass_top;
+uniform float bulb_energy = 1.3;
+varying float fixture_height;
+void vertex() {
+	fixture_height = dot(height_plane.xyz,VERTEX)+height_plane.w;
+}
+void fragment() {
+	vec3 base = original_tint.rgb;
+	if (has_image) { base *= texture(original_image,UV).rgb; }
+	if (use_vertex_color) { base *= COLOR.rgb; }
+	// Preserve texture colors but prevent a fully black import.
+	vec3 wire = max(base,vec3(.042,.024,.014));
+	float glass = 1.0-smoothstep(glass_top-(glass_top-glass_bottom)*.15,glass_top,fixture_height);
+	vec3 warm = mix(vec3(.68,.29,.065),vec3(1.0,.76,.32),clamp(dot(base,vec3(.299,.587,.114)),0.0,1.0));
+	ALBEDO = mix(wire,warm,glass);
+	ROUGHNESS = mix(.78,.32,glass);
+	METALLIC = 0.0;
+	EMISSION = wire*.16*(1.0-glass)+warm*glass*bulb_energy*1.5;
+}
+"""
+	return hanging_surface_shader
+
+func _color_hanging_mesh(node: Node3D,relative: Transform3D,bottom: float,top: float,materials: Array[ShaderMaterial]) -> void:
+	if node is MeshInstance3D:
+		var inst := node as MeshInstance3D
+		if inst.mesh!=null:
+			# Capture all active materials before replacing a node-wide override.
+			var originals: Array[Material] = []
+			for i in range(inst.mesh.get_surface_count()):
+				originals.append(inst.get_active_material(i))
+			inst.material_override = null
+			for i in range(originals.size()):
+				var original := originals[i] as BaseMaterial3D
+				var mat := ShaderMaterial.new()
+				mat.shader = _hanging_shader()
+				var tint := Color("#5e4633")
+				if original!=null:
+					tint = original.albedo_color
+					if original.albedo_texture!=null:
+						mat.set_shader_parameter("original_image",original.albedo_texture)
+						mat.set_shader_parameter("has_image",true)
+						if maxf(tint.r,maxf(tint.g,tint.b))<.035: tint = Color.WHITE
+					mat.set_shader_parameter("use_vertex_color",original.vertex_color_use_as_albedo)
+				mat.set_shader_parameter("original_tint",tint)
+				mat.set_shader_parameter("height_plane",Vector4(relative.basis.x.y,relative.basis.y.y,relative.basis.z.y,relative.origin.y))
+				mat.set_shader_parameter("glass_bottom",bottom)
+				mat.set_shader_parameter("glass_top",top)
+				inst.set_surface_override_material(i,mat)
+				materials.append(mat)
+			inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child in node.get_children():
+		if child is Node3D:
+			var part := child as Node3D
+			_color_hanging_mesh(part,relative*part.transform,bottom,top,materials)
 
 func _build_jail_gate() -> void:
 	# Full-size steel sliding gate in the existing 1.2 m doorway.
