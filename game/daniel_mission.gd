@@ -641,29 +641,38 @@ void fragment() {
 
 # Recessed timber shutters; a dark backing represents the exterior at night.
 func _qa_wood_window() -> void:
-	var wood := Color("#805633")
-	var dark_wood := Color("#503a29")
-	var x := 3.32
+	var wood := Color("#91643f")
+	var dark_wood := Color("#62432e")
+	var metal := Color("#343638")
+	var x := 3.40
 	var y := 1.82
 	var z := .55
-	business._box(room,Vector3(x+.035,y,z),Vector3(.035,1.34,1.50),Color("#263238"))
-	for edge in [-.72,.72]:
-		business._box(room,Vector3(x-.045,y,z+edge),Vector3(.12,1.36,.085),dark_wood)
-	for edge in [-.65,.65]:
-		business._box(room,Vector3(x-.045,y+edge,z),Vector3(.12,.085,1.52),wood)
-	business._box(room,Vector3(x-.10,y-.68,z),Vector3(.23,.055,1.60),wood)
+	# Recessed opening with a neutral night backing behind the iron grille.
+	business._box(room,Vector3(x+.11,y,z),Vector3(.025,1.34,1.50),Color("#263541"))
 	for side in [-1.0,1.0]:
-		var panel := Node3D.new()
-		room.add_child(panel)
-		panel.position = Vector3(x-.095,y,z+side*.67)
-		panel.rotation.y = side*.53
-		business._box(panel,Vector3(0,0,side*.24),Vector3(.055,1.21,.48),wood)
-		for rail in [-.56,0.0,.56]:
-			business._box(panel,Vector3(-.035,rail,side*.24),Vector3(.025,.065,.46),dark_wood)
-		for slat in range(5):
-			business._box(panel,Vector3(-.032,0,side*(.055+float(slat)*.093)),Vector3(.018,1.10,.012),dark_wood)
-	for bar in [-.30,0.0,.30]:
-		business._box(room,Vector3(x-.012,y,z+bar),Vector3(.022,1.19,.022),dark_wood)
+		business._box(room,Vector3(x-.025,y,z+side*.715),Vector3(.17,1.34,.07),wood)
+		business._box(room,Vector3(x-.025,y+side*.635,z),Vector3(.17,.07,1.50),wood)
+	business._box(room,Vector3(x-.09,y-.67,z),Vector3(.22,.045,1.52),dark_wood)
+	for bar in [-.48,-.24,0.0,.24,.48]:
+		business._box(room,Vector3(x+.015,y,z+bar),Vector3(.014,1.20,.014),metal)
+	for row in [-.32,.32]:
+		business._box(room,Vector3(x+.015,y+row,z),Vector3(.014,.016,1.36),metal)
+	# Thin timber shutters folded outward from the opening against the wall.
+	for side in [-1.0,1.0]:
+		var shutter := Node3D.new()
+		room.add_child(shutter)
+		shutter.position = Vector3(x-.105,y,z+side*.74)
+		shutter.rotation.y = side*.10
+		business._box(shutter,Vector3(0,0,side*.33),Vector3(.035,1.23,.66),dark_wood)
+		for edge in [.035,.625]:
+			business._box(shutter,Vector3(-.021,0,side*edge),Vector3(.022,1.23,.055),wood)
+		for row in [-.58,0.0,.58]:
+			business._box(shutter,Vector3(-.025,row,side*.33),Vector3(.026,.065,.62),wood)
+		for i in range(12):
+			var slat := business._box(shutter,Vector3(-.028,-.52+float(i)*.095,side*.33),Vector3(.045,.062,.55),wood.lightened(float(i%3)*.025))
+			slat.rotation.z = -.32
+		for row in [-.43,.43]:
+			business._box(room,Vector3(x-.115,y+row,z+side*.745),Vector3(.035,.065,.075),metal)
 
 func _qa_house_shell() -> void:
 	var plaster := Color("#83a9b6")
