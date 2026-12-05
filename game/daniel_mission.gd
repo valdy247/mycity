@@ -386,7 +386,7 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 	person.remove_from_group("pedestrian_spacing")
 	person.set_meta("citizen_name",name_value)
 	if party_v5:
-		# Two seated guests reuse models for the load test; all seven walking slots remain distinct.
+		# Seated guests reuse models for the load test; all seven walking slots remain distinct.
 		var asset := String(PARTY_ASSETS.get(style,"invitado_01"))
 		if not dancing and style==922: asset = "invitada_03"
 		var visual := PartyMixamo.new()
@@ -407,7 +407,9 @@ func _enter() -> void:
 	party_v5_loaded = 0
 	if party_v5:
 		business.close()
-		if game.garage.inside: game.garage.inside = false
+		if game.garage.inside:
+			game.garage.inside = false
+			game.garage._stop_home_paint()
 		game.first_person = false
 	interaction_after = Time.get_ticks_msec()+ENTRY_GRACE_MS
 	game.interact_requested = false
@@ -981,7 +983,9 @@ func tick(delta: float) -> void:
 					var peer: Person = other.node
 					if peer==person or not peer.visible: continue
 					var distance := peer.position.distance_to(person.position)
-					if distance<best: nearest = peer; best = distance
+					if distance<best:
+						nearest = peer
+						best = distance
 				if is_instance_valid(nearest):
 					var facing := nearest.position-person.position
 					person.rotation.y = lerp_angle(person.rotation.y,atan2(facing.x,facing.z),minf(delta*3.0,1.0))
@@ -1113,7 +1117,7 @@ func _tick_guest(entry: Dictionary,delta: float) -> void:
 		"watch": goal = Vector3(-2.1,0,-3.5+float(int(entry.slot)%3)*.45)
 	if not _guest_walk(entry,goal,delta): return
 	if String(entry.role)=="arrive": entry.role = "dance"
-	if String(entry.role)=="dance" and not power_cut:
+	if String(entry.role)=="dance" and not power_cut and not party_v5:
 		play.pose_guest(person,_rhythm_clock()*TAU/_period()+float(entry.phase),Leisure.genre(track))
 	else:
 		person.animate(delta,false)
