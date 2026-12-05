@@ -142,8 +142,7 @@ func _make_ui() -> void:
 	var tools := HBoxContainer.new()
 	col.add_child(tools)
 	_button(tools,"Colocar",_place_mode)
-	_button(tools,"Al suelo",_floor)
-	_button(col,"Dejar caer sobre superficie",_request_drop)
+	_button(tools,"Dejar caer",_request_drop)
 	_button(tools,"Duplicar",_duplicate)
 	_button(tools,"Borrar",_delete)
 	paint = ColorPickerButton.new()
@@ -429,6 +428,7 @@ func _request_drop() -> void:
 # colliders can be lower than the real tabletop.
 func _drop_surface(node: Node,excluded: Node3D,origin: Vector3,best: float) -> float:
 	if node==excluded or node==self or node==host.daniel_actor or node==host.play.table_root: return best
+	if node.has_meta("citizen_name"): return best
 	if node is Node3D and not (node as Node3D).is_visible_in_tree(): return best
 	if node is CharacterBody3D or node is Light3D or node is Camera3D: return best
 	if node is MeshInstance3D:
