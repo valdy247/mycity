@@ -174,6 +174,10 @@ func _notification(what: int) -> void:
 	business.ledger.save_game()
 
 func _ready() -> void:
+	# Workshop is an explicit local launch option; skip gameplay and saves.
+	if OS.get_environment("MYCITY_CREATIVE_LAB")=="1" or OS.get_cmdline_user_args().has("--creative-calabozo"):
+		get_tree().change_scene_to_file.call_deferred("res://creative_lab.tscn")
+		return
 	_setup_building_reporter.call_deferred()
 	var args := OS.get_cmdline_user_args()
 	var party_qa := args.has("--test-fiesta-v5")
