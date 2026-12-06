@@ -57,6 +57,9 @@ var truck_retry := 0.0
 const MAX_GARBAGE_SITES := 9
 const GARBAGE_SITE_SPACING := 50.0
 const MAX_CIVILIAN_CARS := 24
+const TRAFFIC_MODEL_DIR := "res://characters/local/home_upgrade/"
+var traffic_templates: Dictionary = {}
+var traffic_model_missing: Dictionary = {}
 var civilian_limit := MAX_CIVILIAN_CARS
 var traffic_jobs: Array = []
 var traffic_clock := 0.0
@@ -702,7 +705,54 @@ func _batch_vehicle_shell(root: Node3D) -> void:
 		root.remove_child(part)
 		part.queue_free()
 
-func _body(truck: bool,index: int) -> CharacterBody3D:
+func _traffic_lada(body: CharacterBody3D,police: bool,index: int) -> bool:
+	var filename: String = "lada_patrulla_trafico.glb" if police else "lada_civil_trafico.glb"
+	if traffic_model_missing.has(filename): return false
+	if not traffic_templates.has(filename):
+		var path: String = TRAFFIC_MODEL_DIR+filename
+		if not FileAccess.file_exists(path):
+			traffic_model_missing[filename] = true
+			return false
+		var doc := GLTFDocument.new()
+		var data := GLTFState.new()
+		if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK:
+			traffic_model_missing[filename] = true
+			return false
+		var template := doc.generate_scene(data) as Node3D
+		if template==null:
+			traffic_model_missing[filename] = true
+			return false
+		traffic_templates[filename] = template
+	var source: Node3D = traffic_templates[filename]
+	var visual := source.duplicate(0) as Node3D
+	if visual==null: return false
+	visual.name = "LadaTrafficVisual"
+	body.add_child(visual)
+	var colors: Array[Color] = [Color("#8b3e39"),Color("#587fa0"),Color("#738665"),Color("#d7c9a7"),Color("#a18b63"),Color("#53565b")]
+	var paint: StandardMaterial3D = _mat(colors[posmod(index,colors.size())])
+	var wheels: Array[Node3D] = []
+	for node in visual.find_children("*","Node3D",true,false):
+		if node is MeshInstance3D:
+			var instance := node as MeshInstance3D
+			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if not police and instance.mesh!=null:
+				for surface in range(instance.mesh.get_surface_count()):
+					var material := instance.mesh.surface_get_material(surface)
+					if material!=null and material.resource_name.to_lower().contains("paint_body"):
+						instance.set_surface_override_material(surface,paint)
+		elif String(node.name).begins_with("Wheel_"):
+			wheels.append(node as Node3D)
+	body.set_meta("lada_wheels",wheels)
+	body.set_meta("police",police)
+	if police: body.name = "Patrulla_PNR_"+str(index)
+	return true
+
+func _exit_tree() -> void:
+	for model in traffic_templates.values():
+		if is_instance_valid(model): model.free()
+	traffic_templates.clear()
+
+func _body(truck: bool,index: int,police: bool=false) -> CharacterBody3D:
 	var body := CharacterBody3D.new()
 	body.name = "Camion_Comunales" if truck else "Auto_Monte_"+str(index)
 	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -715,6 +765,7 @@ func _body(truck: bool,index: int) -> CharacterBody3D:
 	var glass := Color("#587681")
 	var width := 2.3 if truck else 1.83
 	var length := 6.2 if truck else 4.25
+	var imported := not truck and (police or index%3!=0) and _traffic_lada(body,police,index)
 	if truck:
 		_part(body,Vector3(0,.68,0),Vector3(2.20,.40,6.1),black)
 		_part(body,Vector3(0,1.50,2.0),Vector3(2.22,1.75,2.10),Color("#d4d4be"))
@@ -732,7 +783,7 @@ func _body(truck: bool,index: int) -> CharacterBody3D:
 		sign_label.rotation.y = -PI*.5
 		sign_label.position = Vector3(-1.16,1.91,-.85)
 		body.add_child(sign_label)
-	else:
+	elif not imported:
 		# Keep the existing physics envelope. Most cars resemble American
 		# 1940s/1950s sedans, with three distinct silhouettes and two-tone paint.
 		var classic := index%5!=4
@@ -793,18 +844,19 @@ func _body(truck: bool,index: int) -> CharacterBody3D:
 					_part(body,Vector3(x*.900,.91,float(z)),Vector3(.024,.045,.14),chrome)
 				_part(body,Vector3(x*.65,.79,length*.5+.03),Vector3(.25,.19,.05),Color("#f0e8bd"))
 				_part(body,Vector3(x*.65,.79,-length*.5-.03),Vector3(.22,.17,.05),Color("#af4940"))
-	var radius := .45 if truck else .33
-	for side in [-1.0,1.0]:
-		for z in ([-2.05,1.95] if truck else [-1.35,1.35]):
-			var tire := _part(body,Vector3(float(side)*(width*.5-.13),radius,float(z)),Vector3(radius*2.0,.28,radius*2.0),black,wheel_mesh)
-			tire.rotation.z = PI*.5
-			var rim := _part(body,Vector3(float(side)*(width*.5+.025),radius,float(z)),Vector3(radius*1.1,.045,radius*1.1),Color("#9c9d98"),wheel_mesh)
-			rim.rotation.z = PI*.5
-			if not truck and index%5!=4:
-				var whitewall := _part(body,Vector3(float(side)*(width*.5+.013),radius,float(z)),Vector3(radius*1.55,.024,radius*1.55),Color("#e5e0cb"),wheel_mesh)
-				whitewall.rotation.z = PI*.5
-				var hub := _part(body,Vector3(float(side)*(width*.5+.04),radius,float(z)),Vector3(radius*.90,.035,radius*.90),Color("#bfc5c5"),wheel_mesh)
-				hub.rotation.z = PI*.5
+	if not imported:
+		var radius := .45 if truck else .33
+		for side in [-1.0,1.0]:
+			for z in ([-2.05,1.95] if truck else [-1.35,1.35]):
+				var tire := _part(body,Vector3(float(side)*(width*.5-.13),radius,float(z)),Vector3(radius*2.0,.28,radius*2.0),black,wheel_mesh)
+				tire.rotation.z = PI*.5
+				var rim := _part(body,Vector3(float(side)*(width*.5+.025),radius,float(z)),Vector3(radius*1.1,.045,radius*1.1),Color("#9c9d98"),wheel_mesh)
+				rim.rotation.z = PI*.5
+				if not truck and index%5!=4:
+					var whitewall := _part(body,Vector3(float(side)*(width*.5+.013),radius,float(z)),Vector3(radius*1.55,.024,radius*1.55),Color("#e5e0cb"),wheel_mesh)
+					whitewall.rotation.z = PI*.5
+					var hub := _part(body,Vector3(float(side)*(width*.5+.04),radius,float(z)),Vector3(radius*.90,.035,radius*.90),Color("#bfc5c5"),wheel_mesh)
+					hub.rotation.z = PI*.5
 	# Consolidate only static shell pieces before creating the animated lamps.
 	_batch_vehicle_shell(body)
 	if not truck:
@@ -1115,7 +1167,16 @@ func _make_vehicle(route: Array,truck: bool,index: int,slots: int = 8,slot: int 
 		start = i
 		break
 	if start<0: return
-	var body := _body(truck,index)
+	var police := false
+	if not truck and (kind=="home" or (home_traffic_routes.is_empty() and kind=="avenue")):
+		var patrols := 0
+		var same_route := false
+		for car in vehicles:
+			if not is_instance_valid(car.body) or not bool(car.body.get_meta("police",false)): continue
+			patrols += 1
+			if car.route==route: same_route = true
+		police = patrols<2 and not same_route
+	var body := _body(truck,index,police)
 	var item: Dictionary = route[start]
 	var p: Vector3 = item.p
 	var following: Vector3 = route[(start+1)%route.size()].p
@@ -1552,7 +1613,14 @@ func tick(delta: float) -> void:
 		if not has_truck: _make_vehicle(collection_route,true,0)
 	for vehicle in vehicles:
 		if bool(vehicle.get("incident_hold",false)): continue
+		var body: CharacterBody3D = vehicle.body
+		if not is_instance_valid(body): continue
+		var before := body.global_position
 		_drive(vehicle,delta)
+		if body.has_meta("lada_wheels"):
+			var distance := (body.global_position-before).dot(body.global_basis.z)
+			for wheel in body.get_meta("lada_wheels"):
+				if is_instance_valid(wheel): wheel.rotate_x(distance/.298)
 	for site in sites:
 		if float(site.refill)>0.0:
 			site.refill = maxf(0.0,float(site.refill)-delta)
