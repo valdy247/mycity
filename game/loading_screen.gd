@@ -103,12 +103,12 @@ func _ready() -> void:
 	hint.text = "Cada calle tiene una historia."
 	hint.add_theme_color_override("font_color",Color("#9cabb8"))
 	for i in range(CARDS.size()):
-		var path := IMAGE_DIR+CARDS[i]
+		var path: String = IMAGE_DIR+String(CARDS[i])
 		if not FileAccess.file_exists(path): continue
 		var image := Image.load_from_file(path)
 		if image==null or image.is_empty(): continue
 		pictures.append(ImageTexture.create_from_image(image))
-		captions.append(["Casa de Daniel · arte conceptual","Patrulla PNR · modelo del juego","Protagonista · modelo del juego"][i])
+		captions.append(String(["Casa de Daniel · arte conceptual","Patrulla PNR · modelo del juego","Protagonista · modelo del juego"][i]))
 	_show_picture(0)
 	set_stage(0,"Iniciando MyCity…","Preparando la partida")
 
