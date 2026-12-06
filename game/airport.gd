@@ -16,6 +16,15 @@ var city_glb_requested := false
 var warmed_glb: Resource
 var warm_start_ms := 0
 const Person = preload("res://street_person.gd")
+const MixamoVisual = preload("res://mixamo_player.gd")
+var hero_visual: MixamoVisual
+var hero_mount: Node3D
+var hero_skeleton: Skeleton3D
+var hero_hand := -1
+var third_pivot: Node3D
+var third_arm: SpringArm3D
+var third_camera: Camera3D
+var third_person := false
 const HumanVisual = preload("res://daniel_humanoid.gd")
 const AIRPORT_HUMANS := "res://characters/local/airport_"
 var airport_human_count := 0
@@ -258,6 +267,7 @@ func _ready() -> void:
 		airport_fps.add_theme_color_override("font_outline_color",Color.BLACK)
 		airport_fps.add_theme_constant_override("outline_size",4)
 	_make_first_person()
+	_set_airport_view(is_instance_valid(hero_visual))
 	_prepare_dialogue_face(officer)
 	_prepare_dialogue_face(driver)
 	var voices := DisplayServer.tts_get_voices_for_language("es")
@@ -402,8 +412,8 @@ func _limit_airport_pitch() -> void:
 func _tick_first_person(delta: float,moving: bool) -> void:
 	if not is_instance_valid(fp_rig): return
 	var step := progress.stage
-	fp_rig.visible = step!=Progress.COMPLETE
-	if not fp_rig.visible: return
+	fp_rig.visible = step!=Progress.COMPLETE and not third_person
+	if step==Progress.COMPLETE: return
 	_limit_airport_pitch()
 	fp_clock += delta*(8.5 if moving else 2.0)
 	fp_action_time = maxf(0.0,fp_action_time-delta)
@@ -1842,6 +1852,85 @@ func _make_player() -> void:
 	camera.fov = 75.0
 	player.rotation.y = yaw
 	camera.rotation.x = pitch
+	_make_airport_protagonist()
+
+func _make_airport_protagonist() -> void:
+	if not FileAccess.file_exists(MixamoVisual.NEW_MODEL_PATH): return
+	hero_mount = Node3D.new()
+	hero_mount.name = "AirportProtagonist"
+	player.add_child(hero_mount)
+	# The Mixamo adapter faces +Z; airport movement faces local -Z.
+	hero_mount.rotation.y = PI
+	var candidate := MixamoVisual.new()
+	if not candidate.attach(hero_mount,MixamoVisual.NEW_MODEL_PATH):
+		candidate.free()
+		hero_mount.queue_free()
+		return
+	hero_visual = candidate
+	hero_visual.model.position.y = -.87
+	for item in hero_visual.model.find_children("*","Skeleton3D",true,false):
+		hero_skeleton = item as Skeleton3D
+		for i in range(hero_skeleton.get_bone_count()):
+			var bone_name := String(hero_skeleton.get_bone_name(i)).to_lower().replace("_","")
+			if bone_name.ends_with("righthand"):
+				hero_hand = i
+				break
+		if hero_hand>=0: break
+	third_pivot = Node3D.new()
+	player.add_child(third_pivot)
+	third_pivot.position = Vector3(0,.44,0)
+	third_arm = SpringArm3D.new()
+	third_arm.spring_length = 2.9
+	third_arm.margin = .16
+	third_arm.collision_mask = player.collision_mask
+	third_pivot.add_child(third_arm)
+	third_arm.add_excluded_object(player.get_rid())
+	third_camera = Camera3D.new()
+	third_camera.fov = 68.0
+	third_camera.near = .06
+	third_arm.add_child(third_camera)
+	hero_mount.hide()
+
+func _set_airport_view(enable: bool) -> void:
+	third_person = enable and is_instance_valid(hero_visual) and progress.stage!=Progress.COMPLETE
+	if is_instance_valid(hero_mount): hero_mount.visible = third_person
+	if is_instance_valid(fp_rig): fp_rig.visible = not third_person and progress.stage!=Progress.COMPLETE
+	if third_person:
+		third_pivot.rotation.x = clampf(pitch,-.72,.32)
+		third_camera.make_current()
+	else:
+		camera.make_current()
+
+func _airport_hero_props() -> void:
+	if not third_person or not is_instance_valid(hero_skeleton) or hero_hand<0: return
+	if fp_prop_tween!=null and fp_prop_tween.is_running(): return
+	var hand_at := (hero_skeleton.global_transform*hero_skeleton.get_bone_global_pose(hero_hand)).origin
+	# Keep the original gameplay parents and transfer tweens. Only move
+	# the visible held props to the real hand in third-person view.
+	if passport.visible and passport.get_parent()==camera and not passport_putting_away:
+		var pose := passport.global_transform
+		pose.origin = hand_at-pose.basis*Vector3(.048,-.016,.015)
+		passport.global_transform = _passport_clear_counter(pose)
+	for bag in bags:
+		if bag.get_parent()!=camera: continue
+		var pose := player.global_transform
+		pose.origin = hand_at-pose.basis*Vector3(0,.521,.016)
+		bag.global_transform = pose
+
+func _tick_airport_hero(delta: float,actual_distance: float,direction: Vector3) -> void:
+	if not is_instance_valid(hero_visual): return
+	var speed := actual_distance/maxf(delta,.0001)
+	var desired := PI
+	if speed>.12 and direction.length_squared()>.01 and not progress.cart_attached and progress.stage not in [1,2,6,8,12,14]:
+		var local_dir := player.global_transform.basis.inverse()*direction
+		desired = atan2(local_dir.x,local_dir.z)
+	hero_mount.rotation.y = lerp_angle(hero_mount.rotation.y,desired,minf(1.0,delta*12.0))
+	hero_visual.tick(delta,speed,player.is_on_floor())
+	if third_person:
+		third_pivot.rotation.x = clampf(pitch,-.72,.32)
+		# When the camera retracts into the body, keep it out of the face.
+		hero_mount.visible = third_arm.get_hit_length()>.48
+		_airport_hero_props()
 
 func _rounded_luggage_mesh() -> ArrayMesh:
 	# Rounded rectangle extruded through depth; all seven bags share one mesh.
@@ -2724,6 +2813,7 @@ func _seat_player(animate_entry: bool=false) -> void:
 	var boarding_door := door if side<0.0 else opposite_door
 	player.velocity = Vector3.ZERO
 	player.set_physics_process(false)
+	_set_airport_view(false)
 	player.hide()
 	if is_instance_valid(driver):
 		driver.reparent(taxi,false)
@@ -2948,6 +3038,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:
 			_toggle_menu()
 			get_viewport().set_input_as_handled()
+		elif event.keycode==KEY_V and not menu_open and progress.stage!=Progress.COMPLETE and is_instance_valid(hero_visual):
+			_set_airport_view(not third_person)
+			_tick_first_person(0.0,false)
+			_airport_hero_props()
+			get_viewport().set_input_as_handled()
+			return
 		elif event.keycode==KEY_E:
 			_interact()
 			get_viewport().set_input_as_handled()
@@ -2966,7 +3062,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		pitch = clampf(pitch-look.y*.003,_look_down_limit(),1.25)
 		player.rotation.y = yaw
 		camera.rotation.x = pitch
+		if third_person: third_pivot.rotation.x = clampf(pitch,-.72,.32)
 		_tick_first_person(0.0,false)
+		_airport_hero_props()
 
 func _pressed(key: Key,touch: String) -> bool:
 	return Input.is_physical_key_pressed(key) or bool(touch_keys.get(touch,false))
@@ -2985,6 +3083,7 @@ func _physics_process(delta: float) -> void:
 			for adapter in get_tree().get_nodes_in_group("mycity_humanoid_visuals"):
 				if adapter.initialized: loaded += 1
 			airport_fps.text = "%d FPS | %d/18 humanos | F7: %s" % [Engine.get_frames_per_second(),loaded,["animados","pose fija","clásicos"][airport_human_mode]]
+			if is_instance_valid(hero_visual) and progress.stage!=Progress.COMPLETE: airport_fps.text += "\nV: "+("primera persona" if third_person else "tercera persona")
 	if note_time>0:
 		note_time -= delta
 		if note_time<=0: message.text = ""
@@ -3025,6 +3124,7 @@ func _physics_process(delta: float) -> void:
 		# Refresh from the moving wrist every frame, keeping the book out of the counter.
 		_place_officer_passport()
 	_tick_first_person(delta,actual_distance>.002)
+	_tick_airport_hero(delta,actual_distance,direction)
 	mission_panel.modulate.a = lerpf(mission_panel.modulate.a,.22 if not active_speaker.is_empty() else 1.0,minf(delta*5.0,1.0))
 	# Keep the seated pose. Raise the document above the counter to inspect it,
 	# then hold it forward until the player collects it. The prop follows the palm.
