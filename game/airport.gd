@@ -26,9 +26,9 @@ var airport_human_queue: Array[Node3D] = []
 var airport_human_loading: Node3D
 var airport_next_load_ms := 0
 var airport_preparing := false
-var airport_loading_layer: CanvasLayer
-var airport_loading_label: Label
-var airport_loading_bar: ProgressBar
+const LoadingScreen = preload("res://loading_screen.gd")
+var airport_loading_layer: LoadingScreen
+var airport_initializing := false
 var airport_load_started_ms := 0
 var airport_load_finished := 0
 var airport_load_failures := 0
@@ -194,6 +194,12 @@ func _ready() -> void:
 	if OS.get_environment("MYCITY_CREATIVE_LAB")=="1" or OS.get_cmdline_user_args().has("--creative-calabozo"):
 		get_tree().change_scene_to_file.call_deferred("res://creative_lab.tscn")
 		return
+	airport_initializing = true
+	airport_loading_layer = LoadingScreen.new()
+	add_child(airport_loading_layer)
+	airport_loading_layer.set_stage(5,"Preparando la llegada…","Aeropuerto de La Habana")
+	await get_tree().process_frame
+	await get_tree().process_frame
 	var tree := get_tree()
 	airport_taxi_test = OS.get_cmdline_user_args().has("--test-airport-taxi")
 	var fresh := OS.get_cmdline_user_args().has("--new-story") and not airport_taxi_test
@@ -218,6 +224,8 @@ func _ready() -> void:
 		progress.ride_finished = false
 		progress.cart_attached = false
 		progress.checkpoint = Vector3(7.5,.91,11.5)
+	airport_loading_layer.set_stage(15,"Construyendo la terminal…")
+	await get_tree().process_frame
 	_make_environment()
 	_make_terminal()
 	_batch_airport_architecture()
@@ -227,12 +235,16 @@ func _ready() -> void:
 		progress.cart_position = taxi.to_global(Vector3(.1,.03,-3.6))
 		var direction := taxi.global_position-progress.checkpoint
 		yaw = atan2(-direction.x,-direction.z)
+	airport_loading_layer.set_stage(35,"Preparando equipaje y personajes…")
+	await get_tree().process_frame
 	_make_people()
 	_make_player()
 	_make_arrivals_props()
 	_make_bags()
 	_make_terminal_people()
 	_update_belt(0.0)
+	airport_loading_layer.set_stage(60,"Preparando controles y audio…")
+	await get_tree().process_frame
 	_make_hud()
 	if not OS.get_cmdline_user_args().has("--classic-people"):
 		airport_fps = Label.new()
@@ -260,6 +272,7 @@ func _ready() -> void:
 	_sync()
 	# Keep the entire prologue stopped behind a loading cover until the
 	# human models are ready. No visible classic-to-human replacement.
+	airport_initializing = false
 	if not airport_human_queue.is_empty():
 		_begin_airport_loading()
 	else:
@@ -268,39 +281,14 @@ func _ready() -> void:
 func _begin_airport_loading() -> void:
 	airport_preparing = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	airport_loading_layer = CanvasLayer.new()
-	airport_loading_layer.layer = 100
-	add_child(airport_loading_layer)
-	var cover := ColorRect.new()
-	airport_loading_layer.add_child(cover)
-	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cover.color = Color("#151a21")
-	var center := CenterContainer.new()
-	cover.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var stack := VBoxContainer.new()
-	center.add_child(stack)
-	stack.custom_minimum_size.x = 420
-	stack.add_theme_constant_override("separation",16)
-	var heading := Label.new()
-	stack.add_child(heading)
-	heading.text = "MYCITY"
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	heading.add_theme_font_size_override("font_size",40)
-	airport_loading_label = Label.new()
-	stack.add_child(airport_loading_label)
-	airport_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	airport_loading_label.text = "Preparando el aeropuerto…"
-	airport_loading_bar = ProgressBar.new()
-	stack.add_child(airport_loading_bar)
-	airport_loading_bar.custom_minimum_size.y = 12
-	airport_loading_bar.max_value = airport_human_count
-	airport_loading_bar.show_percentage = false
+	airport_loading_layer.set_stage(70,"Preparando modelos de los personajes…")
 	airport_next_load_ms = Time.get_ticks_msec()+350
 
 func _finish_airport_loading() -> void:
 	airport_preparing = false
-	if is_instance_valid(airport_loading_layer): airport_loading_layer.queue_free()
+	if is_instance_valid(airport_loading_layer):
+		airport_loading_layer.set_stage(100,"Todo listo")
+		airport_loading_layer.queue_free()
 	if airport_load_failures>0 or (airport_human_count<18 and not OS.get_cmdline_user_args().has("--classic-people")):
 		push_warning("MyCity aeropuerto: algunos modelos no pudieron cargarse; respaldo clásico sin cambios durante la partida.")
 	print("MyCity aeropuerto listo: ",airport_load_finished-airport_load_failures,"/",airport_human_count," humanos preparados")
@@ -1522,8 +1510,7 @@ func _tick_airport_human_queue() -> void:
 		airport_human_loading = null
 		airport_load_started_ms = 0
 		airport_load_finished += 1
-		airport_loading_bar.value = airport_load_finished
-		airport_loading_label.text = "Preparando personajes · %d/%d" % [airport_load_finished,airport_human_count]
+		airport_loading_layer.set_stage(70.0+30.0*float(airport_load_finished)/float(maxi(1,airport_human_count)),"Preparando personajes · %d/%d" % [airport_load_finished,airport_human_count])
 		airport_next_load_ms = Time.get_ticks_msec()+80
 		return
 	if Time.get_ticks_msec()<airport_next_load_ms: return
@@ -2946,6 +2933,7 @@ func _exit_tree() -> void:
 	if not voice_id.is_empty(): DisplayServer.tts_stop()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if airport_initializing: return
 	if airport_preparing: return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7:
 		airport_human_mode = (airport_human_mode+1)%3
@@ -2984,6 +2972,7 @@ func _pressed(key: Key,touch: String) -> bool:
 	return Input.is_physical_key_pressed(key) or bool(touch_keys.get(touch,false))
 
 func _physics_process(delta: float) -> void:
+	if airport_initializing: return
 	if player==null or objective==null: return
 	if airport_preparing:
 		_tick_airport_human_queue()
