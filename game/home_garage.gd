@@ -2017,6 +2017,7 @@ func _enter() -> void:
 	inside = true
 	garage_near = false
 	previous_first = game.first_person
+	game.first_person = false
 	game.player.global_position = ROOM+Vector3(-.7,.86,4.85)
 	game.player.velocity = Vector3.ZERO
 	game.yaw = 0.0
@@ -2298,6 +2299,21 @@ func _refresh_coffee_visual() -> void:
 	if is_instance_valid(coffee_liquid):
 		coffee_liquid.visible = bool(business.life.state.get("coffee_served",false))
 
+const HOME_ASSET_DIR := "res://characters/local/home_upgrade/"
+
+func _home_import_model(parent: Node3D,filename: String,at: Vector3,scale_value: Vector3 = Vector3.ONE) -> bool:
+	var path: String = HOME_ASSET_DIR+filename
+	if not FileAccess.file_exists(path): return false
+	var doc := GLTFDocument.new()
+	var data := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(path),data)!=OK: return false
+	var model := doc.generate_scene(data) as Node3D
+	if model==null: return false
+	parent.add_child(model)
+	model.position = at
+	model.scale = scale_value
+	return true
+
 func _draw_moka_model(root: Node3D,broken: bool = false) -> void:
 	if broken:
 		_moka_section(root,.044,.08,.055,.08,Color("#696761"))
@@ -2306,6 +2322,7 @@ func _draw_moka_model(root: Node3D,broken: bool = false) -> void:
 		_moka_section(top,.05,.05,.08,.09,Color("#aaa49b"))
 		_rental_part(root,Vector3(.12,.045,.08),Vector3(.06,.03,.04),Color("#34322e"))
 		return
+	if _home_import_model(root,"cafetera.glb",Vector3(0,.153,0),Vector3.ONE*.306): return
 	var aluminum := Color("#b6bbb9")
 	var dark := Color("#292b29")
 	_moka_section(root,.009,.076,.076,.018,Color("#848b88"))
@@ -2855,6 +2872,20 @@ func _build_rice_kitchen(kitchen: Node3D) -> void:
 	rice_lid = _rental_root(rice_cooker,Vector3(0,.267,-.16))
 	_rental_cylinder(rice_lid,Vector3(0,.015,.16),.181,.035,Color("#b3bbb9"))
 	_rental_part(rice_lid,Vector3(0,.055,.16),Vector3(.09,.045,.045),Color("#404442"))
+	# Keep the interactive cooker root, hinge, rice and indicator. Replace
+	# only the decorative body and lid, together or not at all.
+	var old_body: Array[Node] = rice_cooker.get_children()
+	var old_lid: Array[Node] = rice_lid.get_children()
+	var imported_body := _home_import_model(rice_cooker,"arrocera_cuerpo.glb",Vector3.ZERO)
+	var imported_lid := _home_import_model(rice_lid,"arrocera_tapa.glb",Vector3.ZERO)
+	if imported_body and imported_lid:
+		for child in old_body:
+			if child!=rice_lid and child!=rice_contents and child!=rice_indicator and child is Node3D: child.hide()
+		for child in old_lid:
+			if child is Node3D: child.hide()
+	else:
+		if imported_body: rice_cooker.get_child(rice_cooker.get_child_count()-1).queue_free()
+		if imported_lid: rice_lid.get_child(rice_lid.get_child_count()-1).queue_free()
 	for key in ["arroz","sal","aceite"]:
 		var p: Vector3 = Vector3(0,.108,.04) if key=="arroz" else (Vector3(-.63,1.68,-.24) if key=="sal" else Vector3(0,1.68,-.24))
 		var prop := _rental_root(kitchen,p)
@@ -3228,6 +3259,10 @@ func _build_home_pan(kitchen: Node3D) -> void:
 	walls.material_override = mat
 	home_pan.add_child(walls)
 	_rental_part(home_pan,Vector3(.16,.052,0),Vector3(.15,.031,.042),Color("#47443e"))
+	var original_pan: Array[Node] = home_pan.get_children()
+	if _home_import_model(home_pan,"cazuela_abierta.glb",Vector3(0,.055,0),Vector3.ONE*.33):
+		for child in original_pan:
+			if child is Node3D: child.hide()
 	home_pan_food = _rental_root(home_pan,Vector3(0,.027,0))
 	home_pan_heat = _rental_cylinder(kitchen,Vector3(.39,1.035,.12),.098,.004,Color("#d96b32"))
 	home_pan_heat.hide()
