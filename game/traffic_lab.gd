@@ -161,7 +161,7 @@ func _ui() -> void:
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	var title := Label.new()
-	title.text = "MYCITY  /  TRÁFICO V2"
+	title.text = "MYCITY  /  TRÁFICO V2.1"
 	title.add_theme_font_size_override("font_size",18)
 	col.add_child(title)
 	var counts := HBoxContainer.new()
@@ -201,6 +201,7 @@ func _button(parent: Control,caption: String,action: Callable) -> Button:
 func _prepare_meshes(source: Node3D) -> void:
 	var groups: Array = [{},{},{},{},{}]
 	var exteriors: Array = [{},{},{},{},{}]
+	var protected_shell: Dictionary = {}
 	var glass_materials: Dictionary = {}
 	var is_vaz := source.find_child("VAZ_Rig",true,false)!=null
 	var wheel_nodes: Array[Node3D] = []
@@ -235,7 +236,9 @@ func _prepare_meshes(source: Node3D) -> void:
 			var mat_name := String(mat.resource_name).to_lower() if mat!=null else ""
 			var cabin_surface := mat_name.begins_with("interior") or mat_name=="blackback" or mat_name=="panel" or mat_name.begins_with("vinilo")
 			var costly_siren := is_vaz and lower.begins_with("sirena")
-			if not interior and not cabin_surface and not costly_siren:
+			# Chassis/engine geometry is invisible on closed traffic cars.
+			var hidden_mechanics := is_vaz and (lower.begins_with("frame") or lower=="stab" or lower=="floor")
+			if not interior and not cabin_surface and not costly_siren and not hidden_mechanics:
 				var exterior_mat := mat
 				if mat is BaseMaterial3D and (mat_name.contains("windows glass") or lower.begins_with("windows")) and (mat as BaseMaterial3D).transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
 					var material_id := mat.get_instance_id()
@@ -249,7 +252,14 @@ func _prepare_meshes(source: Node3D) -> void:
 						glass_materials[material_id] = opaque
 					exterior_mat = glass_materials[material_id]
 				var exterior_key := str(exterior_mat.get_instance_id() if exterior_mat!=null else 0)+":"+channels
-				_append_surface(exteriors[slot],exterior_key,inst.mesh,surf,transform_value,exterior_mat)
+				# Keep the original connected outer skin exactly. ImporterMesh
+				# can collapse the thin, disconnected panels in a merged paint
+				# surface (hood/trunk/doors), leaving holes in the vehicle.
+				var protect := is_vaz and slot==0 and (mat_name.begins_with("paint_body") or mat_name.contains("windows glass") or lower=="hood" or lower=="trunk" or lower.begins_with("windows") or lower=="pnr" or lower=="666" or lower=="registr")
+				if protect:
+					_append_surface(protected_shell,exterior_key,inst.mesh,surf,transform_value,exterior_mat)
+				else:
+					_append_surface(exteriors[slot],exterior_key,inst.mesh,surf,transform_value,exterior_mat)
 	var full: Array[ArrayMesh] = []
 	var outside: Array[ArrayMesh] = []
 	for slot in range(5):
@@ -257,6 +267,7 @@ func _prepare_meshes(source: Node3D) -> void:
 		outside.append(_commit_groups(exteriors[slot]))
 	var lod_sources: Array[ImporterMesh] = []
 	for mesh in outside: lod_sources.append(_generate_lod_source(mesh))
+	var shell := _commit_groups(protected_shell)
 	if is_vaz: traffic_siren = _simple_siren()
 	for tier in range(4):
 		var body: ArrayMesh = full[0]
@@ -265,7 +276,9 @@ func _prepare_meshes(source: Node3D) -> void:
 				body = _far_vaz()
 			else:
 				body = _simplified(outside[0],lod_sources[0],[1.0,.24,.075,.025][tier])
-				if is_vaz: _append_mesh_surfaces(body,traffic_siren)
+				if is_vaz:
+					_append_mesh_surfaces(body,shell)
+					_append_mesh_surfaces(body,traffic_siren)
 		levels.append(body)
 		var parts: Array[ArrayMesh] = []
 		var total := _mesh_triangles(body)
@@ -699,6 +712,11 @@ func _begin_case() -> void:
 	bench_ram = 0.0
 	bench_vram = 0.0
 	_apply_settings()
+	frames = 0
+	frame_seconds = 0.0
+	stats_time = 0.0
+	displayed_fps = 0.0
+	stats.text = "%d vehículos · estabilizando medición...\nLOD 0 / 1 / 2 / 3: %d / %d / %d / %d\nTriángulos asignados: %d" % [count,lod_counts[0],lod_counts[1],lod_counts[2],lod_counts[3],_assigned_triangles()]
 	last_frame_us = Time.get_ticks_usec()
 	message.text = "Benchmark %d/10 · %d carros · %s" % [bench_index+1,count,"optimizado" if optimized else "sin optimizar"]
 
