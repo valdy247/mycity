@@ -21,6 +21,10 @@ var hero_visual: MixamoVisual
 var hero_mount: Node3D
 var hero_skeleton: Skeleton3D
 var hero_hand := -1
+var hero_upper_arm := -1
+var hero_forearm := -1
+var hero_middle := -1
+var passport_arm_weight := 0.0
 var third_pivot: Node3D
 var third_arm: SpringArm3D
 var third_camera: Camera3D
@@ -53,7 +57,8 @@ const PASSPORT_INTERACTION := Vector3(-2.7,0,-24.15)
 # Counter top from _make_terminal: y=1.04+.05, x=-2.7±1.105,
 # z=-23.53±.215. Include the document corner radius (~.10 m).
 const PASSPORT_COUNTER_TOP := 1.09
-const PASSPORT_REST := Vector3(-2.80,1.098,-23.53)
+const PASSPORT_REST := Vector3(-2.80,1.098,-23.63)
+const PASSPORT_GRIP := Vector3(.035,.025,.025)
 const PASSPORT_CLEARANCE := .135
 const PASSPORT_HELD := Vector3(.31,-.38,-.55)
 const PASSPORT_ANGLE := Vector3(.55,0,-.18)
@@ -466,11 +471,11 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			gripping = true
 			holding_bag = true
 		elif i==1 and passport_held:
-			target = player.to_local(passport.to_global(Vector3(.048,-.016,.015)))
+			target = player.to_local(passport.to_global(PASSPORT_GRIP))
 			angle = Vector3(-.72,0,-.18)
 		if i==1 and fp_action_time>0.0 and is_instance_valid(fp_action_prop):
 			if fp_action_prop==passport:
-				target = player.to_local(passport.to_global(Vector3(.048,.015,.015)))
+				target = player.to_local(passport.to_global(PASSPORT_GRIP))
 			else:
 				target = player.to_local(fp_action_prop.to_global(Vector3(0,.521,.016)))
 				holding_bag = true
@@ -521,37 +526,43 @@ func _passport_clear_counter(pose: Transform3D) -> Transform3D:
 	pose.origin = at
 	return pose
 
-func _update_held_passport() -> void:
-	var local := Transform3D(Basis.from_euler(PASSPORT_ANGLE),PASSPORT_HELD)
-	var pose := camera.global_transform*local
-	# Prefer withdrawing the book toward the player to raising it out of
-	# reach. On the approach side, keep it in front of the counter edge.
-	var front_edge := -23.745-PASSPORT_CLEARANCE
-	if camera.global_position.z<front_edge and absf(pose.origin.x+2.7)<=1.105+PASSPORT_CLEARANCE:
-		if pose.origin.z>front_edge and pose.origin.z<-23.315+PASSPORT_CLEARANCE and pose.origin.y<PASSPORT_COUNTER_TOP+PASSPORT_CLEARANCE:
-			pose.origin.z = front_edge
-	passport.global_transform = _passport_clear_counter(pose)
+func _passport_hand_pose() -> Transform3D:
+	# Body-space grip: looking around no longer changes the held document.
+	var pose := player.global_transform*Transform3D(Basis.from_euler(Vector3(.12,0,-.12)),Vector3(.27,.09,-.27))
+	# Do not lift a carried book through the counter. Keep it on the
+	# player's side until the deliberate delivery motion begins.
+	if player.global_position.z<-23.745 and absf(pose.origin.x+2.7)<1.24 and pose.origin.z>-23.745-PASSPORT_CLEARANCE:
+		pose.origin.z = -23.745-PASSPORT_CLEARANCE
+	return pose
 
-func _passport_transfer_frame(t: float,from: Transform3D,destination: Transform3D) -> void:
+func _update_held_passport() -> void:
+	passport.global_transform = _passport_hand_pose()
+
+func _passport_transfer_frame(t: float,from: Transform3D,finish: Transform3D) -> void:
 	if not is_instance_valid(passport): return
-	var parent := passport.get_parent() as Node3D
-	if parent==null: return
-	var finish := _passport_clear_counter(parent.global_transform*destination)
-	var start := _passport_clear_counter(from)
-	# One continuous reach between the player's grip and the counter;
-	# actual rotated corners determine minimum clearance along the way.
-	var pose := start.interpolate_with(finish,smoothstep(0.0,1.0,t))
+	# Lift, cross the counter edge horizontally, then lower. The book
+	# cannot cross the edge while its bottom is below the counter top.
+	var start := from
+	var top := maxf(maxf(start.origin.y,finish.origin.y),PASSPORT_COUNTER_TOP+.09)
+	var lift := start
+	lift.origin.y = top
+	var across := finish
+	across.origin.y = top
+	var pose: Transform3D
+	if t<.26:
+		pose = start.interpolate_with(lift,smoothstep(0.0,.26,t))
+	elif t<.76:
+		pose = lift.interpolate_with(across,smoothstep(.26,.76,t))
+	else:
+		pose = across.interpolate_with(finish,smoothstep(.76,1.0,t))
 	passport.global_transform = _passport_clear_counter(pose)
 
 func _pocket_passport_frame(t: float) -> void:
 	if not is_instance_valid(passport): return
-	# Lower the received book toward the right trouser pocket in body
-	# space, so looking down does not expose a camera-relative teleport.
-	var held := camera.global_transform*Transform3D(Basis.from_euler(PASSPORT_ANGLE),PASSPORT_HELD)
-	held = _passport_clear_counter(held)
+	var held := _passport_hand_pose()
 	var pocket := player.global_transform*Transform3D(Basis.from_euler(Vector3(PI*.5,0,-.15)),Vector3(.23,-.19,-.10))
 	var pose := held.interpolate_with(pocket,smoothstep(0.0,1.0,t))
-	passport.global_transform = _passport_clear_counter(pose)
+	passport.global_transform = pose
 
 func _finish_passport_storage() -> void:
 	passport.hide()
@@ -578,13 +589,19 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 	fp_action_time = .48
 	fp_prop_tween = create_tween()
 	if prop==passport:
-		fp_action_time = .75
-		fp_prop_tween.tween_method(_passport_transfer_frame.bind(from,destination),0.0,1.0,.68)
+		var finish := _passport_hand_pose() if passport_putting_away else Transform3D(Basis.IDENTITY,PASSPORT_REST)
+		fp_action_time = 1.20
+		fp_prop_tween.tween_method(_passport_transfer_frame.bind(from,finish),0.0,1.0,1.05)
 		if passport_putting_away:
-			fp_action_time = 1.40
-			fp_prop_tween.tween_interval(.16)
-			fp_prop_tween.tween_method(_pocket_passport_frame,0.0,1.0,.48)
+			fp_action_time = 1.85
+			fp_prop_tween.tween_interval(.12)
+			fp_prop_tween.tween_method(_pocket_passport_frame,0.0,1.0,.56)
 			fp_prop_tween.tween_callback(_finish_passport_storage)
+		else:
+			fp_prop_tween.tween_callback(func():
+				passport.global_transform = Transform3D(Basis.IDENTITY,PASSPORT_REST)
+				fp_action_time = 0.0
+			)
 	else:
 		# Continuous view: transfer luggage without a blackout or camera cut.
 		# Interpolate in world space and refresh the carried destination
@@ -1872,10 +1889,13 @@ func _make_airport_protagonist() -> void:
 		hero_skeleton = item as Skeleton3D
 		for i in range(hero_skeleton.get_bone_count()):
 			var bone_name := String(hero_skeleton.get_bone_name(i)).to_lower().replace("_","")
-			if bone_name.ends_with("righthand"):
-				hero_hand = i
-				break
+			if bone_name.ends_with("righthand"): hero_hand = i
+			elif bone_name.ends_with("rightforearm"): hero_forearm = i
+			elif bone_name.ends_with("rightarm"): hero_upper_arm = i
+			elif bone_name.ends_with("righthandmiddle1"): hero_middle = i
 		if hero_hand>=0: break
+	# Sample the animated base before applying the arm reach, every frame.
+	hero_visual.animator.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	third_pivot = Node3D.new()
 	player.add_child(third_pivot)
 	third_pivot.position = Vector3(0,.44,0)
@@ -1916,20 +1936,59 @@ func _airport_hero_props() -> void:
 	var hand_at := (hero_skeleton.global_transform*hero_skeleton.get_bone_global_pose(hero_hand)).origin
 	# Keep the original gameplay parents and transfer tweens. Only move
 	# the visible held props to the real hand in third-person view.
-	if passport.visible and passport.get_parent()==camera and not passport_putting_away:
-		var pose := passport.global_transform
-		pose.origin = hand_at-pose.basis*Vector3(.048,-.016,.015)
-		passport.global_transform = _passport_clear_counter(pose)
 	for bag in bags:
 		if bag.get_parent()!=camera: continue
 		var pose := player.global_transform
 		pose.origin = hand_at-pose.basis*Vector3(0,.521,.016)
 		bag.global_transform = pose
 
+func _hero_joint(index: int) -> Vector3:
+	return player.to_local(hero_skeleton.to_global(hero_skeleton.get_bone_global_pose(index).origin))
+
+func _hero_aim_joint(index: int,child: int,direction: Vector3,weight: float = 1.0) -> void:
+	var current_dir := _hero_joint(child)-_hero_joint(index)
+	if current_dir.length_squared()<.000001 or direction.length_squared()<.000001: return
+	var basis := (player.global_basis.inverse()*hero_skeleton.global_basis*hero_skeleton.get_bone_global_pose(index).basis).orthonormalized()
+	var from := (basis.inverse()*current_dir.normalized()).normalized()
+	var target := (basis.inverse()*direction.normalized()).normalized()
+	var correction := Quaternion.IDENTITY.slerp(Quaternion(from,target),weight)
+	hero_skeleton.set_bone_pose_rotation(index,(hero_skeleton.get_bone_pose_rotation(index)*correction).normalized())
+	hero_skeleton.force_update_all_bone_transforms()
+
+func _hero_passport_arm(delta: float) -> void:
+	if not is_instance_valid(hero_skeleton) or hero_hand<0 or hero_upper_arm<0 or hero_forearm<0: return
+	var holding := passport.visible and (passport.get_parent()==camera or fp_action_prop==passport)
+	passport_arm_weight = move_toward(passport_arm_weight,1.0 if holding else 0.0,delta*9.0)
+	if passport_arm_weight<=.001: return
+	hero_skeleton.force_update_all_bone_transforms()
+	var shoulder := _hero_joint(hero_upper_arm)
+	var upper_length := shoulder.distance_to(_hero_joint(hero_forearm))
+	var fore_length := _hero_joint(hero_forearm).distance_to(_hero_joint(hero_hand))
+	if minf(upper_length,fore_length)<.001: return
+	var grip := player.to_local(passport.to_global(PASSPORT_GRIP))
+	var offset := grip-shoulder
+	if offset.length_squared()<.000001: return
+	# The palm sits just beyond the wrist. Keep both arm lengths intact.
+	var ray := offset.normalized()
+	var desired := grip-ray*.055
+	var reach := clampf(desired.distance_to(shoulder),absf(upper_length-fore_length)+.001,upper_length+fore_length-.002)
+	var wrist := shoulder+ray*reach
+	var along := (upper_length*upper_length+reach*reach-fore_length*fore_length)/(2.0*reach)
+	var bend := sqrt(maxf(0.0,upper_length*upper_length-along*along))
+	var pole := Vector3(.55,-1.0,.18)
+	var perpendicular := (pole-ray*pole.dot(ray)).normalized()
+	var elbow := shoulder+ray*along+perpendicular*bend
+	_hero_aim_joint(hero_upper_arm,hero_forearm,elbow-shoulder,passport_arm_weight)
+	_hero_aim_joint(hero_forearm,hero_hand,wrist-_hero_joint(hero_forearm),passport_arm_weight)
+	if hero_middle>=0:
+		_hero_aim_joint(hero_hand,hero_middle,grip-_hero_joint(hero_hand),passport_arm_weight)
+
 func _tick_airport_hero(delta: float,actual_distance: float) -> void:
 	if not is_instance_valid(hero_visual): return
 	var speed := actual_distance/maxf(delta,.0001)
 	hero_visual.tick(delta,speed,player.is_on_floor())
+	hero_visual.animator.advance(delta)
+	_hero_passport_arm(delta)
 	if third_person:
 		_update_airport_orbit()
 		# When the camera retracts into the body, keep it out of the face.
@@ -2682,6 +2741,16 @@ func _interact() -> void:
 	if step==2 and not spoken_welcome:
 		_notice("La agente está revisando tu pasaporte.")
 		return
+	if step in [1,2]:
+		# The interaction must be within arm's reach of the resting book.
+		var at := player.global_position
+		if absf(at.x+2.70)>.32 or at.z<-24.10 or at.z>-23.75:
+			_notice("Acércate al centro del mostrador para entregar el pasaporte.")
+			return
+		player.rotation.y = PI
+		if not third_person: yaw = PI
+		_update_airport_orbit()
+		if step==1: _update_held_passport()
 	if _advance(Progress.expected_action(step)):
 		if step==1:
 			spoken_welcome = false
@@ -3032,7 +3101,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F7:
 		airport_human_mode = (airport_human_mode+1)%3
 		get_tree().call_group("mycity_humanoid_visuals","set_render_mode",airport_human_mode)
-		if progress.stage==2:
+		if progress.stage==2 and fp_action_prop!=passport:
 			if fp_prop_tween!=null and fp_prop_tween.is_running(): fp_prop_tween.kill()
 			fp_action_prop = null
 			_place_officer_passport()
@@ -3042,7 +3111,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:
 			_toggle_menu()
 			get_viewport().set_input_as_handled()
-		elif event.keycode==KEY_V and not menu_open and progress.stage!=Progress.COMPLETE and is_instance_valid(hero_visual):
+		elif event.keycode==KEY_V and not menu_open and progress.stage!=Progress.COMPLETE and is_instance_valid(hero_visual) and fp_action_prop!=passport:
 			_set_airport_view(not third_person)
 			_tick_first_person(0.0,false)
 			_airport_hero_props()
@@ -3066,7 +3135,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		pitch = clampf(pitch-look.y*.003,_look_down_limit(),1.25)
 		if third_person:
 			_update_airport_orbit()
-		else:
+		elif fp_action_prop!=passport:
 			player.rotation.y = yaw
 		camera.rotation.x = pitch
 		_tick_first_person(0.0,false)
