@@ -184,6 +184,9 @@ const AIRPORT_ANNOUNCEMENTS := ["Atención, pasajeros. Comprueben sus etiquetas 
 const NewGameReset = preload("res://new_game_reset.gd")
 
 func _ready() -> void:
+	if OS.get_environment("MYCITY_TRAFFIC_LAB")=="1" or OS.get_cmdline_user_args().has("--test-traffic"):
+		get_tree().change_scene_to_file.call_deferred("res://traffic_lab.tscn")
+		return
 	if OS.get_environment("MYCITY_PATROL_LAB")=="1" or OS.get_cmdline_user_args().has("--test-patrol"):
 		get_tree().change_scene_to_file.call_deferred("res://patrol_lab.tscn")
 		return
