@@ -393,7 +393,7 @@ func _ready() -> void:
 		add_child(incidents)
 		incidents.setup(self)
 		print("MyCity carga (ms): negocios, interiores y sistemas=",Time.get_ticks_msec()-services_started)
-		first_person = true
+		first_person = false
 		_face_cuba_home()
 		_apply_camera_mode()
 	_apply_performance_mode()
@@ -1090,13 +1090,14 @@ func _apply_camera_mode() -> void:
 	# A compact interior needs a swept volume, not a thin camera ray:
 	# the near-plane corners must stay clear of door frames and walls.
 	var party_interior := is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside
-	if party_interior:
+	var home_interior := is_instance_valid(garage) and garage.inside and not garage.riding
+	if party_interior or home_interior:
 		if party_camera_probe==null:
 			party_camera_probe = SphereShape3D.new()
 			party_camera_probe.radius = .23
 		arm.shape = party_camera_probe
 		arm.margin = .10
-		arm.spring_length = 0.0 if first_person else 1.65
+		arm.spring_length = 0.0 if first_person else (1.65 if party_interior else 1.85)
 		play_camera.near = .035
 	else:
 		arm.shape = null
@@ -1441,6 +1442,9 @@ func _input(event: InputEvent) -> void:
 		if event.pressed and not event.echo:
 			if event.keycode==KEY_E or event.physical_keycode==KEY_E: arrival_story.interact()
 			elif event.keycode==KEY_SPACE or event.physical_keycode==KEY_SPACE: arrival_story.home_side_space()
+			elif event.keycode==KEY_V and not arrival_story.cinematic() and (garage==null or (not garage.dining_seated and garage.bath_mode.is_empty())):
+				first_person = not first_person
+				_apply_camera_mode()
 		get_viewport().set_input_as_handled()
 		return
 	if player!=null and (event is InputEventScreenTouch or event is InputEventScreenDrag):
@@ -2577,7 +2581,15 @@ func _physics_process(delta: float) -> void:
 		if garage!=null: garage.tick_ambient_traffic(delta)
 		_record_city_cost("home_traffic",started)
 		started = Time.get_ticks_usec()
+		var before_story_move: Vector3 = player.global_position
 		arrival_story.tick(delta)
+		if not arrival_story.cinematic() and is_instance_valid(mixamo_visual) and not (garage!=null and (garage.dining_seated or not garage.bath_mode.is_empty())):
+			var displacement: Vector3 = player.global_position-before_story_move
+			displacement.y = 0.0
+			var actual_speed := displacement.length()/maxf(delta,.0001) if displacement.length()<1.0 else 0.0
+			if actual_speed>.12: avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(displacement.x,displacement.z),minf(delta*13.0,1.0))
+			mixamo_visual.tick(delta,actual_speed,true)
+			avatar.visible = not first_person and arm.get_hit_length()>.52
 		_record_city_cost("arrival_story",started)
 		return
 	if _hold_story_input(): return
