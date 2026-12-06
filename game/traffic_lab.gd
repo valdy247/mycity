@@ -347,8 +347,8 @@ func _simple_wheel(segments: int) -> ArrayMesh:
 		var v := Vector3(0,cos(b),sin(b))
 		var normal := (u+v).normalized()
 		_quad(st,u*.298+Vector3.LEFT*.092,v*.298+Vector3.LEFT*.092,v*.298+Vector3.RIGHT*.092,u*.298+Vector3.RIGHT*.092,normal,rubber)
-		for side in [-1.0,1.0]:
-			var axis := Vector3.RIGHT*side
+		for side: float in [-1.0,1.0]:
+			var axis: Vector3 = Vector3.RIGHT*float(side)
 			_quad(st,u*.298+axis*.092,v*.298+axis*.092,v*.211+axis*.105,u*.211+axis*.105,axis,rubber)
 			_quad(st,u*.211+axis*.105,v*.211+axis*.105,v*.082+axis*.113,u*.082+axis*.113,axis,steel)
 			_tri(st,u*.082+axis*.113,v*.082+axis*.113,axis*.118,axis,hub)
@@ -372,7 +372,7 @@ func _far_vaz() -> ArrayMesh:
 		var a: Vector4 = sections[i]
 		var b: Vector4 = sections[i+1]
 		_quad(st,Vector3(-a.y,a.w,a.x),Vector3(a.y,a.w,a.x),Vector3(b.y,b.w,b.x),Vector3(-b.y,b.w,b.x),Vector3.UP,white)
-		for side in [-1.0,1.0]:
+		for side: float in [-1.0,1.0]:
 			_quad(st,Vector3(a.y*side,a.z,a.x),Vector3(b.y*side,b.z,b.x),Vector3(b.y*side,b.w,b.x),Vector3(a.y*side,a.w,a.x),Vector3.RIGHT*side,white)
 	var front: Vector4 = sections[0]
 	var back: Vector4 = sections[sections.size()-1]
@@ -393,7 +393,7 @@ func _far_vaz() -> ArrayMesh:
 	_quad(st,rr,fr,ftr,rtr,Vector3(.95,.3,0),dark)
 	_quad(st,ftl,ftr,rtr,rtl,Vector3.UP,white)
 	_proxy_box(st,Vector3(0,1.365,.12),Vector3(1.28,.064,1.48),white)
-	for side in [-1.0,1.0]:
+	for side: float in [-1.0,1.0]:
 		_proxy_box(st,Vector3(side*.69,1.11,.19),Vector3(.075,.43,.075),white)
 		_proxy_box(st,Vector3(side*.70,1.11,.90),Vector3(.10,.40,.17),white)
 		_proxy_box(st,Vector3(side*.55,.70,-2.045),Vector3(.24,.18,.026),Color("#e7e3cf"))
