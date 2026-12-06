@@ -616,7 +616,14 @@ func _make_player() -> void:
 	arm.add_child(cam)
 	add_child(player)
 	var party_qa := OS.get_cmdline_user_args().has("--test-fiesta-v5")
-	if party_qa or OS.get_cmdline_user_args().has("--mixamo-v5"):
+	# Prefer the new protagonist wherever the third-person player is used.
+	# Leave the existing models on disk as a reversible fallback.
+	if not OS.get_cmdline_user_args().has("--classic-people") and FileAccess.file_exists(MixamoVisual.NEW_MODEL_PATH):
+		var new_candidate := MixamoVisual.new()
+		new_candidate.name = "MixamoProtagonist"
+		if new_candidate.attach(avatar,MixamoVisual.NEW_MODEL_PATH): mixamo_visual = new_candidate
+		else: new_candidate.free()
+	if mixamo_visual==null and (party_qa or OS.get_cmdline_user_args().has("--mixamo-v5")):
 		var candidate := MixamoVisual.new()
 		candidate.name = "MixamoProtagonist"
 		var path := "res://characters/local/fiesta/protagonista.glb" if party_qa else MixamoVisual.MODEL_PATH
