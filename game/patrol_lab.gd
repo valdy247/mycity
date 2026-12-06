@@ -20,6 +20,8 @@ var door_rear_right: Node3D
 var rear_left_open := false
 var rear_right_open := false
 var driver_anchor: Node3D
+var steering_wheel: Node3D
+var steering_rest := Quaternion.IDENTITY
 var left_open := false
 var right_open := false
 var interior_view := false
@@ -66,6 +68,8 @@ func _ready() -> void:
 	door_rear_left = car.find_child("Door_RL",true,false) as Node3D
 	door_rear_right = car.find_child("Door_RR",true,false) as Node3D
 	driver_anchor = car.find_child("Camera_Driver",true,false) as Node3D
+	steering_wheel = car.find_child("SteeringWheel",true,false) as Node3D
+	if is_instance_valid(steering_wheel): steering_rest = steering_wheel.quaternion
 	for name_value in ["Wheel_FL","Wheel_FR","Wheel_RL","Wheel_RR"]:
 		var wheel := car.find_child(name_value,true,false) as Node3D
 		if wheel==null:
@@ -141,6 +145,8 @@ func _physics_process(delta: float) -> void:
 	speed = move_toward(speed,target,delta*(14.0 if Input.is_physical_key_pressed(KEY_SPACE) else 4.0))
 	var steer_target := (1.0 if left else 0.0)-(1.0 if right else 0.0)
 	steer = move_toward(steer,steer_target*.48,delta*2.5)
+	if is_instance_valid(steering_wheel):
+		steering_wheel.quaternion = steering_rest*Quaternion(Vector3.BACK,steer*5.0)
 	if absf(speed)>.01:
 		car.rotate_y(speed*tan(steer)/wheelbase*delta)
 		var before := car.position
