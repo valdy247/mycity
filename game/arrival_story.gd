@@ -493,7 +493,7 @@ func _exit_cab(at: Vector3) -> void:
 	game.player.global_position = at
 	game.player.velocity = Vector3.ZERO
 	game.player_shape.set_deferred("disabled",false)
-	game.first_person = true
+	game.first_person = false
 	game.yaw = atan2(cab.global_position.x-at.x,cab.global_position.z-at.z)+PI
 	game.pitch = -.12
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
@@ -986,7 +986,7 @@ func tick(delta: float) -> void:
 				return
 			var direction: Vector2 = Vector2.ZERO if busy else game._read_controls()
 			var move := Vector3(direction.x,0,direction.y).normalized().rotated(Vector3.UP,game.yaw)
-			var speed := 3.2 if carry>=0 else (7.0 if game.control_pressed(KEY_SHIFT) else 4.2)
+			var speed := 1.4 if carry>=0 else (3.6 if game.control_pressed(KEY_SHIFT) else 1.65)
 			game.player.velocity.x = move.x*speed
 			game.player.velocity.z = move.z*speed
 			if not game.player.is_on_floor(): game.player.velocity.y -= 18.0*delta
