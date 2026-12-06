@@ -51,6 +51,9 @@ var bench_triangles := 0.0
 var bench_draws := 0.0
 var bench_primitives := 0.0
 var bench_samples := 0
+var last_frame_us := 0
+var bench_ram := 0.0
+var bench_vram := 0.0
 
 func _ready() -> void:
 	Engine.max_fps = 0
@@ -87,6 +90,7 @@ func _ready() -> void:
 	car_transforms.resize(MAX_CARS)
 	car_tiers.resize(MAX_CARS)
 	ready_to_run = true
+	last_frame_us = Time.get_ticks_usec()
 	_apply_settings()
 	message.text = "Listo. Mismo tráfico y cámara para comparar ambos modos."
 	print("MyCity Traffic Lab | load ms ",load_ms," | prepare ms ",build_ms," | tris ",triangles)
@@ -197,7 +201,8 @@ func _prepare_meshes(source: Node3D) -> void:
 	var inverse := source.global_transform.affine_inverse()
 	for item in source.find_children("*","MeshInstance3D",true,false):
 		var inst := item as MeshInstance3D
-		if inst.mesh==null: continue
+		if not inst.mesh is ArrayMesh: continue
+		var source_mesh := inst.mesh as ArrayMesh
 		var slot := 0
 		for i in range(4):
 			if wheel_nodes[i]!=null and (wheel_nodes[i]==inst or wheel_nodes[i].is_ancestor_of(inst)):
@@ -208,7 +213,7 @@ func _prepare_meshes(source: Node3D) -> void:
 		var lower := String(inst.name).to_lower()
 		var interior := slot==0 and (lower.begins_with("detalle_") or lower.begins_with("interior") or lower.begins_with("mampara") or lower.begins_with("marco lateral") or lower.begins_with("cierre maletero") or lower.begins_with("bandeja trasera") or lower.begins_with("panel lateral trasero"))
 		for surf in range(inst.mesh.get_surface_count()):
-			if inst.mesh.surface_get_primitive_type(surf)!=Mesh.PRIMITIVE_TRIANGLES: continue
+			if source_mesh.surface_get_primitive_type(surf)!=Mesh.PRIMITIVE_TRIANGLES: continue
 			var mat := inst.get_active_material(surf)
 			var arrays := inst.mesh.surface_get_arrays(surf)
 			# Same material and vertex channels only; preserve normals/UVs.
@@ -224,13 +229,15 @@ func _prepare_meshes(source: Node3D) -> void:
 	for slot in range(5):
 		full.append(_commit_groups(groups[slot]))
 		outside.append(_commit_groups(exteriors[slot]))
+	var lod_sources: Array[ImporterMesh] = []
+	for mesh in outside: lod_sources.append(_generate_lod_source(mesh))
 	for tier in range(4):
-		var body: ArrayMesh = full[0] if tier==0 else _simplified(outside[0],[1.0,.38,.14,.045][tier])
+		var body: ArrayMesh = full[0] if tier==0 else _simplified(outside[0],lod_sources[0],[1.0,.38,.14,.045][tier])
 		levels.append(body)
 		var parts: Array[ArrayMesh] = []
 		var total := _mesh_triangles(body)
 		for slot in range(1,5):
-			var wheel_mesh: ArrayMesh = full[slot] if tier==0 else _simplified(outside[slot],[1.0,.38,.14,.045][tier])
+			var wheel_mesh: ArrayMesh = full[slot] if tier==0 else _simplified(outside[slot],lod_sources[slot],[1.0,.38,.14,.045][tier])
 			parts.append(wheel_mesh)
 			total += _mesh_triangles(wheel_mesh)
 		wheel_levels.append(parts)
@@ -260,12 +267,15 @@ func _mesh_triangles(mesh: ArrayMesh) -> int:
 		total += int((idx.size() if idx!=null and idx.size()>0 else a[Mesh.ARRAY_VERTEX].size())/3)
 	return total
 
-func _simplified(mesh: ArrayMesh,ratio: float) -> ArrayMesh:
-	if mesh.get_surface_count()==0: return mesh
+func _generate_lod_source(mesh: ArrayMesh) -> ImporterMesh:
 	var importer := ImporterMesh.new()
 	for surf in range(mesh.get_surface_count()):
 		importer.add_surface(Mesh.PRIMITIVE_TRIANGLES,mesh.surface_get_arrays(surf),[],{},mesh.surface_get_material(surf))
-	importer.generate_lods(60.0,25.0,[])
+	if mesh.get_surface_count()>0: importer.generate_lods(60.0,25.0,[])
+	return importer
+
+func _simplified(mesh: ArrayMesh,importer: ImporterMesh,ratio: float) -> ArrayMesh:
+	if mesh.get_surface_count()==0: return mesh
 	var result := ArrayMesh.new()
 	for surf in range(importer.get_surface_count()):
 		var arrays := importer.get_surface_arrays(surf)
@@ -399,12 +409,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if not ready_to_run: return
+	var now := Time.get_ticks_usec()
+	var real_delta := maxf(float(now-last_frame_us)/1000000.0,.000001)
+	last_frame_us = now
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): dragging = false
 	if not benchmark:
 		var move := Vector3(
-			float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),
-			float(Input.is_physical_key_pressed(KEY_E))-float(Input.is_physical_key_pressed(KEY_Q)),
-			float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
+			(1.0 if Input.is_physical_key_pressed(KEY_D) else 0.0)-(1.0 if Input.is_physical_key_pressed(KEY_A) else 0.0),
+			(1.0 if Input.is_physical_key_pressed(KEY_E) else 0.0)-(1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0),
+			(1.0 if Input.is_physical_key_pressed(KEY_S) else 0.0)-(1.0 if Input.is_physical_key_pressed(KEY_W) else 0.0))
 		if move.length_squared()>0:
 			anchor += move.normalized().rotated(Vector3.UP,yaw)*delta*18.0
 			anchor = anchor.clamp(Vector3(-35,-1,-85),Vector3(35,25,85))
@@ -416,15 +429,15 @@ func _process(delta: float) -> void:
 		refresh = 0.0
 		_render_traffic()
 	frames += 1
-	frame_seconds += delta
-	stats_time += delta
+	frame_seconds += real_delta
+	stats_time += real_delta
 	if stats_time>=.5:
 		displayed_fps = float(frames)/maxf(frame_seconds,.001)
 		frames = 0
 		frame_seconds = 0.0
 		stats_time = 0.0
 		_show_stats()
-	if benchmark: _benchmark_tick(delta)
+	if benchmark: _benchmark_tick(real_delta)
 
 func _render_traffic() -> void:
 	lod_counts.fill(0)
@@ -485,7 +498,7 @@ func _start_benchmark() -> void:
 	benchmark = true
 	frozen = true
 	bench_index = 0
-	bench_rows = ["vehiculos,modo,fps_promedio,fps_1pct_lento,ms_promedio,triangulos_asignados,primitivas_promedio,draw_calls_promedio"]
+	bench_rows = ["vehiculos,modo,fps_promedio,fps_1pct_lento,ms_promedio,triangulos_asignados,primitivas_promedio,draw_calls_promedio,ram_motor_mb,vram_mb"]
 	_set_overview()
 	run_button.disabled = true
 	_begin_case()
@@ -500,7 +513,10 @@ func _begin_case() -> void:
 	bench_draws = 0.0
 	bench_primitives = 0.0
 	bench_samples = 0
+	bench_ram = 0.0
+	bench_vram = 0.0
 	_apply_settings()
+	last_frame_us = Time.get_ticks_usec()
 	message.text = "Benchmark %d/10 · %d carros · %s" % [bench_index+1,count,"optimizado" if optimized else "sin optimizar"]
 
 func _benchmark_tick(delta: float) -> void:
@@ -511,6 +527,8 @@ func _benchmark_tick(delta: float) -> void:
 	bench_triangles += _assigned_triangles()
 	bench_draws += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 	bench_primitives += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+	bench_ram += Performance.get_monitor(Performance.MEMORY_STATIC)/1048576.0
+	bench_vram += Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)/1048576.0
 	bench_samples += 1
 	if bench_elapsed<7.0: return
 	var sum := 0.0
@@ -521,7 +539,7 @@ func _benchmark_tick(delta: float) -> void:
 	for i in range(slow_count): slow_sum += bench_frames[bench_frames.size()-1-i]
 	var fps := float(bench_frames.size())/maxf(sum,.001)
 	var low := float(slow_count)/maxf(slow_sum,.001)
-	bench_rows.append("%d,%s,%.2f,%.2f,%.2f,%d,%d,%d" % [count,"optimizado" if optimized else "base",fps,low,sum*1000.0/float(bench_frames.size()),roundi(bench_triangles/bench_samples),roundi(bench_primitives/bench_samples),roundi(bench_draws/bench_samples)])
+	bench_rows.append("%d,%s,%.2f,%.2f,%.2f,%d,%d,%d,%.2f,%s" % [count,"optimizado" if optimized else "base",fps,low,sum*1000.0/float(bench_frames.size()),roundi(bench_triangles/bench_samples),roundi(bench_primitives/bench_samples),roundi(bench_draws/bench_samples),bench_ram/bench_samples,("%.2f"%(bench_vram/bench_samples) if bench_vram>0.0 else "N/D")])
 	bench_index += 1
 	if bench_index<10:
 		_begin_case()
