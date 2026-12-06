@@ -25,7 +25,7 @@ var deferred_vehicles_requested := false
 var deferred_vehicles_done := false
 var deferred_vehicles_ready: PackedScene
 var home_exit_loading := false
-var home_exit_layer: CanvasLayer
+var home_exit_layer: LoadingScreen
 var perf_sample_clock := 0.0
 var perf_samples: Dictionary = {}
 var arrival_story: ArrivalStory
@@ -960,20 +960,9 @@ func begin_home_exit_loading() -> void:
 	cargo_requested = false
 	reset_requested = false
 	player.velocity = Vector3.ZERO
-	home_exit_layer = CanvasLayer.new()
-	home_exit_layer.layer = 120
+	home_exit_layer = LoadingScreen.new()
 	add_child(home_exit_layer)
-	var cover := ColorRect.new()
-	home_exit_layer.add_child(cover)
-	cover.color = Color("#111419")
-	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var label := Label.new()
-	cover.add_child(label)
-	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	label.text = "LA HABANA\nPreparando la ciudad…"
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size",25)
+	home_exit_layer.set_stage(15,"Preparando las calles…","La Habana")
 	_finish_home_exit_loading.call_deferred()
 
 func _yordi_enabled() -> bool:
@@ -1018,13 +1007,17 @@ func _finish_home_exit_loading() -> void:
 	await RenderingServer.frame_post_draw
 	await get_tree().process_frame
 	if not is_inside_tree(): return
+	if is_instance_valid(home_exit_layer): home_exit_layer.set_stage(45,"Preparando infraestructura y tráfico…")
+	await get_tree().process_frame
 	if cuba_world!=null: await cuba_world.prepare_exit_infrastructure()
 	# The cover lasts only for real infrastructure preparation and a rendered
 	# exterior frame. There is no minimum artificial loading duration.
 	if not is_inside_tree(): return
 	await RenderingServer.frame_post_draw
 	if not is_inside_tree(): return
-	if is_instance_valid(home_exit_layer): home_exit_layer.queue_free()
+	if is_instance_valid(home_exit_layer):
+		home_exit_layer.set_stage(100,"Todo listo")
+		home_exit_layer.queue_free()
 	home_exit_layer = null
 	home_exit_loading = false
 	player.velocity = Vector3.ZERO
@@ -1338,7 +1331,7 @@ func _building_report_observation() -> Dictionary:
 	return {"scene":String(name),"scene_path":scene_file_path,"selection":_selected_building_report(),"player_position":[player.global_position.x,player.global_position.y,player.global_position.z],"flight":free_flight,"graphics_quality":graphics_quality}
 
 func _input(event: InputEvent) -> void:
-	if startup_busy: return
+	if startup_busy or (is_instance_valid(daniel_mission) and daniel_mission.entry_loading): return
 	# Let editor GUI and its unhandled input own all controls, including E/R/F.
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside and is_instance_valid(daniel_mission.creative):
 		if daniel_mission.creative.active:
@@ -1495,7 +1488,7 @@ func _home_return_input(event: InputEvent) -> bool:
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
-	if startup_busy: return
+	if startup_busy or (is_instance_valid(daniel_mission) and daniel_mission.entry_loading): return
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
 		var editor = daniel_mission.creative
 		if is_instance_valid(editor):
@@ -2603,7 +2596,9 @@ func _physics_process(delta: float) -> void:
 	if _hold_story_input(): return
 	if carlos_mission!=null and not building_mode and not OS.get_cmdline_user_args().has("--test-fiesta-v5"): carlos_mission.tick(delta)
 	if _hold_story_input(): return
-	if daniel_mission!=null and not building_mode: daniel_mission.tick(delta)
+	if daniel_mission!=null and not building_mode:
+		daniel_mission.tick(delta)
+		if daniel_mission.entry_loading: return
 	if is_instance_valid(daniel_mission) and daniel_mission.night.locked():
 		player.velocity = Vector3.ZERO
 		interact_requested = false
