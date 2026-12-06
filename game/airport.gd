@@ -25,6 +25,16 @@ var hero_upper_arm := -1
 var hero_forearm := -1
 var hero_middle := -1
 var passport_arm_weight := 0.0
+var hero_left_arm := -1
+var hero_left_forearm := -1
+var hero_left_hand := -1
+var hero_left_middle := -1
+var hero_finger_ids: Dictionary = {}
+var left_grip_weight := 0.0
+var bag_reach_only := false
+const BAG_HANDLE := Vector3(0,.516,0)
+const CART_HANDLE_Y := .92
+const CART_HANDLE_Z := .49
 var third_pivot: Node3D
 var third_arm: SpringArm3D
 var third_camera: Camera3D
@@ -398,7 +408,11 @@ func _fp_segment(mesh: MeshInstance3D,a: Vector3,b: Vector3,width: float) -> voi
 func _carried_bag_transform() -> Transform3D:
 	# Carry beside the body, not directly in front of the camera. Pitching the
 	# view does not rotate the suitcase or stretch the arm.
-	return camera.global_transform.affine_inverse()*player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.33,-.64,-.31))
+	return camera.global_transform.affine_inverse()*_bag_carry_pose()
+
+func _bag_carry_pose() -> Transform3D:
+	# Keep the suitcase vertical beside the thigh, independently of arm swing.
+	return player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.34,-.64,-.075))
 
 func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) -> void:
 	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
@@ -461,12 +475,12 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 		var gripping := false
 		var holding_bag := false
 		if progress.cart_attached:
-			target = player.to_local(cart.to_global(Vector3(side*.29,.952,.515)))
+			target = player.to_local(cart.to_global(Vector3(side*.29,CART_HANDLE_Y+.025,CART_HANDLE_Z)))
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
 		elif i==1 and is_instance_valid(carried_bag):
 			# Palm rests above the actual handle; fingers curve around its bar.
-			target = player.to_local(carried_bag.to_global(Vector3(0,.521,.016)))
+			target = player.to_local(carried_bag.to_global(BAG_HANDLE))
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
 			holding_bag = true
@@ -477,7 +491,7 @@ func _tick_first_person(delta: float,moving: bool) -> void:
 			if fp_action_prop==passport:
 				target = player.to_local(passport.to_global(PASSPORT_GRIP))
 			else:
-				target = player.to_local(fp_action_prop.to_global(Vector3(0,.521,.016)))
+				target = player.to_local(fp_action_prop.to_global(BAG_HANDLE))
 				holding_bag = true
 			angle = Vector3(-PI*.5,0,0)
 			gripping = true
@@ -574,7 +588,7 @@ func _bag_transfer_frame(t: float,prop: Node3D,from: Transform3D,destination: Tr
 	if not is_instance_valid(prop): return
 	var parent := prop.get_parent() as Node3D
 	if parent==null: return
-	var finish := player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.33,-.64,-.31)) if parent==camera else parent.global_transform*destination
+	var finish := _bag_carry_pose() if parent==camera else parent.global_transform*destination
 	var pose := from.interpolate_with(finish,smoothstep(0.0,1.0,t))
 	# Small lift clears the rim when moving between the cart and the trunk.
 	pose.origin.y += sin(t*PI)*.12
@@ -606,12 +620,18 @@ func _animate_prop_transfer(prop: Node3D,from: Transform3D) -> void:
 		# Continuous view: transfer luggage without a blackout or camera cut.
 		# Interpolate in world space and refresh the carried destination
 		# if the camera rotates during pickup.
-		var duration := .32
-		fp_action_time = duration+.04
+		var duration := .68
+		var reach_time := .20 if prop.get_parent()==camera else 0.0
+		fp_action_time = duration+reach_time+.08
+		bag_reach_only = reach_time>0.0
+		if bag_reach_only:
+			fp_prop_tween.tween_interval(reach_time)
+			fp_prop_tween.tween_callback(func(): bag_reach_only = false)
 		fp_prop_tween.tween_method(_bag_transfer_frame.bind(prop,from,destination),0.0,1.0,duration)
 		fp_prop_tween.tween_callback(func():
 			fp_action_time = 0.0
 			fp_action_prop = null
+			bag_reach_only = false
 			_tick_first_person(0.0,false)
 		)
 	fp_prop_tween.tween_callback(func(): fp_action_prop = null)
@@ -1893,6 +1913,15 @@ func _make_airport_protagonist() -> void:
 			elif bone_name.ends_with("rightforearm"): hero_forearm = i
 			elif bone_name.ends_with("rightarm"): hero_upper_arm = i
 			elif bone_name.ends_with("righthandmiddle1"): hero_middle = i
+			elif bone_name.ends_with("lefthand"): hero_left_hand = i
+			elif bone_name.ends_with("leftforearm"): hero_left_forearm = i
+			elif bone_name.ends_with("leftarm"): hero_left_arm = i
+			elif bone_name.ends_with("lefthandmiddle1"): hero_left_middle = i
+			for side: String in ["right","left"]:
+				for finger: String in ["index","middle","ring","pinky","thumb"]:
+					for segment in range(1,5):
+						var suffix: String = side+"hand"+finger+str(segment)
+						if bone_name.ends_with(suffix): hero_finger_ids[suffix] = i
 		if hero_hand>=0: break
 	# Sample the animated base before applying the arm reach, every frame.
 	hero_visual.animator.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
@@ -1931,16 +1960,10 @@ func _set_airport_view(enable: bool) -> void:
 		camera.make_current()
 
 func _airport_hero_props() -> void:
-	if not third_person or not is_instance_valid(hero_skeleton) or hero_hand<0: return
+	# Hands follow the stable carry pose instead of the swinging wrist.
 	if fp_prop_tween!=null and fp_prop_tween.is_running(): return
-	var hand_at := (hero_skeleton.global_transform*hero_skeleton.get_bone_global_pose(hero_hand)).origin
-	# Keep the original gameplay parents and transfer tweens. Only move
-	# the visible held props to the real hand in third-person view.
 	for bag in bags:
-		if bag.get_parent()!=camera: continue
-		var pose := player.global_transform
-		pose.origin = hand_at-pose.basis*Vector3(0,.521,.016)
-		bag.global_transform = pose
+		if bag.get_parent()==camera: bag.global_transform = _bag_carry_pose()
 
 func _hero_joint(index: int) -> Vector3:
 	return player.to_local(hero_skeleton.to_global(hero_skeleton.get_bone_global_pose(index).origin))
@@ -1955,33 +1978,96 @@ func _hero_aim_joint(index: int,child: int,direction: Vector3,weight: float = 1.
 	hero_skeleton.set_bone_pose_rotation(index,(hero_skeleton.get_bone_pose_rotation(index)*correction).normalized())
 	hero_skeleton.force_update_all_bone_transforms()
 
-func _hero_passport_arm(delta: float) -> void:
-	if not is_instance_valid(hero_skeleton) or hero_hand<0 or hero_upper_arm<0 or hero_forearm<0: return
-	var holding := passport.visible and (passport.get_parent()==camera or fp_action_prop==passport)
-	passport_arm_weight = move_toward(passport_arm_weight,1.0 if holding else 0.0,delta*9.0)
-	if passport_arm_weight<=.001: return
+func _hero_grip_arm(upper: int,fore: int,hand: int,middle: int,grip: Vector3,palm_direction: Vector3,side: float,weight: float) -> void:
+	if upper<0 or fore<0 or hand<0 or weight<=.001: return
 	hero_skeleton.force_update_all_bone_transforms()
-	var shoulder := _hero_joint(hero_upper_arm)
-	var upper_length := shoulder.distance_to(_hero_joint(hero_forearm))
-	var fore_length := _hero_joint(hero_forearm).distance_to(_hero_joint(hero_hand))
+	var shoulder := _hero_joint(upper)
+	var upper_length := shoulder.distance_to(_hero_joint(fore))
+	var fore_length := _hero_joint(fore).distance_to(_hero_joint(hand))
 	if minf(upper_length,fore_length)<.001: return
-	var grip := player.to_local(passport.to_global(PASSPORT_GRIP))
-	var offset := grip-shoulder
+	var palm := palm_direction.normalized()
+	if palm.length_squared()<.001: palm = Vector3.DOWN
+	var desired := grip-palm*.065
+	var offset := desired-shoulder
 	if offset.length_squared()<.000001: return
-	# The palm sits just beyond the wrist. Keep both arm lengths intact.
 	var ray := offset.normalized()
-	var desired := grip-ray*.055
-	var reach := clampf(desired.distance_to(shoulder),absf(upper_length-fore_length)+.001,upper_length+fore_length-.002)
+	var reach := clampf(offset.length(),absf(upper_length-fore_length)+.001,upper_length+fore_length-.002)
 	var wrist := shoulder+ray*reach
 	var along := (upper_length*upper_length+reach*reach-fore_length*fore_length)/(2.0*reach)
 	var bend := sqrt(maxf(0.0,upper_length*upper_length-along*along))
-	var pole := Vector3(.55,-1.0,.18)
+	var pole := Vector3(side*.65,-1.0,.20)
 	var perpendicular := (pole-ray*pole.dot(ray)).normalized()
+	if perpendicular.length_squared()<.001: perpendicular = ray.cross(Vector3.FORWARD).normalized()
 	var elbow := shoulder+ray*along+perpendicular*bend
-	_hero_aim_joint(hero_upper_arm,hero_forearm,elbow-shoulder,passport_arm_weight)
-	_hero_aim_joint(hero_forearm,hero_hand,wrist-_hero_joint(hero_forearm),passport_arm_weight)
-	if hero_middle>=0:
-		_hero_aim_joint(hero_hand,hero_middle,grip-_hero_joint(hero_hand),passport_arm_weight)
+	_hero_aim_joint(upper,fore,elbow-shoulder,weight)
+	_hero_aim_joint(fore,hand,wrist-_hero_joint(fore),weight)
+	if middle>=0: _hero_aim_joint(hand,middle,palm,weight)
+
+func _hero_close_fingers(side: String,palm_direction: Vector3,curl_direction: Vector3,weight: float) -> void:
+	# Curl individual phalanges around the grip without scaling bones.
+	var down := curl_direction.normalized()
+	var forward := palm_direction.normalized()
+	for finger: String in ["index","middle","ring","pinky"]:
+		for segment in range(1,4):
+			var bone: int = int(hero_finger_ids.get(side+"hand"+finger+str(segment),-1))
+			var child: int = int(hero_finger_ids.get(side+"hand"+finger+str(segment+1),-1))
+			if child<0 and bone>=0:
+				var children := hero_skeleton.get_bone_children(bone)
+				if not children.is_empty(): child = children[0]
+			if bone<0 or child<0: continue
+			var desired := forward*.75+down*.66
+			if segment==2: desired = down
+			elif segment==3: desired = down*.48-forward*.87
+			_hero_aim_joint(bone,child,desired,weight*.85)
+
+func _hero_passport_arm(delta: float) -> void:
+	if not is_instance_valid(hero_skeleton): return
+	var right_grip := Vector3.ZERO
+	var left_grip := Vector3.ZERO
+	var right_palm := Vector3.DOWN
+	var left_palm := Vector3.FORWARD
+	var right_active := false
+	var left_active := false
+	var close_right := false
+	var close_left := false
+	var right_curl := Vector3.FORWARD
+	if progress.cart_attached:
+		right_grip = player.to_local(cart.to_global(Vector3(.29,CART_HANDLE_Y+.015,CART_HANDLE_Z+.005)))
+		left_grip = player.to_local(cart.to_global(Vector3(-.29,CART_HANDLE_Y+.015,CART_HANDLE_Z+.005)))
+		right_palm = Vector3(0,-.10,-1).normalized()
+		left_palm = right_palm
+		right_curl = Vector3.DOWN
+		right_active = true
+		left_active = true
+		close_right = true
+		close_left = true
+	elif passport.visible and (passport.get_parent()==camera or fp_action_prop==passport):
+		right_grip = player.to_local(passport.to_global(PASSPORT_GRIP))
+		if hero_upper_arm>=0: right_palm = (right_grip-_hero_joint(hero_upper_arm)).normalized()
+		right_active = true
+	else:
+		var carried: Node3D
+		if is_instance_valid(fp_action_prop) and fp_action_prop!=passport:
+			carried = fp_action_prop
+		else:
+			for bag in bags:
+				if bag.get_parent()==camera:
+					carried = bag
+					break
+		if is_instance_valid(carried):
+			right_grip = player.to_local(carried.to_global(BAG_HANDLE))
+			right_palm = Vector3.DOWN
+			right_curl = Vector3.FORWARD
+			right_active = true
+			close_right = not bag_reach_only
+	passport_arm_weight = move_toward(passport_arm_weight,1.0 if right_active else 0.0,delta*10.0)
+	left_grip_weight = move_toward(left_grip_weight,1.0 if left_active else 0.0,delta*10.0)
+	if right_active:
+		_hero_grip_arm(hero_upper_arm,hero_forearm,hero_hand,hero_middle,right_grip,right_palm,1.0,passport_arm_weight)
+		if close_right: _hero_close_fingers("right",right_palm,right_curl,passport_arm_weight)
+	if left_active:
+		_hero_grip_arm(hero_left_arm,hero_left_forearm,hero_left_hand,hero_left_middle,left_grip,left_palm,-1.0,left_grip_weight)
+		if close_left: _hero_close_fingers("left",left_palm,Vector3.DOWN,left_grip_weight)
 
 func _tick_airport_hero(delta: float,actual_distance: float) -> void:
 	if not is_instance_valid(hero_visual): return
@@ -2592,7 +2678,7 @@ func _cart_push_pose() -> Dictionary:
 	# while the position in front of the player is obstructed.
 	var forward := -player.global_transform.basis.z
 	var orientation := Basis(Vector3.UP,player.rotation.y)
-	for distance in [1.12,1.03,.96]:
+	for distance: float in [.94,.90,.99]:
 		var desired := player.global_position+forward*float(distance)
 		desired.y = .03
 		if _cart_space_clear(desired,orientation):
@@ -3111,7 +3197,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:
 			_toggle_menu()
 			get_viewport().set_input_as_handled()
-		elif event.keycode==KEY_V and not menu_open and progress.stage!=Progress.COMPLETE and is_instance_valid(hero_visual) and fp_action_prop!=passport:
+		elif event.keycode==KEY_V and not menu_open and progress.stage!=Progress.COMPLETE and is_instance_valid(hero_visual) and not (fp_prop_tween!=null and fp_prop_tween.is_running()):
 			_set_airport_view(not third_person)
 			_tick_first_person(0.0,false)
 			_airport_hero_props()
