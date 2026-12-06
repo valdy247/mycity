@@ -33,7 +33,7 @@ var hero_finger_ids: Dictionary = {}
 var left_grip_weight := 0.0
 var bag_reach_only := false
 const BAG_HANDLE := Vector3(0,.503,0)
-const CART_HANDLE_Y := .92
+const CART_HANDLE_Y := 1.05
 const CART_HANDLE_Z := .49
 var third_pivot: Node3D
 var third_arm: SpringArm3D
@@ -101,6 +101,8 @@ var opposite_door: Node3D
 var driver: Person
 var driver_personal_space: StaticBody3D
 const AIRPORT_PERSON_LAYER := 128
+const AIRPORT_CART_LAYER := 256
+var parked_cart_body: StaticBody3D
 var airport_person_colliders: Array[AnimatableBody3D] = []
 var driver_blocked_notice := 0.0
 var driver_blocked_time := 0.0
@@ -1897,7 +1899,7 @@ func _driver_walk_route(points: Array[Vector3],index: int,delta: float,speed: fl
 
 func _make_player() -> void:
 	player = CharacterBody3D.new()
-	player.collision_mask |= AIRPORT_PERSON_LAYER
+	player.collision_mask |= AIRPORT_PERSON_LAYER | AIRPORT_CART_LAYER
 	add_child(player)
 	var collision := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -1958,7 +1960,7 @@ func _make_airport_protagonist() -> void:
 	third_arm = SpringArm3D.new()
 	third_arm.spring_length = 2.9
 	third_arm.margin = .16
-	third_arm.collision_mask = player.collision_mask & ~AIRPORT_PERSON_LAYER
+	third_arm.collision_mask = player.collision_mask & ~(AIRPORT_PERSON_LAYER | AIRPORT_CART_LAYER)
 	third_pivot.add_child(third_arm)
 	third_arm.add_excluded_object(player.get_rid())
 	third_camera = Camera3D.new()
@@ -1987,10 +1989,28 @@ func _set_airport_view(enable: bool) -> void:
 		camera.make_current()
 
 func _airport_hero_props() -> void:
-	# Hands follow the stable carry pose instead of the swinging wrist.
 	if fp_prop_tween!=null and fp_prop_tween.is_running(): return
+	if not third_person or not is_instance_valid(hero_skeleton) or hero_hand<0: return
+	# Use the actual solved palm, not the requested IK target. This also
+	# removes visible separation when the arm reaches its anatomical limit.
+	hero_skeleton.force_update_all_bone_transforms()
+	var wrist := _hero_joint(hero_hand)
+	var knuckle := _hero_joint(hero_middle) if hero_middle>=0 else wrist+Vector3.DOWN*.055
+	var palm := wrist.lerp(knuckle,.86)
+	var grip_world := player.to_global(palm)
 	for bag in bags:
-		if bag.get_parent()==camera: bag.global_transform = _bag_carry_pose()
+		if bag.get_parent()!=camera: continue
+		var pose := _bag_carry_pose()
+		pose.origin = grip_world-pose.basis*BAG_HANDLE
+		bag.global_transform = pose
+	if passport.visible and passport.get_parent()==camera and not passport_putting_away:
+		var pose := _passport_hand_pose()
+		pose.origin = grip_world-pose.basis*PASSPORT_GRIP
+		# Do not drive the book into the solid counter.
+		if pose.origin.z<-23.745-PASSPORT_CLEARANCE or absf(pose.origin.x+2.7)>1.24:
+			passport.global_transform = pose
+		else:
+			passport.global_transform = _passport_clear_counter(pose)
 
 func _hero_joint(index: int) -> Vector3:
 	return player.to_local(hero_skeleton.to_global(hero_skeleton.get_bone_global_pose(index).origin))
@@ -2017,7 +2037,7 @@ func _hero_grip_arm(upper: int,fore: int,hand: int,middle: int,grip: Vector3,pal
 	# Measure the actual wrist-to-knuckle distance on this rig instead of
 	# assuming an arbitrary palm size. The bar sits inside the palm.
 	var palm_length := .055
-	if middle>=0: palm_length = clampf(_hero_joint(hand).distance_to(_hero_joint(middle))*.85,.025,.10)
+	if middle>=0: palm_length = clampf(_hero_joint(hand).distance_to(_hero_joint(middle))*.86,.025,.10)
 	var desired := grip-palm*palm_length
 	var offset := desired-shoulder
 	if offset.length_squared()<.000001: return
@@ -2086,8 +2106,8 @@ func _hero_passport_arm(delta: float) -> void:
 	var right_curl := Vector3.BACK
 	var right_bar := Vector3.RIGHT
 	if progress.cart_attached:
-		right_grip = player.to_local(cart.to_global(Vector3(.29,CART_HANDLE_Y+.002,CART_HANDLE_Z)))
-		left_grip = player.to_local(cart.to_global(Vector3(-.29,CART_HANDLE_Y+.002,CART_HANDLE_Z)))
+		right_grip = player.to_local(cart.to_global(Vector3(.25,CART_HANDLE_Y+.014,CART_HANDLE_Z)))
+		left_grip = player.to_local(cart.to_global(Vector3(-.25,CART_HANDLE_Y+.014,CART_HANDLE_Z)))
 		right_palm = Vector3(0,-.10,-1).normalized()
 		left_palm = right_palm
 		right_curl = Vector3.DOWN
@@ -2251,7 +2271,7 @@ func _make_arrivals_props() -> void:
 	# Wide luggage platform, thin rails, actual round caster wheels.
 	_box(cart,Vector3(0,.24,0),Vector3(.92,.055,1.12),steel)
 	for x in [-.43,.43]:
-		_box(cart,Vector3(float(x),.58,.49),Vector3(.035,.68,.035),steel)
+		_box(cart,Vector3(float(x),.645,.49),Vector3(.035,.81,.035),steel)
 		_box(cart,Vector3(float(x),.31,0),Vector3(.035,.095,1.10),steel)
 		for z in [-.45,.45]:
 			var wheel := MeshInstance3D.new()
@@ -2268,7 +2288,8 @@ func _make_arrivals_props() -> void:
 			wheel.position = Vector3(float(x),.09,float(z))
 			wheel.rotation.z = PI*.5
 			_box(cart,Vector3(float(x),.18,float(z)),Vector3(.05,.10,.05),steel)
-	_box(cart,Vector3(0,.92,.49),Vector3(.91,.045,.045),Color("#253c57"))
+	_box(cart,Vector3(0,CART_HANDLE_Y,CART_HANDLE_Z),Vector3(.91,.045,.045),Color("#253c57"))
+	_make_parked_cart_collision()
 	_box(cart,Vector3(0,.34,-.52),Vector3(.87,.035,.035),steel)
 	_box(cart,Vector3(0,.66,.49),Vector3(.85,.03,.035),steel)
 	_terminal_sign("CARROS DE EQUIPAJE",Vector3(-5,3.25,-17),Vector2(3.8,.55),.0055,true)
@@ -2652,6 +2673,7 @@ func _sync() -> void:
 	var step := progress.stage
 	if previous!=null: previous.visible = step==0
 	_sync_airport_person_collisions()
+	_sync_cart_collision()
 	var cleared := step>=4 or (step==3 and migration_thanked)
 	gate_body.get_child(0).set_deferred("disabled",cleared)
 	gate_visual.visible = not cleared
@@ -2734,12 +2756,37 @@ func _cart_space_clear(at: Vector3,orientation: Basis) -> bool:
 	query.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
+func _make_parked_cart_collision() -> void:
+	parked_cart_body = StaticBody3D.new()
+	parked_cart_body.name = "LuggageCartCollision"
+	parked_cart_body.collision_mask = 0
+	cart.add_child(parked_cart_body)
+	var shape := CollisionShape3D.new()
+	var platform := BoxShape3D.new()
+	platform.size = Vector3(.92,.58,1.12)
+	shape.shape = platform
+	shape.position = Vector3(0,.34,0)
+	parked_cart_body.add_child(shape)
+	var handle_shape := CollisionShape3D.new()
+	var handle_box := BoxShape3D.new()
+	handle_box.size = Vector3(.91,.76,.075)
+	handle_shape.shape = handle_box
+	handle_shape.position = Vector3(0,.68,CART_HANDLE_Z)
+	parked_cart_body.add_child(handle_shape)
+	_sync_cart_collision()
+
+func _sync_cart_collision() -> void:
+	if is_instance_valid(parked_cart_body):
+		# While pushing, the swept placement check controls the platform.
+		# Once released, the player must collide with it as ordinary scenery.
+		parked_cart_body.collision_layer = 0 if progress.cart_attached else AIRPORT_CART_LAYER
+
 func _cart_push_pose() -> Dictionary:
 	# Query before taking ownership: a parked cart may be beside the belt
 	# while the position in front of the player is obstructed.
 	var forward := -player.global_transform.basis.z
 	var orientation := Basis(Vector3.UP,player.rotation.y)
-	for distance: float in [.89,.86,.94]:
+	for distance: float in [.91,.89,.95]:
 		var desired := player.global_position+forward*float(distance)
 		desired.y = .03
 		if _cart_space_clear(desired,orientation):
@@ -2780,6 +2827,7 @@ func _toggle_cart(value: bool) -> void:
 		cart.global_transform = old_transform
 		_notice("No se pudo guardar. Intenta de nuevo.")
 		return
+	_sync_cart_collision()
 	_limit_airport_pitch()
 	_refresh_objective()
 	_airport_effect("latch",-19.0)
