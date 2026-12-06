@@ -2883,6 +2883,8 @@ func _build_rice_kitchen(kitchen: Node3D) -> void:
 			if child!=rice_lid and child!=rice_contents and child!=rice_indicator and child is Node3D: child.hide()
 		for child in old_lid:
 			if child is Node3D: child.hide()
+		# Keep a dark, supported interior visible while the real lid is open.
+		_rental_cylinder(rice_cooker,Vector3(0,.254,0),.142,.012,Color("#333b3a"))
 	else:
 		if imported_body: rice_cooker.get_child(rice_cooker.get_child_count()-1).queue_free()
 		if imported_lid: rice_lid.get_child(rice_lid.get_child_count()-1).queue_free()
@@ -3260,10 +3262,11 @@ func _build_home_pan(kitchen: Node3D) -> void:
 	home_pan.add_child(walls)
 	_rental_part(home_pan,Vector3(.16,.052,0),Vector3(.15,.031,.042),Color("#47443e"))
 	var original_pan: Array[Node] = home_pan.get_children()
-	if _home_import_model(home_pan,"cazuela_abierta.glb",Vector3(0,.055,0),Vector3.ONE*.33):
+	var imported_pan := _home_import_model(home_pan,"cazuela_abierta.glb",Vector3(0,.055,0),Vector3.ONE*.33)
+	if imported_pan:
 		for child in original_pan:
 			if child is Node3D: child.hide()
-	home_pan_food = _rental_root(home_pan,Vector3(0,.027,0))
+	home_pan_food = _rental_root(home_pan,Vector3(0,.015 if imported_pan else .027,0))
 	home_pan_heat = _rental_cylinder(kitchen,Vector3(.39,1.035,.12),.098,.004,Color("#d96b32"))
 	home_pan_heat.hide()
 	home_pan_smoke = CPUParticles3D.new()
