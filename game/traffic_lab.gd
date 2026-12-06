@@ -6,7 +6,10 @@ const MAX_CARS := 200
 const LANES := 8
 const TRACK := 170.0
 const RADIUS := .298
-const LOD_DIST := [15.0,40.0,100.0]
+const LOD_DIST := [12.0,30.0,75.0]
+const LOD_HYSTERESIS := 2.0
+var proxy_material: StandardMaterial3D
+var traffic_siren: ArrayMesh
 const WHEEL_NAMES := ["Wheel_FL","Wheel_FR","Wheel_RL","Wheel_RR"]
 var levels: Array[ArrayMesh] = []
 var wheel_levels: Array = []
@@ -17,6 +20,7 @@ var normal_cars: Array[Node3D] = []
 var normal_wheels: Array = []
 var car_transforms: Array[Transform3D] = []
 var car_tiers := PackedInt32Array()
+var prior_count := 0
 var lod_counts := PackedInt32Array([0,0,0,0])
 var count := 25
 var optimized := true
@@ -90,6 +94,7 @@ func _ready() -> void:
 	build_ms = Time.get_ticks_msec()-start
 	car_transforms.resize(MAX_CARS)
 	car_tiers.resize(MAX_CARS)
+	car_tiers.fill(-1)
 	ready_to_run = true
 	last_frame_us = Time.get_ticks_usec()
 	_apply_settings()
@@ -155,7 +160,7 @@ func _ui() -> void:
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	var title := Label.new()
-	title.text = "MYCITY  /  LABORATORIO DE TRÁFICO"
+	title.text = "MYCITY  /  TRÁFICO V2"
 	title.add_theme_font_size_override("font_size",18)
 	col.add_child(title)
 	var counts := HBoxContainer.new()
@@ -194,6 +199,8 @@ func _button(parent: Control,caption: String,action: Callable) -> Button:
 func _prepare_meshes(source: Node3D) -> void:
 	var groups: Array = [{},{},{},{},{}]
 	var exteriors: Array = [{},{},{},{},{}]
+	var glass_materials: Dictionary = {}
+	var is_vaz := source.find_child("VAZ_Rig",true,false)!=null
 	var wheel_nodes: Array[Node3D] = []
 	for label in WHEEL_NAMES:
 		var wheel := source.find_child(label,true,false) as Node3D
@@ -223,8 +230,24 @@ func _prepare_meshes(source: Node3D) -> void:
 				if arrays[i]!=null and arrays[i].size()>0: channels += str(i)+","
 			var key := str(mat.get_instance_id() if mat!=null else 0)+":"+channels
 			_append_surface(groups[slot],key,inst.mesh,surf,transform_value,mat)
-			if not interior:
-				_append_surface(exteriors[slot],key,inst.mesh,surf,transform_value,mat)
+			var mat_name := String(mat.resource_name).to_lower() if mat!=null else ""
+			var cabin_surface := mat_name.begins_with("interior") or mat_name=="blackback" or mat_name=="panel" or mat_name.begins_with("vinilo")
+			var costly_siren := is_vaz and lower.begins_with("sirena")
+			if not interior and not cabin_surface and not costly_siren:
+				var exterior_mat := mat
+				if mat is BaseMaterial3D and (mat_name.contains("windows glass") or lower.begins_with("windows")) and (mat as BaseMaterial3D).transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
+					var material_id := mat.get_instance_id()
+					if not glass_materials.has(material_id):
+						var opaque := mat.duplicate() as BaseMaterial3D
+						opaque.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+						opaque.albedo_texture = null
+						opaque.albedo_color = Color("#404a50")
+						opaque.metallic = .1
+						opaque.roughness = .32
+						glass_materials[material_id] = opaque
+					exterior_mat = glass_materials[material_id]
+				var exterior_key := str(exterior_mat.get_instance_id() if exterior_mat!=null else 0)+":"+channels
+				_append_surface(exteriors[slot],exterior_key,inst.mesh,surf,transform_value,exterior_mat)
 	var full: Array[ArrayMesh] = []
 	var outside: Array[ArrayMesh] = []
 	for slot in range(5):
@@ -232,17 +255,146 @@ func _prepare_meshes(source: Node3D) -> void:
 		outside.append(_commit_groups(exteriors[slot]))
 	var lod_sources: Array[ImporterMesh] = []
 	for mesh in outside: lod_sources.append(_generate_lod_source(mesh))
+	if is_vaz: traffic_siren = _simple_siren()
 	for tier in range(4):
-		var body: ArrayMesh = full[0] if tier==0 else _simplified(outside[0],lod_sources[0],[1.0,.38,.14,.045][tier])
+		var body: ArrayMesh = full[0]
+		if tier>0:
+			if tier==3 and is_vaz:
+				body = _far_vaz()
+			else:
+				body = _simplified(outside[0],lod_sources[0],[1.0,.24,.075,.025][tier])
+				if is_vaz: _append_mesh_surfaces(body,traffic_siren)
 		levels.append(body)
 		var parts: Array[ArrayMesh] = []
 		var total := _mesh_triangles(body)
+		var simple_wheel: ArrayMesh = null
+		if tier>0 and is_vaz: simple_wheel = _simple_wheel([32,24,12,10][tier])
 		for slot in range(1,5):
-			var wheel_mesh: ArrayMesh = full[slot] if tier==0 else _simplified(outside[slot],lod_sources[slot],[1.0,.38,.14,.045][tier])
+			var wheel_mesh: ArrayMesh = full[slot]
+			if tier>0:
+				wheel_mesh = simple_wheel if simple_wheel!=null else _simplified(outside[slot],lod_sources[slot],[1.0,.24,.075,.025][tier])
 			parts.append(wheel_mesh)
 			total += _mesh_triangles(wheel_mesh)
 		wheel_levels.append(parts)
 		triangles.append(total)
+
+func _append_mesh_surfaces(target: ArrayMesh,part: ArrayMesh) -> void:
+	for surf in range(part.get_surface_count()):
+		target.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,part.surface_get_arrays(surf))
+		target.surface_set_material(target.get_surface_count()-1,part.surface_get_material(surf))
+
+func _proxy_tool() -> SurfaceTool:
+	if proxy_material==null:
+		proxy_material = StandardMaterial3D.new()
+		proxy_material.vertex_color_use_as_albedo = true
+		proxy_material.vertex_color_is_srgb = true
+		proxy_material.roughness = .67
+		proxy_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(proxy_material)
+	return st
+
+func _quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,normal: Vector3,color: Color) -> void:
+	for point in [a,b,c,a,c,d]:
+		st.set_normal(normal)
+		st.set_color(color)
+		st.add_vertex(point)
+
+func _proxy_box(st: SurfaceTool,center: Vector3,size: Vector3,color: Color) -> void:
+	var h := size*.5
+	var a := center+Vector3(-h.x,-h.y,-h.z)
+	var b := center+Vector3(h.x,-h.y,-h.z)
+	var c := center+Vector3(h.x,h.y,-h.z)
+	var d := center+Vector3(-h.x,h.y,-h.z)
+	var e := a+Vector3(0,0,size.z)
+	var f := b+Vector3(0,0,size.z)
+	var g := c+Vector3(0,0,size.z)
+	var j := d+Vector3(0,0,size.z)
+	_quad(st,a,b,c,d,Vector3.FORWARD,color)
+	_quad(st,f,e,j,g,Vector3.BACK,color)
+	_quad(st,e,a,d,j,Vector3.LEFT,color)
+	_quad(st,b,f,g,c,Vector3.RIGHT,color)
+	_quad(st,d,c,g,j,Vector3.UP,color)
+	_quad(st,e,f,b,a,Vector3.DOWN,color)
+
+func _simple_siren() -> ArrayMesh:
+	var st := _proxy_tool()
+	_proxy_box(st,Vector3(0,1.416,-.07),Vector3(.28,.04,.27),Color("#888e95"))
+	_proxy_box(st,Vector3(-.068,1.502,-.07),Vector3(.108,.14,.19),Color("#164bab"))
+	_proxy_box(st,Vector3(.068,1.502,-.07),Vector3(.108,.14,.19),Color("#b62b2e"))
+	return st.commit()
+
+func _simple_wheel(segments: int) -> ArrayMesh:
+	var st := _proxy_tool()
+	var rubber := Color("#232427")
+	var steel := Color("#85878a")
+	var hub := Color("#b3b6b6")
+	# Tire ring, a slightly inset steel face and raised hub, all one draw surface.
+	for i in range(segments):
+		var a := TAU*float(i)/float(segments)
+		var b := TAU*float(i+1)/float(segments)
+		var u := Vector3(0,cos(a),sin(a))
+		var v := Vector3(0,cos(b),sin(b))
+		var normal := (u+v).normalized()
+		_quad(st,u*.298+Vector3.LEFT*.092,v*.298+Vector3.LEFT*.092,v*.298+Vector3.RIGHT*.092,u*.298+Vector3.RIGHT*.092,normal,rubber)
+		for side in [-1.0,1.0]:
+			var axis := Vector3.RIGHT*side
+			_quad(st,u*.298+axis*.092,v*.298+axis*.092,v*.211+axis*.105,u*.211+axis*.105,axis,rubber)
+			_quad(st,u*.211+axis*.105,v*.211+axis*.105,v*.082+axis*.113,u*.082+axis*.113,axis,steel)
+			_quad(st,u*.082+axis*.113,v*.082+axis*.113,axis*.118,axis*.118,axis,hub)
+	return st.commit()
+
+func _far_vaz() -> ArrayMesh:
+	# Only for distant traffic. Dimensions sampled from the actual VAZ master.
+	# Closed silhouette, dark opaque windows, lights and simple wheel arches.
+	var st := _proxy_tool()
+	var white := Color("#e5e6e3")
+	var dark := Color("#41494e")
+	var chrome := Color("#a9adb0")
+	# z, width, lower edge, upper edge. Cut the side profile around the axles.
+	var sections := [
+		Vector4(-2.03,.72,.34,.79),Vector4(-1.86,.80,.30,.89),
+		Vector4(-1.77,.81,.41,.89),Vector4(-1.66,.82,.54,.90),Vector4(-1.495,.83,.60,.90),Vector4(-1.33,.82,.54,.90),Vector4(-1.22,.81,.41,.90),
+		Vector4(-1.10,.82,.29,.90),Vector4(.69,.83,.29,.88),
+		Vector4(.76,.82,.41,.88),Vector4(.87,.82,.54,.88),Vector4(1.026,.83,.60,.88),Vector4(1.19,.82,.54,.88),Vector4(1.30,.81,.41,.88),
+		Vector4(1.40,.80,.30,.87),Vector4(1.94,.77,.32,.82),Vector4(2.04,.72,.35,.76)]
+	for i in range(sections.size()-1):
+		var a: Vector4 = sections[i]
+		var b: Vector4 = sections[i+1]
+		_quad(st,Vector3(-a.y,a.w,a.x),Vector3(a.y,a.w,a.x),Vector3(b.y,b.w,b.x),Vector3(-b.y,b.w,b.x),Vector3.UP,white)
+		for side in [-1.0,1.0]:
+			_quad(st,Vector3(a.y*side,a.z,a.x),Vector3(b.y*side,b.z,b.x),Vector3(b.y*side,b.w,b.x),Vector3(a.y*side,a.w,a.x),Vector3.RIGHT*side,white)
+	var front: Vector4 = sections[0]
+	var back: Vector4 = sections[sections.size()-1]
+	_quad(st,Vector3(-front.y,front.z,front.x),Vector3(front.y,front.z,front.x),Vector3(front.y,front.w,front.x),Vector3(-front.y,front.w,front.x),Vector3.FORWARD,white)
+	_quad(st,Vector3(-back.y,back.z,back.x),Vector3(back.y,back.z,back.x),Vector3(back.y,back.w,back.x),Vector3(-back.y,back.w,back.x),Vector3.BACK,white)
+	# Trapezoidal cabin and roof, with opaque windows and thin white pillars.
+	var fl := Vector3(-.75,.90,-1.05)
+	var fr := Vector3(.75,.90,-1.05)
+	var rl := Vector3(-.74,.88,1.31)
+	var rr := Vector3(.74,.88,1.31)
+	var ftl := Vector3(-.63,1.32,-.58)
+	var ftr := Vector3(.63,1.32,-.58)
+	var rtl := Vector3(-.62,1.32,.83)
+	var rtr := Vector3(.62,1.32,.83)
+	_quad(st,fl,fr,ftr,ftl,Vector3(0,.55,-.83),dark)
+	_quad(st,rr,rl,rtl,rtr,Vector3(0,.55,.83),dark)
+	_quad(st,fl,rl,rtl,ftl,Vector3(-.95,.3,0),dark)
+	_quad(st,rr,fr,ftr,rtr,Vector3(.95,.3,0),dark)
+	_quad(st,ftl,ftr,rtr,rtl,Vector3.UP,white)
+	_proxy_box(st,Vector3(0,1.365,.12),Vector3(1.28,.064,1.48),white)
+	for side in [-1.0,1.0]:
+		_proxy_box(st,Vector3(side*.69,1.11,.19),Vector3(.075,.43,.075),white)
+		_proxy_box(st,Vector3(side*.70,1.11,.90),Vector3(.10,.40,.17),white)
+		_proxy_box(st,Vector3(side*.55,.70,-2.045),Vector3(.24,.18,.026),Color("#e7e3cf"))
+		_proxy_box(st,Vector3(side*.59,.68,2.045),Vector3(.23,.16,.026),Color("#a72928"))
+	_proxy_box(st,Vector3(0,.57,-2.047),Vector3(.97,.23,.025),dark)
+	_proxy_box(st,Vector3(0,.39,-2.08),Vector3(1.59,.10,.13),chrome)
+	_proxy_box(st,Vector3(0,.39,2.08),Vector3(1.59,.10,.13),chrome)
+	var mesh := st.commit()
+	_append_mesh_surfaces(mesh,traffic_siren)
+	return mesh
 
 func _append_surface(group: Dictionary,key: String,mesh: Mesh,surf: int,relative: Transform3D,mat: Material) -> void:
 	if not group.has(key):
@@ -347,6 +499,7 @@ func _apply_settings() -> void:
 	mode_button.text = "Optimización: "+("ACTIVADA" if optimized else "DESACTIVADA")
 	pause_button.text = "Reanudar tráfico" if frozen else "Pausar tráfico"
 	refresh = 1.0
+	car_tiers.fill(-1)
 	_render_traffic()
 
 func _set_count(value: int) -> void:
@@ -455,8 +608,14 @@ func _render_traffic() -> void:
 		var tier := 0
 		if optimized:
 			var d := camera.position.distance_to(t.origin)
-			for cutoff in LOD_DIST:
-				if d>cutoff: tier += 1
+			var previous := car_tiers[i]
+			if previous<0:
+				for cutoff in LOD_DIST:
+					if d>cutoff: tier += 1
+			else:
+				tier = previous
+				while tier<3 and d>float(LOD_DIST[tier])+LOD_HYSTERESIS: tier += 1
+				while tier>0 and d<float(LOD_DIST[tier-1])-LOD_HYSTERESIS: tier -= 1
 		car_tiers[i] = tier
 		lod_counts[tier] += 1
 	var used := PackedInt32Array([0,0,0,0])
