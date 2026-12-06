@@ -51,6 +51,7 @@ var bench_triangles := 0.0
 var bench_draws := 0.0
 var bench_primitives := 0.0
 var bench_samples := 0
+var bench_previous_frozen := false
 var last_frame_us := 0
 var bench_ram := 0.0
 var bench_vram := 0.0
@@ -92,7 +93,7 @@ func _ready() -> void:
 	ready_to_run = true
 	last_frame_us = Time.get_ticks_usec()
 	_apply_settings()
-	message.text = "Listo. Mismo tráfico y cámara para comparar ambos modos."
+	message.text = "Listo. Mismo tráfico y cámara para comparar ambos modos. VSync desactivado."
 	print("MyCity Traffic Lab | load ms ",load_ms," | prepare ms ",build_ms," | tris ",triangles)
 
 func _environment() -> void:
@@ -201,7 +202,7 @@ func _prepare_meshes(source: Node3D) -> void:
 	var inverse := source.global_transform.affine_inverse()
 	for item in source.find_children("*","MeshInstance3D",true,false):
 		var inst := item as MeshInstance3D
-		if not inst.mesh is ArrayMesh: continue
+		if not (inst.mesh is ArrayMesh): continue
 		var source_mesh := inst.mesh as ArrayMesh
 		var slot := 0
 		for i in range(4):
@@ -422,8 +423,8 @@ func _process(delta: float) -> void:
 			anchor += move.normalized().rotated(Vector3.UP,yaw)*delta*18.0
 			anchor = anchor.clamp(Vector3(-35,-1,-85),Vector3(35,25,85))
 			_update_camera()
-	if not frozen: elapsed += delta
-	refresh += delta
+	if not frozen: elapsed += real_delta
+	refresh += real_delta
 	# Compare identical path motion and update rate in both modes.
 	if refresh>=1.0/30.0:
 		refresh = 0.0
@@ -496,7 +497,8 @@ func _show_stats() -> void:
 func _start_benchmark() -> void:
 	if not ready_to_run or benchmark: return
 	benchmark = true
-	frozen = true
+	bench_previous_frozen = frozen
+	frozen = false
 	bench_index = 0
 	bench_rows = ["vehiculos,modo,fps_promedio,fps_1pct_lento,ms_promedio,triangulos_asignados,primitivas_promedio,draw_calls_promedio,ram_motor_mb,vram_mb"]
 	_set_overview()
@@ -521,7 +523,7 @@ func _begin_case() -> void:
 
 func _benchmark_tick(delta: float) -> void:
 	bench_elapsed += delta
-	# Identical fixed camera and parked traffic for reproducible rendering tests.
+	# Identical fixed camera and moving traffic; each case restarts at the same phase.
 	if bench_elapsed<2.0: return
 	bench_frames.append(delta)
 	bench_triangles += _assigned_triangles()
@@ -545,7 +547,7 @@ func _benchmark_tick(delta: float) -> void:
 		_begin_case()
 		return
 	benchmark = false
-	frozen = false
+	frozen = bench_previous_frozen
 	run_button.disabled = false
 	var folder := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if folder.is_empty(): folder = OS.get_user_data_dir()
