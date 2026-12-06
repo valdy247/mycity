@@ -1891,14 +1891,23 @@ func _make_airport_protagonist() -> void:
 	third_arm.add_child(third_camera)
 	hero_mount.hide()
 
+func _update_airport_orbit() -> void:
+	if not is_instance_valid(third_pivot): return
+	# Camera yaw is world-relative; compensate for the moving body's yaw.
+	third_pivot.rotation = Vector3(clampf(pitch,-.72,.32),angle_difference(player.rotation.y,yaw),0.0)
+
 func _set_airport_view(enable: bool) -> void:
 	third_person = enable and is_instance_valid(hero_visual) and progress.stage!=Progress.COMPLETE
 	if is_instance_valid(hero_mount): hero_mount.visible = third_person
 	if is_instance_valid(fp_rig): fp_rig.visible = not third_person and progress.stage!=Progress.COMPLETE
 	if third_person:
-		third_pivot.rotation.x = clampf(pitch,-.72,.32)
+		_update_airport_orbit()
 		third_camera.make_current()
 	else:
+		if progress.stage!=Progress.COMPLETE:
+			# Restore the original first-person controls and interaction rig.
+			yaw = player.rotation.y
+			camera.rotation.x = pitch
 		camera.make_current()
 
 func _airport_hero_props() -> void:
@@ -1917,17 +1926,12 @@ func _airport_hero_props() -> void:
 		pose.origin = hand_at-pose.basis*Vector3(0,.521,.016)
 		bag.global_transform = pose
 
-func _tick_airport_hero(delta: float,actual_distance: float,direction: Vector3) -> void:
+func _tick_airport_hero(delta: float,actual_distance: float) -> void:
 	if not is_instance_valid(hero_visual): return
 	var speed := actual_distance/maxf(delta,.0001)
-	var desired := PI
-	if speed>.12 and direction.length_squared()>.01 and not progress.cart_attached and progress.stage not in [1,2,6,8,12,14]:
-		var local_dir := player.global_transform.basis.inverse()*direction
-		desired = atan2(local_dir.x,local_dir.z)
-	hero_mount.rotation.y = lerp_angle(hero_mount.rotation.y,desired,minf(1.0,delta*12.0))
 	hero_visual.tick(delta,speed,player.is_on_floor())
 	if third_person:
-		third_pivot.rotation.x = clampf(pitch,-.72,.32)
+		_update_airport_orbit()
 		# When the camera retracts into the body, keep it out of the face.
 		hero_mount.visible = third_arm.get_hit_length()>.48
 		_airport_hero_props()
@@ -2528,12 +2532,12 @@ func _cart_push_pose() -> Dictionary:
 	# Query before taking ownership: a parked cart may be beside the belt
 	# while the position in front of the player is obstructed.
 	var forward := -player.global_transform.basis.z
-	var orientation := Basis(Vector3.UP,yaw)
+	var orientation := Basis(Vector3.UP,player.rotation.y)
 	for distance in [1.12,1.03,.96]:
 		var desired := player.global_position+forward*float(distance)
 		desired.y = .03
 		if _cart_space_clear(desired,orientation):
-			return {"position":desired,"angle":yaw}
+			return {"position":desired,"angle":player.rotation.y}
 	return {}
 
 func _apply_cart_push_pose(pose: Dictionary) -> void:
@@ -3060,9 +3064,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		yaw -= look.x*.003
 		pitch = clampf(pitch-look.y*.003,_look_down_limit(),1.25)
-		player.rotation.y = yaw
+		if third_person:
+			_update_airport_orbit()
+		else:
+			player.rotation.y = yaw
 		camera.rotation.x = pitch
-		if third_person: third_pivot.rotation.x = clampf(pitch,-.72,.32)
 		_tick_first_person(0.0,false)
 		_airport_hero_props()
 
@@ -3099,10 +3105,23 @@ func _physics_process(delta: float) -> void:
 	stage_time += delta
 	var axis := Vector2(float(_pressed(KEY_D,"right"))-float(_pressed(KEY_A,"left")),float(_pressed(KEY_S,"back"))-float(_pressed(KEY_W,"forward"))).limit_length(1.0)
 	if fp_prop_tween!=null and fp_prop_tween.is_running(): axis = Vector2.ZERO
-	var direction := player.transform.basis*Vector3(axis.x,0,axis.y)
+	# WASD follows the view, but only movement turns the third-person actor.
+	var direction := Basis(Vector3.UP,yaw)*Vector3(axis.x,0,axis.y)
+	var previous_body_yaw := player.rotation.y
+	if third_person and direction.length_squared()>.0001:
+		var desired_yaw := atan2(-direction.x,-direction.z)
+		player.rotation.y = rotate_toward(player.rotation.y,desired_yaw,delta*18.0)
 	var running := _pressed(KEY_SHIFT,"run")
 	var carrying := progress.stage in [6,8,12,14]
-	var speed := (3.3 if running else 2.8) if progress.cart_attached else ((4.2 if running else 3.1) if carrying else (7.2 if running else 3.8))
+	var speed: float = MixamoVisual.RUN_SPEED if running else MixamoVisual.WALK_SPEED
+	if carrying: speed = 2.2 if running else 1.4
+	if progress.cart_attached: speed = 2.1 if running else 1.3
+	# During a turn, keep motion aligned with the body instead of playing a
+	# forward walk while sliding backwards or sideways.
+	if third_person and direction.length_squared()>.0001:
+		var forward := -player.global_transform.basis.z
+		var alignment := maxf(0.0,forward.dot(direction.normalized()))
+		direction = forward*axis.length()*alignment
 	player.velocity.x = direction.x*speed
 	player.velocity.z = direction.z*speed
 	player.velocity.y -= 9.8*delta
@@ -3115,6 +3134,7 @@ func _physics_process(delta: float) -> void:
 		# Prevent the trolley from sliding into the carousel or other solids.
 		player.global_position.x = before_move.x
 		player.global_position.z = before_move.z
+		if third_person: player.rotation.y = previous_body_yaw
 		player.velocity.x = 0.0
 		player.velocity.z = 0.0
 	var actual_distance := Vector2(player.global_position.x-before_move.x,player.global_position.z-before_move.z).length()
@@ -3124,7 +3144,7 @@ func _physics_process(delta: float) -> void:
 		# Refresh from the moving wrist every frame, keeping the book out of the counter.
 		_place_officer_passport()
 	_tick_first_person(delta,actual_distance>.002)
-	_tick_airport_hero(delta,actual_distance,direction)
+	_tick_airport_hero(delta,actual_distance)
 	mission_panel.modulate.a = lerpf(mission_panel.modulate.a,.22 if not active_speaker.is_empty() else 1.0,minf(delta*5.0,1.0))
 	# Keep the seated pose. Raise the document above the counter to inspect it,
 	# then hold it forward until the player collects it. The prop follows the palm.
