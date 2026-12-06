@@ -3,6 +3,7 @@ extends Node3D
 const MODEL := "res://characters/local/fiesta/Patrulla_PNR_666.glb"
 const WHEEL_RADIUS := .3075
 var wheel_radius := WHEEL_RADIUS
+var wheel_spin_direction := -1.0
 var wheelbase := 2.4
 var car: Node3D
 var wheels: Array[Node3D] = []
@@ -71,6 +72,8 @@ func _ready() -> void:
 	add_child(car)
 	if car.find_child("VAZ_Rig",true,false)!=null:
 		wheel_radius = .298
+		# VAZ_Rig is rotated 180 degrees around Y: local X is reversed.
+		wheel_spin_direction = 1.0
 		wheelbase = 2.5215
 	door_left = car.find_child("Door_FL",true,false) as Node3D
 	door_right = car.find_child("Door_FR",true,false) as Node3D
@@ -198,7 +201,7 @@ func _physics_process(delta: float) -> void:
 		car.position.x = clampf(car.position.x,-70.0,70.0)
 		car.position.z = clampf(car.position.z,-70.0,70.0)
 		var distance := car.position.distance_to(before)
-		spin = fposmod(spin-distance*signf(speed)/wheel_radius,TAU)
+		spin = fposmod(spin+wheel_spin_direction*distance*signf(speed)/wheel_radius,TAU)
 	for wheel in wheels:
 		wheel.rotation = Vector3(spin,steer if wheel in front_wheels else 0.0,0)
 	if not interior_view:
