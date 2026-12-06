@@ -7,6 +7,10 @@ const PartyPlay = preload("res://party_play.gd")
 const Night = preload("res://daniel_night.gd")
 const PartyMixamo = preload("res://party_mixamo.gd")
 const InteriorCreative = preload("res://interior_creative.gd")
+const LoadingScreen = preload("res://loading_screen.gd")
+const GUEST_COLLISION_LAYER := 128
+var entry_loading := false
+var guest_colliders: Array[Dictionary] = []
 var creative: InteriorCreative
 var creative_wall: ShaderMaterial
 var party_v5 := false
@@ -946,6 +950,7 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 			party_v5_loaded += 1
 			_qa_disable_import_collisions(person)
 		else: visual.free()
+	_add_guest_collider(person,not dancing and style!=915)
 	if dancing:
 		var entry := {"node":person,"p":p,"phase":float(dancers.size())*.9,"name":name_value,"personality":["sociable","tranquila","alegre","reservado"][dancers.size()%4],"role":"dance","timer":8.0+float(dancers.size())*3.0,"slot":dancers.size()}
 		dancers.append(entry)
@@ -957,8 +962,59 @@ func _guest(style: int,p: Vector3,name_value: String,dancing: bool) -> Person:
 			entry.role = "chat"
 	return person
 
+# Cheap gameplay collision, independent of imported render geometry.
+func _add_guest_collider(person: Person,seated: bool) -> void:
+	var body := AnimatableBody3D.new()
+	body.name = "GuestCollision"
+	body.sync_to_physics = false
+	body.collision_layer = GUEST_COLLISION_LAYER
+	body.collision_mask = 0
+	person.add_child(body)
+	var stand := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = .23
+	capsule.height = 1.72
+	stand.shape = capsule
+	stand.position = Vector3(0,.86,0)
+	body.add_child(stand)
+	var sit := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(.46,1.32,.66)
+	sit.shape = box
+	sit.position = Vector3(0,.66,.13)
+	body.add_child(sit)
+	stand.disabled = seated
+	sit.disabled = not seated
+	guest_colliders.append({"person":person,"body":body,"stand":stand,"sit":sit,"fixed_seat":seated,"seated":seated})
+
+func _sync_guest_colliders() -> void:
+	for entry in guest_colliders:
+		var person: Person = entry.person
+		if not is_instance_valid(person): continue
+		var body: AnimatableBody3D = entry.body
+		var visual := person.get_node_or_null("PartyMixamo") as PartyMixamo
+		var seated: bool = visual.seated if visual!=null else bool(entry.fixed_seat)
+		var stand: CollisionShape3D = entry.stand
+		var sit: CollisionShape3D = entry.sit
+		if seated!=bool(entry.seated):
+			entry.seated = seated
+			stand.set_deferred("disabled",seated)
+			sit.set_deferred("disabled",not seated)
+		# The original cartoon seated fallback uses a lowered hip origin.
+		body.position.y = maxf(0.0,-person.position.y)
+		body.collision_layer = GUEST_COLLISION_LAYER if person.is_visible_in_tree() else 0
+
 func _enter() -> void:
-	if inside: return
+	if inside or entry_loading: return
+	entry_loading = true
+	var cover: LoadingScreen = game.startup_cover
+	var inherited_cover := is_instance_valid(cover)
+	if not inherited_cover:
+		cover = LoadingScreen.new()
+		add_child(cover)
+	cover.set_stage(90 if inherited_cover else 5,"Preparando el interior…","Casa de Daniel")
+	await get_tree().process_frame
+	await get_tree().process_frame
 	var enter_started := Time.get_ticks_msec()
 	var prop_started := 0
 	var npc_started := 0
@@ -968,6 +1024,7 @@ func _enter() -> void:
 	entry_requested = false
 	print("MyCity Daniel entrada: iniciando desde ",game.player.global_position)
 	inside = true
+	guest_colliders.clear()
 	party_v5_loaded = 0
 	qa_host_phase = "approach_sofa"
 	qa_host_time = 0.0
@@ -1021,6 +1078,8 @@ func _enter() -> void:
 	# A visual asset failure must never strand the player outside.
 	_place_entry_player()
 	print("MyCity Daniel entrada: interior base y jugador colocados")
+	cover.set_stage(92 if inherited_cover else 25,"Cargando mobiliario y materiales…")
+	await get_tree().process_frame
 	# Create the two-character test before optional party decoration.
 	daniel_actor = _guest(915,QA_HOST if party_v5 else Vector3(-3,0,2.8),"Daniel",false)
 	if is_instance_valid(daniel_actor): daniel_actor.rotation.y = 1.4
@@ -1069,6 +1128,8 @@ func _enter() -> void:
 		business._box(party_photo,Vector3(x,.045,.052),Vector3(.065,.065,.008),Color("#806047"))
 		business._box(party_photo,Vector3(x,-.055,.052),Vector3(.09,.13,.008),Color("#546d83"))
 	print("MyCity Daniel entrada: mobiliario listo")
+	cover.set_stage(95 if inherited_cover else 60,"Cargando invitados y animaciones…")
+	await get_tree().process_frame
 	if gathering=="Cumpleaños":
 		var cake_base := QA_DRINKS if party_v5 else Vector3(3,0,2.7)
 		business._box(room,cake_base+Vector3.UP*.96,Vector3(.36,.16,.36),Color("#ead3b0"))
@@ -1093,7 +1154,10 @@ func _enter() -> void:
 			_guest([919,922,925,923][i],p,["Laura","María","Ana","Javier"][i],true)
 		for i in range(3):
 			_guest([931,934,937][i],Vector3(-1.8+float(i)*1.0,0,3.1),["Lili","Elena","Nora"][i],true)
+	_sync_guest_colliders()
 	if party_v5: print("MyCity carga (ms): invitados=",Time.get_ticks_msec()-npc_started)
+	cover.set_stage(98 if inherited_cover else 85,"Preparando música y actividades…")
+	await get_tree().process_frame
 	if not party_v5:
 		for i in range(3):
 			var light := OmniLight3D.new()
@@ -1127,6 +1191,11 @@ func _enter() -> void:
 		_save()
 		business._open("¡Sorpresa!","Daniel: ¡Asere! Hoy no se habla de trabajo. Ven, que estamos entre amigos. Hay dominó, baile, comida y música.")
 		business._button("¡Vamos a pasarla bien!",business.close)
+	cover.set_stage(100,"Todo listo")
+	await get_tree().process_frame
+	cover.queue_free()
+	if inherited_cover: game.startup_cover = null
+	entry_loading = false
 
 func _place_entry_player() -> void:
 	game.player.global_position = ROOM+(QA_ENTRY if party_v5 else (Vector3(-1.0,.86,2.3) if preview_humans else Vector3(0,.86,3.8)))
@@ -1488,6 +1557,7 @@ func _exit() -> void:
 	food_models.clear()
 	daniel_actor = null
 	dancers.clear()
+	guest_colliders.clear()
 	escort = null
 	guests.clear()
 	party_lights.clear()
@@ -1511,6 +1581,7 @@ func reset() -> bool:
 	return true
 
 func tick(delta: float) -> void:
+	if entry_loading: return
 	if entry_requested:
 		_enter()
 		return
@@ -1573,6 +1644,7 @@ func tick(delta: float) -> void:
 			if entry.node!=qa_host_partner: _qa_tick_guest(entry,delta)
 		else: _tick_guest(entry,delta)
 	if party_v5 and is_instance_valid(daniel_actor): _qa_tick_host(delta)
+	_sync_guest_colliders()
 	if dance_active:
 		if not business.modal_open() or not is_instance_valid(beat_label): dance_active = false
 		else:
