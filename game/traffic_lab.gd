@@ -20,7 +20,8 @@ var normal_cars: Array[Node3D] = []
 var normal_wheels: Array = []
 var car_transforms: Array[Transform3D] = []
 var car_tiers := PackedInt32Array()
-var prior_count := 0
+var forced_lod := -1
+var lod_button: Button
 var lod_counts := PackedInt32Array([0,0,0,0])
 var count := 25
 var optimized := true
@@ -168,6 +169,7 @@ func _ui() -> void:
 	for n in COUNTS:
 		_button(counts,str(n),_set_count.bind(n))
 	mode_button = _button(col,"Optimización: ACTIVADA",_toggle_mode)
+	lod_button = _button(col,"LOD: automático",_cycle_lod)
 	pause_button = _button(col,"Pausar tráfico",_toggle_pause)
 	var views := HBoxContainer.new()
 	col.add_child(views)
@@ -183,7 +185,7 @@ func _ui() -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(message)
 	var help := Label.new()
-	help.text = "1–5: cantidad · O: optimizar · P: pausa\nRueda: zoom · clic derecho: girar\nWASD: mover vista · Q/E: altura"
+	help.text = "1–5: cantidad · O: optimizar · P: pausa\nL: inspeccionar cada LOD\nRueda: zoom · clic derecho: girar\nWASD: mover vista · Q/E: altura"
 	col.add_child(help)
 
 func _button(parent: Control,caption: String,action: Callable) -> Button:
@@ -295,11 +297,18 @@ func _proxy_tool() -> SurfaceTool:
 	st.set_material(proxy_material)
 	return st
 
-func _quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,normal: Vector3,color: Color) -> void:
-	for point in [a,b,c,a,c,d]:
-		st.set_normal(normal)
+func _tri(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,normal: Vector3,color: Color) -> void:
+	# Godot front faces use clockwise winding. Keep lighting consistent.
+	var n := normal.normalized()
+	var points := [a,c,b] if (b-a).cross(c-a).dot(n)>0.0 else [a,b,c]
+	for point in points:
+		st.set_normal(n)
 		st.set_color(color)
 		st.add_vertex(point)
+
+func _quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,normal: Vector3,color: Color) -> void:
+	_tri(st,a,b,c,normal,color)
+	_tri(st,a,c,d,normal,color)
 
 func _proxy_box(st: SurfaceTool,center: Vector3,size: Vector3,color: Color) -> void:
 	var h := size*.5
@@ -342,7 +351,7 @@ func _simple_wheel(segments: int) -> ArrayMesh:
 			var axis := Vector3.RIGHT*side
 			_quad(st,u*.298+axis*.092,v*.298+axis*.092,v*.211+axis*.105,u*.211+axis*.105,axis,rubber)
 			_quad(st,u*.211+axis*.105,v*.211+axis*.105,v*.082+axis*.113,u*.082+axis*.113,axis,steel)
-			_quad(st,u*.082+axis*.113,v*.082+axis*.113,axis*.118,axis*.118,axis,hub)
+			_tri(st,u*.082+axis*.113,v*.082+axis*.113,axis*.118,axis,hub)
 	return st.commit()
 
 func _far_vaz() -> ArrayMesh:
@@ -510,6 +519,15 @@ func _set_count(value: int) -> void:
 func _toggle_mode() -> void:
 	if not ready_to_run or benchmark: return
 	optimized = not optimized
+	forced_lod = -1
+	lod_button.text = "LOD: automático"
+	_apply_settings()
+
+func _cycle_lod() -> void:
+	if not ready_to_run or benchmark: return
+	forced_lod = -1 if forced_lod>=3 else forced_lod+1
+	if forced_lod>=0: optimized = true
+	lod_button.text = "LOD: automático" if forced_lod<0 else "LOD: inspección "+str(forced_lod)
 	_apply_settings()
 
 func _toggle_pause() -> void:
@@ -560,6 +578,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode in [KEY_1,KEY_2,KEY_3,KEY_4,KEY_5]: _set_count(COUNTS[event.keycode-KEY_1])
 		elif event.keycode==KEY_O: _toggle_mode()
 		elif event.keycode==KEY_P: _toggle_pause()
+		elif event.keycode==KEY_L: _cycle_lod()
 
 func _process(delta: float) -> void:
 	if not ready_to_run: return
@@ -616,6 +635,7 @@ func _render_traffic() -> void:
 				tier = previous
 				while tier<3 and d>float(LOD_DIST[tier])+LOD_HYSTERESIS: tier += 1
 				while tier>0 and d<float(LOD_DIST[tier-1])-LOD_HYSTERESIS: tier -= 1
+		if optimized and forced_lod>=0: tier = forced_lod
 		car_tiers[i] = tier
 		lod_counts[tier] += 1
 	var used := PackedInt32Array([0,0,0,0])
@@ -656,6 +676,8 @@ func _show_stats() -> void:
 func _start_benchmark() -> void:
 	if not ready_to_run or benchmark: return
 	benchmark = true
+	forced_lod = -1
+	lod_button.text = "LOD: automático"
 	bench_previous_frozen = frozen
 	frozen = false
 	bench_index = 0
