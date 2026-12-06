@@ -32,7 +32,7 @@ var hero_left_middle := -1
 var hero_finger_ids: Dictionary = {}
 var left_grip_weight := 0.0
 var bag_reach_only := false
-const BAG_HANDLE := Vector3(0,.516,0)
+const BAG_HANDLE := Vector3(0,.503,0)
 const CART_HANDLE_Y := .92
 const CART_HANDLE_Z := .49
 var third_pivot: Node3D
@@ -100,6 +100,8 @@ var door: Node3D
 var opposite_door: Node3D
 var driver: Person
 var driver_personal_space: StaticBody3D
+const AIRPORT_PERSON_LAYER := 128
+var airport_person_colliders: Array[AnimatableBody3D] = []
 var driver_blocked_notice := 0.0
 var driver_blocked_time := 0.0
 var bags: Array[Node3D] = []
@@ -412,7 +414,7 @@ func _carried_bag_transform() -> Transform3D:
 
 func _bag_carry_pose() -> Transform3D:
 	# Keep the suitcase vertical beside the thigh, independently of arm swing.
-	return player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.34,-.64,-.075))
+	return player.global_transform*Transform3D(Basis.IDENTITY,Vector3(.39,-.63,-.045))
 
 func _fp_digit(parent: Node3D,a: Vector3,b: Vector3,width: float,skin: Color) -> void:
 	var part := _fp_rounded(parent,Vector3.ZERO,Vector3.ONE,skin)
@@ -1532,6 +1534,9 @@ func _make_taxi() -> void:
 		_box(other,Vector3(0,.75,0),Vector3(1.75,1.5,4.5),Color("#777777"),true).hide()
 
 func _airport_human(person: Person,asset: String,priority: bool=false) -> void:
+	# The seated officer is behind the solid booth; the driver already has
+	# a dedicated collision body. All other people need a gameplay capsule.
+	if asset not in ["officer","driver"]: _add_airport_person_collision(person)
 	var path := AIRPORT_HUMANS+asset+".glb"
 	if not HumanVisual.available(path):
 		if not OS.get_cmdline_user_args().has("--classic-people"): push_warning("MyCity aeropuerto: falta "+path)
@@ -1811,7 +1816,7 @@ func _tick_ambient_people(delta: float) -> void:
 	for item in walkers:
 		var person: Person = item.node
 		var origin: Vector3 = item.origin
-		if float(item.pause)>0.0:
+		if float(item.pause)>0.0 or _ambient_player_near(person):
 			item.pause = maxf(0.0,float(item.pause)-delta)
 			_idle_person(person,delta,float(person.style_id)*.31)
 			continue
@@ -1821,6 +1826,27 @@ func _tick_ambient_people(delta: float) -> void:
 		if person.walk_to(goal,delta,1.05):
 			item.side = -float(item.side)
 			item.pause = 2.2+float(posmod(person.style_id,4))*.7
+
+func _add_airport_person_collision(person: Person) -> void:
+	var body := AnimatableBody3D.new()
+	body.name = "AirportPersonalSpace"
+	body.sync_to_physics = false
+	body.collision_layer = AIRPORT_PERSON_LAYER
+	body.collision_mask = 0
+	person.add_child(body)
+	var shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = .28
+	capsule.height = 1.76
+	shape.shape = capsule
+	shape.position.y = .88
+	body.add_child(shape)
+	airport_person_colliders.append(body)
+
+func _sync_airport_person_collisions() -> void:
+	for body in airport_person_colliders:
+		if is_instance_valid(body):
+			body.collision_layer = AIRPORT_PERSON_LAYER if body.is_visible_in_tree() else 0
 
 func _make_driver_personal_space() -> void:
 	if not is_instance_valid(driver) or is_instance_valid(driver_personal_space): return
@@ -1871,6 +1897,7 @@ func _driver_walk_route(points: Array[Vector3],index: int,delta: float,speed: fl
 
 func _make_player() -> void:
 	player = CharacterBody3D.new()
+	player.collision_mask |= AIRPORT_PERSON_LAYER
 	add_child(player)
 	var collision := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -1931,7 +1958,7 @@ func _make_airport_protagonist() -> void:
 	third_arm = SpringArm3D.new()
 	third_arm.spring_length = 2.9
 	third_arm.margin = .16
-	third_arm.collision_mask = player.collision_mask
+	third_arm.collision_mask = player.collision_mask & ~AIRPORT_PERSON_LAYER
 	third_pivot.add_child(third_arm)
 	third_arm.add_excluded_object(player.get_rid())
 	third_camera = Camera3D.new()
@@ -1987,7 +2014,11 @@ func _hero_grip_arm(upper: int,fore: int,hand: int,middle: int,grip: Vector3,pal
 	if minf(upper_length,fore_length)<.001: return
 	var palm := palm_direction.normalized()
 	if palm.length_squared()<.001: palm = Vector3.DOWN
-	var desired := grip-palm*.065
+	# Measure the actual wrist-to-knuckle distance on this rig instead of
+	# assuming an arbitrary palm size. The bar sits inside the palm.
+	var palm_length := .055
+	if middle>=0: palm_length = clampf(_hero_joint(hand).distance_to(_hero_joint(middle))*.85,.025,.10)
+	var desired := grip-palm*palm_length
 	var offset := desired-shoulder
 	if offset.length_squared()<.000001: return
 	var ray := offset.normalized()
@@ -2035,7 +2066,12 @@ func _hero_close_fingers(side: String,palm_direction: Vector3,curl_direction: Ve
 			var desired := forward*.75+down*.66
 			if segment==2: desired = down
 			elif segment==3: desired = down*.48-forward*.87
-			_hero_aim_joint(bone,child,desired,weight*.85)
+			_hero_aim_joint(bone,child,desired,weight)
+	# Bring the thumb toward the opposite side of the bar, not straight out.
+	var thumb: int = int(hero_finger_ids.get(side+"handthumb1",-1))
+	var thumb_next: int = int(hero_finger_ids.get(side+"handthumb2",-1))
+	if thumb>=0 and thumb_next>=0:
+		_hero_aim_joint(thumb,thumb_next,(forward*.65-down*.60).normalized(),weight*.65)
 
 func _hero_passport_arm(delta: float) -> void:
 	if not is_instance_valid(hero_skeleton): return
@@ -2047,11 +2083,11 @@ func _hero_passport_arm(delta: float) -> void:
 	var left_active := false
 	var close_right := false
 	var close_left := false
-	var right_curl := Vector3.FORWARD
+	var right_curl := Vector3.BACK
 	var right_bar := Vector3.RIGHT
 	if progress.cart_attached:
-		right_grip = player.to_local(cart.to_global(Vector3(.29,CART_HANDLE_Y+.015,CART_HANDLE_Z+.005)))
-		left_grip = player.to_local(cart.to_global(Vector3(-.29,CART_HANDLE_Y+.015,CART_HANDLE_Z+.005)))
+		right_grip = player.to_local(cart.to_global(Vector3(.29,CART_HANDLE_Y+.002,CART_HANDLE_Z)))
+		left_grip = player.to_local(cart.to_global(Vector3(-.29,CART_HANDLE_Y+.002,CART_HANDLE_Z)))
 		right_palm = Vector3(0,-.10,-1).normalized()
 		left_palm = right_palm
 		right_curl = Vector3.DOWN
@@ -2076,7 +2112,7 @@ func _hero_passport_arm(delta: float) -> void:
 			right_grip = player.to_local(carried.to_global(BAG_HANDLE))
 			right_bar = (player.global_basis.inverse()*carried.global_basis.x).normalized()
 			right_palm = Vector3.DOWN
-			right_curl = Vector3.FORWARD
+			right_curl = Vector3.BACK
 			right_active = true
 			close_right = not bag_reach_only
 	passport_arm_weight = move_toward(passport_arm_weight,1.0 if right_active else 0.0,delta*10.0)
@@ -2615,6 +2651,7 @@ func _place_officer_passport() -> void:
 func _sync() -> void:
 	var step := progress.stage
 	if previous!=null: previous.visible = step==0
+	_sync_airport_person_collisions()
 	var cleared := step>=4 or (step==3 and migration_thanked)
 	gate_body.get_child(0).set_deferred("disabled",cleared)
 	gate_visual.visible = not cleared
@@ -2693,6 +2730,7 @@ func _cart_space_clear(at: Vector3,orientation: Basis) -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
 	query.transform = Transform3D(orientation,at+Vector3.UP*.52)
+	query.collision_mask = 1 | AIRPORT_PERSON_LAYER
 	query.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
@@ -2701,7 +2739,7 @@ func _cart_push_pose() -> Dictionary:
 	# while the position in front of the player is obstructed.
 	var forward := -player.global_transform.basis.z
 	var orientation := Basis(Vector3.UP,player.rotation.y)
-	for distance: float in [.94,.90,.99]:
+	for distance: float in [.89,.86,.94]:
 		var desired := player.global_position+forward*float(distance)
 		desired.y = .03
 		if _cart_space_clear(desired,orientation):
@@ -3273,6 +3311,7 @@ func _physics_process(delta: float) -> void:
 		if note_time<=0: message.text = ""
 	if menu_open: return
 	_tick_ambient_people(delta)
+	_sync_airport_person_collisions()
 	_tick_actor_faces(delta)
 	if progress.stage>=16: _start_city_warmup()
 	if progress.stage==Progress.COMPLETE:
