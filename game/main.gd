@@ -35,6 +35,9 @@ var carlos_mission: CarlosMission
 const DanielMission = preload("res://daniel_mission.gd")
 const HumanoidVisual = preload("res://daniel_humanoid.gd")
 const MixamoVisual = preload("res://mixamo_player.gd")
+const LoadingScreen = preload("res://loading_screen.gd")
+var startup_cover: LoadingScreen
+var startup_busy := false
 var mixamo_visual: MixamoVisual
 var daniel_mission: DanielMission
 const ParkLeisure = preload("res://park_leisure.gd")
@@ -195,6 +198,12 @@ func _ready() -> void:
 	if fresh and not bool(get_tree().get_meta("mycity_new_story_initialized",false)):
 		get_tree().change_scene_to_file.call_deferred("res://airport.tscn")
 		return
+	startup_busy = true
+	startup_cover = LoadingScreen.new()
+	add_child(startup_cover)
+	startup_cover.set_stage(5,"Preparando el motor y el entorno…")
+	await get_tree().process_frame
+	await get_tree().process_frame
 	adaptation_mode = bool(get_tree().get_meta("mycity_adaptation",false)) or fresh or args.has("--replay-home-arrival") or args.has("--test-humans") or args.has("--test-daniel-inside") or args.has("--test-daniel-house") or party_qa
 	print("MyCity HISTORIA: modo=", "adaptación" if adaptation_mode else "clásico", " | datos=",OS.get_user_data_dir())
 	mobile_mode = OS.has_feature("android") or OS.has_feature("ios") or args.has("--touch-controls")
@@ -206,6 +215,8 @@ func _ready() -> void:
 	elif args.has("--high-graphics"): graphics_quality = 2
 	low_graphics = graphics_quality==0
 	_setup_visual_environment()
+	startup_cover.set_stage(15,"Leyendo el mapa de La Habana…")
+	await get_tree().process_frame
 	native_city = not args.has("--legacy-city")
 	if native_city and not args.has("--classic-city") and (OS.has_feature("web") or FileAccess.file_exists("res://pilar_atares_v2.osm") or FileAccess.file_exists("res://pilar_atares.osm")):
 		var candidate := CubaWorld.new()
@@ -231,8 +242,12 @@ func _ready() -> void:
 			candidate.free()
 			push_warning("Mapa OSM no disponible o inválido.")
 	if (OS.has_feature("web") or adaptation_mode) and cuba_world==null:
+		startup_busy = false
+		startup_cover.queue_free()
 		_web_map_error()
 		return
+	startup_cover.set_stage(35,"Construyendo calles y edificios…")
+	await get_tree().process_frame
 	builder = CityBuilder.new()
 	builder.native_city = native_city
 	if native_city:
@@ -278,6 +293,8 @@ func _ready() -> void:
 	if not city_loaded:
 		_make_demo_floor()
 		_make_demo_van()
+	startup_cover.set_stage(55,"Cargando protagonista y animaciones…")
+	await get_tree().process_frame
 	_make_player()
 	_make_hud()
 	if cuba_world != null:
@@ -286,6 +303,8 @@ func _ready() -> void:
 		pilar_editor.setup(cuba_world)
 		taxis = TaxiService.new()
 		add_child(taxis)
+		startup_cover.set_stage(70,"Preparando tráfico y transporte…")
+		await get_tree().process_frame
 		var services_started := Time.get_ticks_msec()
 		taxis.setup(cuba_world.geography,cuba_world.street_geometry,cuba_world.home_spawn,van.global_position)
 		urban_buses = UrbanBuses.new()
@@ -296,6 +315,8 @@ func _ready() -> void:
 			avoid.append(body.global_position)
 		urban_buses.setup(cuba_world.geography,cuba_world.street_geometry,cuba_world.home_spawn,avoid,cuba_world)
 		print("MyCity carga (ms): rutas de taxis y guaguas=",Time.get_ticks_msec()-services_started)
+		startup_cover.set_stage(80,"Preparando personajes y sistemas…")
+		await get_tree().process_frame
 		services_started = Time.get_ticks_msec()
 		business = BusinessMission.new()
 		add_child(business)
@@ -402,6 +423,12 @@ func _ready() -> void:
 				get_tree().remove_meta("mycity_city_load_started")
 		else:
 			game_menu.open_menu(true)
+	startup_cover.set_stage(90 if party_qa and is_instance_valid(daniel_mission) else 100,"Preparando casa de Daniel…" if party_qa and is_instance_valid(daniel_mission) else "Partida lista")
+	await get_tree().process_frame
+	startup_busy = false
+	if not party_qa or not is_instance_valid(daniel_mission):
+		startup_cover.queue_free()
+		startup_cover = null
 
 func open_game_menu() -> void:
 	if is_instance_valid(game_menu) and not touch_blocked(): game_menu.open_menu(false)
@@ -590,7 +617,7 @@ func _make_demo_floor() -> void:
 func _make_player() -> void:
 	player = CharacterBody3D.new()
 	player.name = "Player"
-	player.collision_mask = 1 | GROUND_LAYER | VAN_LAYER | 8
+	player.collision_mask = 1 | GROUND_LAYER | VAN_LAYER | 8 | 128
 	player.floor_snap_length = 0.30
 	var col := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -1004,6 +1031,7 @@ func _finish_home_exit_loading() -> void:
 	print("MyCity: transición exterior (ms)=",Time.get_ticks_msec()-started)
 
 func _process(delta: float) -> void:
+	if startup_busy: return
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5:
 		if daniel_mission.inside:
 			business.toast_time = maxf(0.0,business.toast_time-delta)
@@ -1310,6 +1338,7 @@ func _building_report_observation() -> Dictionary:
 	return {"scene":String(name),"scene_path":scene_file_path,"selection":_selected_building_report(),"player_position":[player.global_position.x,player.global_position.y,player.global_position.z],"flight":free_flight,"graphics_quality":graphics_quality}
 
 func _input(event: InputEvent) -> void:
+	if startup_busy: return
 	# Let editor GUI and its unhandled input own all controls, including E/R/F.
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside and is_instance_valid(daniel_mission.creative):
 		if daniel_mission.creative.active:
@@ -1466,6 +1495,7 @@ func _home_return_input(event: InputEvent) -> bool:
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
+	if startup_busy: return
 	if is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside:
 		var editor = daniel_mission.creative
 		if is_instance_valid(editor):
@@ -2476,6 +2506,7 @@ func _hold_story_input() -> bool:
 	return true
 
 func _tick_party_qa_player(delta: float) -> void:
+	if daniel_mission.entry_loading: return
 	# Near a wall the spring arm retracts; hide the protagonist before
 	# the camera enters the head rather than letting body geometry fill the screen.
 	if is_instance_valid(avatar) and is_instance_valid(arm):
@@ -2515,6 +2546,7 @@ func _tick_party_qa_player(delta: float) -> void:
 		_update_hud()
 
 func _physics_process(delta: float) -> void:
+	if startup_busy: return
 	if player == null:
 		return
 	# Isolated mission preview: no other city controller owns the player.
