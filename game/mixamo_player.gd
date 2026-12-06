@@ -1,6 +1,9 @@
 extends Node3D
 # Opt-in Mixamo pilot. The existing player collider and gameplay remain authoritative.
 const MODEL_PATH := "res://characters/local/mycity_v5.glb"
+const NEW_MODEL_PATH := "res://characters/local/fiesta/Protagonista_MyCity_12_Animaciones.fbx"
+const REQUIRED := ["idle","walk","run","sprint","jump"]
+const OPTIONAL := ["sit","punch","boxing_1","boxing_2","kick_1","kick_2","kiss"]
 const WALK_SPEED := 1.65
 const RUN_SPEED := 3.6
 const SPRINT_SPEED := 5.8
@@ -15,10 +18,23 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	if not FileAccess.file_exists(model_path):
 		push_warning("MyCity V5: falta "+model_path+"; se conserva el personaje anterior.")
 		return false
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
+	var is_fbx := model_path.get_extension().to_lower()=="fbx"
+	var document: GLTFDocument
+	var state: GLTFState
+	if is_fbx:
+		# Godot 4.3+ supports native FBX runtime import, including embedded textures.
+		if not ClassDB.class_exists("FBXDocument") or not ClassDB.class_exists("FBXState"):
+			push_warning("MyCity: importador FBX no disponible.")
+			return false
+		document = ClassDB.instantiate("FBXDocument") as GLTFDocument
+		state = ClassDB.instantiate("FBXState") as GLTFState
+		state.handle_binary_image = 3
+	else:
+		document = GLTFDocument.new()
+		state = GLTFState.new()
+	if document==null or state==null: return false
 	if document.append_from_file(ProjectSettings.globalize_path(model_path),state)!=OK:
-		push_warning("MyCity V5: no se pudo leer GLB.")
+		push_warning("MyCity: no se pudo leer "+model_path)
 		return false
 	model = document.generate_scene(state,30) as Node3D
 	if model==null: return false
@@ -26,9 +42,12 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 		var candidate := item as AnimationPlayer
 		for clip in candidate.get_animation_list():
 			var key := String(clip).get_file().to_lower()
-			if key in ["idle","walk","run","sprint","jump"]:
+			if key in REQUIRED or key in OPTIONAL:
 				clips[key] = clip
-		if clips.size()==5:
+		var complete := true
+		for key in REQUIRED:
+			if not clips.has(key): complete = false
+		if complete:
 			animator = candidate
 			break
 		clips.clear()
@@ -39,18 +58,30 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 		return false
 	for key in clips:
 		var anim := animator.get_animation(clips[key])
-		anim.loop_mode = Animation.LOOP_NONE if key=="jump" else Animation.LOOP_LINEAR
-		if key=="jump":
-			# The collision body already applies gravity and jump height.
-			# Remove the baked positive vertical displacement, preserve crouch.
+		anim.loop_mode = Animation.LOOP_LINEAR if key in ["idle","walk","run","sprint","sit","boxing_1","boxing_2"] else Animation.LOOP_NONE
+		if key=="jump" or (is_fbx and key in ["run","sprint"]):
+			# Gameplay owns translation. Remove baked travel from the new Mixamo
+			# locomotion clips while retaining the local gait and crouch.
 			for track in range(anim.get_track_count()):
 				if anim.track_get_type(track)!=Animation.TYPE_POSITION_3D: continue
 				if not String(anim.track_get_path(track)).to_lower().contains("hips"): continue
-				if anim.track_get_key_count(track)<2: continue
+				var n := anim.track_get_key_count(track)
+				if n<2: continue
 				var start: Vector3 = anim.track_get_key_value(track,0)
-				for k in range(anim.track_get_key_count(track)):
+				var finish: Vector3 = anim.track_get_key_value(track,n-1)
+				var begin_time := anim.track_get_key_time(track,0)
+				var duration := maxf(.001,anim.track_get_key_time(track,n-1)-begin_time)
+				for k in range(n):
 					var value: Vector3 = anim.track_get_key_value(track,k)
-					value.y = minf(value.y,start.y+.035)
+					if is_fbx:
+						if key=="jump":
+							value.x = start.x
+							value.z = start.z
+						else:
+							var phase := clampf((anim.track_get_key_time(track,k)-begin_time)/duration,0.0,1.0)
+							value.x -= (finish.x-start.x)*phase
+							value.z -= (finish.z-start.z)*phase
+					if key=="jump": value.y = minf(value.y,start.y+.035)
 					anim.track_set_key_value(track,k,value)
 	for item in actor.find_children("*","MeshInstance3D",true,false):
 		var proxy := item as MeshInstance3D
@@ -58,8 +89,10 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 		proxy_visibility.append(proxy.visible)
 	actor.add_child(self)
 	add_child(model)
-	# Verified source bounds: Y 0..1.762 m; facing +Z, same as the proxy.
+	# Both source characters are measured in meters after import. The
+	# collision body's floor is at -.8 relative to the actor.
 	model.position.y = -.8
+	if is_fbx: _align_fbx_forward()
 	for item in model.find_children("*","MeshInstance3D",true,false):
 		var mesh := item as MeshInstance3D
 		if mesh.mesh!=null:
@@ -68,8 +101,28 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	animator.active = true
 	animator.play(clips["idle"])
 	current = "idle"
-	print("MyCity V5: Mixamo listo | ",animator.get_animation_list())
+	print("MyCity: protagonista listo | ",model_path," | ",animator.get_animation_list())
 	return true
+
+func _align_fbx_forward() -> void:
+	# Determine the forward direction from the bind-pose feet, so FBX
+	# coordinate conversion cannot make the avatar walk backwards.
+	for item in model.find_children("*","Skeleton3D",true,false):
+		var skeleton := item as Skeleton3D
+		var foot := -1
+		var toe := -1
+		for i in range(skeleton.get_bone_count()):
+			var bone_name := String(skeleton.get_bone_name(i)).to_lower().replace("_","")
+			if bone_name.ends_with("leftfoot"): foot = i
+			if bone_name.ends_with("lefttoebase"): toe = i
+		if foot<0 or toe<0: continue
+		var local_dir := skeleton.get_bone_global_rest(toe).origin-skeleton.get_bone_global_rest(foot).origin
+		var world_dir := skeleton.global_transform.basis*local_dir
+		var actor_dir := global_transform.basis.inverse()*world_dir
+		actor_dir.y = 0.0
+		if actor_dir.length_squared()>.000001:
+			model.rotation.y -= atan2(actor_dir.x,actor_dir.z)
+		return
 
 func tick(delta: float,speed: float,grounded: bool) -> void:
 	if not is_instance_valid(animator): return
