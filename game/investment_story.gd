@@ -95,7 +95,7 @@ func setup(parent_story) -> void:
 	state = story.state
 	legacy = game.business.first_story
 	old_first = game.first_person
-	game.first_person = true
+	game.first_person = false
 	game._apply_camera_mode()
 	story.layer.show()
 	story.fade.color.a = 0.0
@@ -419,7 +419,7 @@ func _door_return() -> void:
 	# Keep the player clear of the wall and use the authored guest entry path.
 	game.player.global_position = Vector3(-1.65,110.86,3.15)
 	game.player.velocity = Vector3.ZERO
-	game.first_person = true
+	game.first_person = false
 	game._apply_camera_mode()
 	if not is_instance_valid(actor):
 		actor = Person.new()
@@ -603,7 +603,7 @@ func _ride_tick(delta: float) -> void:
 	var at: Vector3 = game.yordi_mission._near_ground(game.player.global_position-Vector3.UP*.86,actor,4.0)
 	if at.is_finite(): _spawn_actor(at)
 	else: _spawn_actor(game.player.global_position-Vector3.UP*.86+Vector3(.9,0,0))
-	game.first_person = true
+	game.first_person = false
 	game._apply_camera_mode()
 	if ride_out:
 		_set_phase("shop","shop")
@@ -1235,7 +1235,7 @@ func _restore() -> void:
 			if not game.garage.inside: game.garage._enter()
 			game.player.global_position = Vector3(-1.65,110.86,3.15)
 			game.player.velocity = Vector3.ZERO
-			game.first_person = true
+			game.first_person = false
 			game._apply_camera_mode()
 			_face(ENTRY+Vector3.UP*.6)
 			_set_phase("return_door","return_door")
