@@ -2003,6 +2003,23 @@ func _hero_grip_arm(upper: int,fore: int,hand: int,middle: int,grip: Vector3,pal
 	_hero_aim_joint(fore,hand,wrist-_hero_joint(fore),weight)
 	if middle>=0: _hero_aim_joint(hand,middle,palm,weight)
 
+func _hero_align_grip(side: String,hand: int,palm_direction: Vector3,bar_direction: Vector3,weight: float) -> void:
+	if hand<0: return
+	var index: int = int(hero_finger_ids.get(side+"handindex1",-1))
+	var pinky: int = int(hero_finger_ids.get(side+"handpinky1",-1))
+	if index<0 or pinky<0: return
+	var axis := palm_direction.normalized()
+	var across := _hero_joint(pinky)-_hero_joint(index)
+	across = (across-axis*across.dot(axis)).normalized()
+	var target := (bar_direction-axis*bar_direction.dot(axis)).normalized()
+	if across.length_squared()<.001 or target.length_squared()<.001: return
+	if across.dot(target)<0.0: target = -target
+	var twist := atan2(axis.dot(across.cross(target)),across.dot(target))
+	var basis := (player.global_basis.inverse()*hero_skeleton.global_basis*hero_skeleton.get_bone_global_pose(hand).basis).orthonormalized()
+	var local_axis := (basis.inverse()*axis).normalized()
+	hero_skeleton.set_bone_pose_rotation(hand,(hero_skeleton.get_bone_pose_rotation(hand)*Quaternion(local_axis,twist*weight)).normalized())
+	hero_skeleton.force_update_all_bone_transforms()
+
 func _hero_close_fingers(side: String,palm_direction: Vector3,curl_direction: Vector3,weight: float) -> void:
 	# Curl individual phalanges around the grip without scaling bones.
 	var down := curl_direction.normalized()
@@ -2031,6 +2048,7 @@ func _hero_passport_arm(delta: float) -> void:
 	var close_right := false
 	var close_left := false
 	var right_curl := Vector3.FORWARD
+	var right_bar := Vector3.RIGHT
 	if progress.cart_attached:
 		right_grip = player.to_local(cart.to_global(Vector3(.29,CART_HANDLE_Y+.015,CART_HANDLE_Z+.005)))
 		left_grip = player.to_local(cart.to_global(Vector3(-.29,CART_HANDLE_Y+.015,CART_HANDLE_Z+.005)))
@@ -2056,6 +2074,7 @@ func _hero_passport_arm(delta: float) -> void:
 					break
 		if is_instance_valid(carried):
 			right_grip = player.to_local(carried.to_global(BAG_HANDLE))
+			right_bar = (player.global_basis.inverse()*carried.global_basis.x).normalized()
 			right_palm = Vector3.DOWN
 			right_curl = Vector3.FORWARD
 			right_active = true
@@ -2064,10 +2083,14 @@ func _hero_passport_arm(delta: float) -> void:
 	left_grip_weight = move_toward(left_grip_weight,1.0 if left_active else 0.0,delta*10.0)
 	if right_active:
 		_hero_grip_arm(hero_upper_arm,hero_forearm,hero_hand,hero_middle,right_grip,right_palm,1.0,passport_arm_weight)
-		if close_right: _hero_close_fingers("right",right_palm,right_curl,passport_arm_weight)
+		if close_right:
+			_hero_align_grip("right",hero_hand,right_palm,right_bar,passport_arm_weight)
+			_hero_close_fingers("right",right_palm,right_curl,passport_arm_weight)
 	if left_active:
 		_hero_grip_arm(hero_left_arm,hero_left_forearm,hero_left_hand,hero_left_middle,left_grip,left_palm,-1.0,left_grip_weight)
-		if close_left: _hero_close_fingers("left",left_palm,Vector3.DOWN,left_grip_weight)
+		if close_left:
+			_hero_align_grip("left",hero_left_hand,left_palm,Vector3.RIGHT,left_grip_weight)
+			_hero_close_fingers("left",left_palm,Vector3.DOWN,left_grip_weight)
 
 func _tick_airport_hero(delta: float,actual_distance: float) -> void:
 	if not is_instance_valid(hero_visual): return
