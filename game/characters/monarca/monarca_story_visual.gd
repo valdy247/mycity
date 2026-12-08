@@ -60,8 +60,8 @@ func set_dialogue_speaking(active: bool) -> void:
 	dialogue_hold = DIALOGUE_HOLD_SECONDS if active else 0.0
 	acting.set_speaking(active)
 
-func begin_dialogue_line(text: String,duration: float,index: int,active: bool) -> void:
-	acting.begin_line(text,duration,index,active)
+func begin_dialogue_line(text: String,duration: float,index: int,active: bool,recording: AudioStreamPlayer=null) -> void:
+	acting.begin_line(text,duration,index,active,recording)
 	set_dialogue_speaking(active)
 
 func end_dialogue() -> void:

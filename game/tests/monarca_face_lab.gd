@@ -12,6 +12,10 @@ var actor: Node3D
 var clock: float = 0.0
 var active: bool = false
 var report: Dictionary = {}
+var voice: AudioStreamPlayer
+var performance_mode: bool = false
+const SAMPLE_PATH := "res://audio/chapter1/investment_04.mp3"
+const SAMPLE_TEXT := "Oye, yo conozco una MIPYME donde podemos comprar mercancía y revenderla."
 
 func _initialize() -> void:
 	call_deferred("_setup")
@@ -87,13 +91,37 @@ func _setup() -> void:
 	label.add_theme_constant_override("shadow_offset_x",2)
 	label.add_theme_constant_override("shadow_offset_y",2)
 	hud.add_child(label)
+	performance_mode = OS.get_cmdline_user_args().has("--natural-speech")
+	if performance_mode:
+		voice = AudioStreamPlayer.new()
+		root.add_child(voice)
+		preload("res://dialogue_voice_meter.gd").attach(voice)
+		if FileAccess.file_exists(SAMPLE_PATH): voice.stream = AudioStreamMP3.load_from_file(SAMPLE_PATH)
+		elif ResourceLoader.exists(SAMPLE_PATH): voice.stream = load(SAMPLE_PATH) as AudioStream
+		_start_sample()
 	active = true
+
+func _start_sample() -> void:
+	clock = 0.0
+	if voice.stream!=null:
+		voice.play()
+	acting.begin_line(SAMPLE_TEXT,voice.stream.get_length() if voice.stream!=null else 4.8,3,true,voice)
 
 func _process(delta: float) -> bool:
 	if not active: return false
 	clock += delta
-	# Freeze the authored body pose so only the selected facial control moves.
 	acting.restore()
+	if performance_mode:
+		visual.animator.advance(delta)
+		var duration: float = voice.stream.get_length() if voice.stream!=null else 4.8
+		if clock>duration+1.6: _start_sample()
+		acting.set_speaking(clock<duration)
+		acting.tick(delta,true)
+		var status: String = "voz grabada" if voice.stream!=null else "aproximación sin grabación"
+		label.text = "MYCITY / "+asset_path.get_file()+" · ACTUACIÓN NATURAL\n"+status+"\n"+SAMPLE_TEXT+"\nESC: cerrar"
+		if Input.is_key_pressed(KEY_ESCAPE): quit()
+		return false
+	# Freeze the authored body pose so only the selected facial control moves.
 	var segment: int = posmod(floori(clock/2.6),CHANNELS.size())
 	var kind: String = CHANNELS[segment]
 	var t: float = fposmod(clock,2.6)

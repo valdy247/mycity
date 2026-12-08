@@ -1,4 +1,5 @@
 extends RefCounted
+const VoiceMeter = preload("res://dialogue_voice_meter.gd")
 # Bounded additive acting over the imported Idle pose. Every override is
 # restored before sampling the next animation frame; no accumulating rotations.
 const ALIASES := {
@@ -37,6 +38,13 @@ var has_mouth_shape: bool = false
 var has_jaw_shape: bool = false
 var smile_target: float = 0.0
 var question: bool = false
+var voice: AudioStreamPlayer
+var recorded_line: bool = false
+var audio_level: float = 0.0
+var mouth_units: Array[Vector3] = []
+var mouth_times: PackedFloat32Array = PackedFloat32Array()
+var mouth_duration: float = 0.0
+var playback_latency: float = 0.0
 var all_shape_names: Array[String] = []
 var all_bone_names: Array[String] = []
 
@@ -131,14 +139,19 @@ func preview_expression(kind: String,weight: float) -> void:
 	else:
 		_shape(kind,weight)
 
-func begin_line(text: String,duration: float,index: int,is_speaker: bool) -> void:
+func begin_line(text: String,duration: float,index: int,is_speaker: bool,recording: AudioStreamPlayer=null) -> void:
 	phrase_time = 0.0
 	phrase_duration = maxf(.25,duration)
 	phrase_index = index
+	voice = recording
+	recorded_line = is_instance_valid(voice) and voice.playing and voice.bus==VoiceMeter.BUS
+	playback_latency = AudioServer.get_output_latency() if recorded_line else 0.0
+	audio_level = 0.0
+	_build_mouth_units(text)
 	dialogue_active = true
 	speaking = is_speaker
 	var lower: String = text.to_lower()
-	smile_target = .30 if is_speaker and ("gracias" in lower or "tremenda" in lower or "claro" in lower) else 0.0
+	smile_target = .23 if is_speaker and ("gracias" in lower or "tremenda" in lower or "claro" in lower) else 0.0
 	question = is_speaker and "?" in text
 	vowels.clear()
 	for k in range(text.length()):
@@ -153,6 +166,9 @@ func set_speaking(value: bool) -> void:
 	speaking = value
 
 func stop_dialogue() -> void:
+	voice = null
+	recorded_line = false
+	audio_level = 0.0
 	speaking = false
 	dialogue_active = false
 	smile_target = 0.0
@@ -206,10 +222,82 @@ func _shape(kind: String,value: float) -> void:
 		saved_shapes.append({"mesh":mesh,"index":index,"value":base})
 		mesh.set_blend_shape_value(index,clampf(base+(1.0-base)*value,0.0,1.0))
 
+# Approximate Spanish articulation from the text, while the real recording
+# controls the opening amplitude and timing. Not a forced phoneme aligner.
+func _build_mouth_units(text: String) -> void:
+	mouth_units.clear()
+	mouth_times.clear()
+	mouth_duration = 0.0
+	for index in range(text.length()):
+		var ch: String = text.substr(index,1).to_lower()
+		var shape := Vector3(.25,.04,.06)
+		var duration: float = .65
+		match ch:
+			"a","á":
+				shape = Vector3(.78,.00,.05)
+				duration = 1.0
+			"e","é":
+				shape = Vector3(.42,.00,.58)
+				duration = 1.0
+			"i","í":
+				shape = Vector3(.22,.00,.70)
+				duration = 1.0
+			"o","ó":
+				shape = Vector3(.47,.70,.00)
+				duration = 1.0
+			"u","ú","ü":
+				shape = Vector3(.24,.88,.00)
+				duration = 1.0
+			"m","b","p":
+				shape = Vector3.ZERO
+				duration = .75
+			"f","v":
+				shape = Vector3(.12,.00,.12)
+				duration = .72
+			"s","z","c","t","d","n","l","r":
+				shape = Vector3(.17,.00,.22)
+				duration = .62
+			" ":
+				shape = Vector3(.08,0,0)
+				duration = .33
+			".",",","!","?",";",":","…":
+				shape = Vector3.ZERO
+				duration = 1.65
+			"¿","¡","h","'","-": continue
+		mouth_times.append(mouth_duration+duration*.5)
+		mouth_units.append(shape)
+		mouth_duration += duration
+	if mouth_units.is_empty():
+		mouth_units.append(Vector3.ZERO)
+		mouth_times.append(.5)
+		mouth_duration = 1.0
+
+func _articulation(progress: float) -> Vector3:
+	if mouth_units.is_empty(): return Vector3.ZERO
+	var at: float = clampf(progress,0.0,1.0)*mouth_duration
+	var high: int = mouth_times.bsearch(at)
+	if high<=0: return mouth_units[0]
+	if high>=mouth_units.size(): return mouth_units[-1]
+	var alpha: float = smoothstep(mouth_times[high-1],mouth_times[high],at)
+	return mouth_units[high-1].lerp(mouth_units[high],alpha)
+
+static func ease_value(value: float,target: float,delta: float,attack: float,release: float) -> float:
+	var duration: float = attack if target>value else release
+	return lerpf(value,target,1.0-exp(-maxf(0.0,delta)/maxf(.001,duration)))
+
 func tick(delta: float,allow_body: bool) -> void:
 	elapsed += delta
 	phrase_time += delta
 	var active: bool = speaking and phrase_time<phrase_duration
+	var progress: float = clampf(phrase_time/phrase_duration,0.0,1.0)
+	var signal_level: float = 1.0 if active else 0.0
+	if recorded_line:
+		active = active and is_instance_valid(voice) and voice.playing
+		signal_level = VoiceMeter.strength(voice) if active else 0.0
+		if active:
+			var time: float = maxf(0.0,voice.get_playback_position()+AudioServer.get_time_since_last_mix()-playback_latency)
+			progress = clampf(time/phrase_duration,0.0,1.0)
+	audio_level = ease_value(audio_level,signal_level,delta,.045,.080)
 	body_weight = move_toward(body_weight,1.0 if active and allow_body else 0.0,delta*3.0)
 	var finish_fade: float = 1.0-smoothstep(maxf(0.0,phrase_duration-.45),phrase_duration,phrase_time)
 	var weights: Vector3 = gesture_weights(phrase_time,phrase_index)*body_weight*finish_fade
@@ -225,22 +313,17 @@ func tick(delta: float,allow_body: bool) -> void:
 			nod += pulse(fposmod(phrase_time,4.7),1.15,.70)*.06
 		_offset("head",Vector3.RIGHT,nod)
 		_offset("head",Vector3.UP,.045*(weights.x-weights.y))
-	var opening: float = 0.0
-	var round_target: float = 0.0
-	var wide_target: float = 0.0
-	if active and not vowels.is_empty():
-		# Text-timed approximation, not phoneme-aligned audio lip sync.
-		var position: float = clampf(phrase_time/phrase_duration,0.0,.9999)*float(vowels.size())
-		var ch: String = vowels[mini(floori(position),vowels.size()-1)]
-		var envelope: float = sin(PI*fposmod(position,1.0))
-		if ch!=" ":
-			opening = envelope*(.82 if ch in ["a","á"] else .47)
-			round_target = envelope*.68 if ch in ["o","ó","u","ú","ü"] else 0.0
-			wide_target = envelope*.48 if ch in ["e","é","i","í"] else 0.0
-	mouth = move_toward(mouth,opening,delta*7.0)
-	rounded = move_toward(rounded,round_target,delta*6.0)
-	spread = move_toward(spread,wide_target,delta*6.0)
-	smile = move_toward(smile,smile_target if dialogue_active else 0.0,delta*.7)
+	var shape: Vector3 = _articulation(progress) if active else Vector3.ZERO
+	var gate: float = audio_level if active else 0.0
+	# Keep bilabial closures (m/b/p) and pauses even during loud syllables.
+	# The jaw never uses the exaggerated full-open diagnostic pose.
+	var opening: float = minf(.62,shape.x*gate)
+	var round_target: float = shape.y*gate*.75
+	var wide_target: float = shape.z*gate*.60
+	mouth = ease_value(mouth,opening,delta,.042,.068)
+	rounded = ease_value(rounded,round_target,delta,.060,.075)
+	spread = ease_value(spread,wide_target,delta,.060,.075)
+	smile = ease_value(smile,smile_target if dialogue_active else 0.0,delta,.30,.40)
 	if elapsed>=next_blink and blink_elapsed<0.0: blink_elapsed = 0.0
 	var blink: float = 0.0
 	if blink_elapsed>=0.0:
@@ -255,8 +338,9 @@ func tick(delta: float,allow_body: bool) -> void:
 	_shape("brow",weights.length()*(.22 if question else .11))
 	if has_jaw_shape:
 		_shape("jaw",mouth)
-		_shape("round",rounded)
-		_shape("wide",spread)
+		# Competing lip shapes must not pile up at full strength.
+		_shape("round",rounded*(1.0-spread*.65))
+		_shape("wide",spread*(1.0-rounded*.65))
 	else:
 		_shape("aa",mouth*(1.0-maxf(rounded,spread)))
 		_shape("ee",spread)

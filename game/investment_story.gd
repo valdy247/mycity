@@ -268,7 +268,7 @@ func _say(i: int) -> void:
 	if is_instance_valid(actor):
 		var performance: Node = actor.get_node_or_null("AlberticoHumanoid")
 		if is_instance_valid(performance) and performance.has_method("begin_dialogue_line"):
-			performance.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.35),i,String(item[0])=="Albertico")
+			performance.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.35),i,String(item[0])=="Albertico",story.voice)
 
 func _dialogue(start: int,last: int,next: String) -> void:
 	_set_phase("dialogue")

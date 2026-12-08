@@ -98,6 +98,7 @@ func setup(controller) -> void:
 	voice = AudioStreamPlayer.new()
 	add_child(voice)
 	voice.max_polyphony = 1
+	preload("res://dialogue_voice_meter.gd").attach(voice)
 	var voices := DisplayServer.tts_get_voices_for_language("es")
 	if not voices.is_empty(): fallback_voice = voices[0]
 	_make_engine()

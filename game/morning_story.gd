@@ -168,7 +168,7 @@ func _say(i: int) -> void:
 		# substitute an unrelated protagonist voice or charge for new takes.
 		print("MyCity: morning subtitle; recording not installed: ",path)
 	if is_instance_valid(visitor_visual) and visitor_visual.has_method("begin_dialogue_line"):
-		visitor_visual.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.38),i,String(item[0])=="Albertico")
+		visitor_visual.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.38),i,String(item[0])=="Albertico",story.voice)
 
 func _make_sound() -> void:
 	ambience = AudioStreamPlayer.new()
