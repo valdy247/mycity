@@ -150,7 +150,8 @@ func _say(i: int) -> void:
 		var shot := "wide" if i in [2,7,8] else ("visitor" if String(LINES[i][0])=="Albertico" else "hero")
 		visit_camera.cut(shot,game.player,actor,game.play_camera)
 	var item: Array = LINES[i]
-	story.subtitle.text = String(item[0])+": "+String(item[1])
+	var display_name := "Dairon (El Monarca)" if String(item[0])=="Albertico" else String(item[0])
+	story.subtitle.text = display_name+": "+String(item[1])
 	var path := "res://audio/chapter1/morning_%02d.mp3" % (i+1)
 	var stream: AudioStreamMP3
 	if FileAccess.file_exists(path): stream = AudioStreamMP3.load_from_file(path)

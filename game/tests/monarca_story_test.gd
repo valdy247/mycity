@@ -12,8 +12,16 @@ func _run() -> void:
 	actor.setup(810)
 	var visual := Visual.new()
 	visual.name = "AlberticoHumanoid"
+	if not FileAccess.file_exists(Visual.DIR+Visual.APPROVED_ASSET+".glb"):
+		push_error("Missing approved Fiesta V5 monarca.glb; do not use older prototype")
+		quit(1)
+		return
 	if not visual.install(actor):
 		push_error("El Monarca story integration failed")
+		quit(1)
+		return
+	if visual.asset_name!="monarca" or not visual.clips.has("talk"):
+		push_error("Wrong Monarca asset or missing native Talk animation")
 		quit(1)
 		return
 	actor.animate(.016,true,1.4)

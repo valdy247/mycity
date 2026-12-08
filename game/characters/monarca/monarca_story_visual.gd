@@ -1,4 +1,4 @@
-extends "res://characters/monarca/monarca_actor.gd"
+extends "res://party_mixamo.gd"
 # Native Monarca visual, attached to the existing story actor. Gameplay,
 # dialogue IDs, inventory and navigation remain owned by the original actor.
 var person: Node3D
@@ -10,32 +10,36 @@ var speaking := 0.0
 var clock := 0.0
 var prior := Vector3.INF
 var stopped_time := 0.0
+var initialized := false
+var walking := false
+var requested_speed := 1.0
+const APPROVED_ASSET := "monarca"
 
 func install(actor: Node3D) -> bool:
 	person = actor
-	var proxies := actor.find_children("*","MeshInstance3D",true,false)
-	var labels := actor.find_children("*","Label3D",true,false)
-	actor.add_child(self)
-	if not initialized: return false
+	# Use exactly the approved Fiesta V5 asset and its existing importer.
+	# Never substitute the older monarca_mobile prototype.
+	if not attach(actor,APPROVED_ASSET,false):
+		push_error("MyCity: falta o no se pudo importar el Monarca V5: "+DIR+APPROVED_ASSET+".glb")
+		return false
 	for node in model.find_children("*","Skeleton3D",true,false):
 		rig = node as Skeleton3D
 		break
-	if not is_instance_valid(rig):
-		hide()
-		return false
-	for i in range(rig.get_bone_count()):
-		joints[String(rig.get_bone_name(i)).to_lower()] = i
-	for item in proxies:
-		(item as MeshInstance3D).hide()
-	for item in labels:
-		var label := item as Label3D
-		if label.text=="23": label.hide()
+	if is_instance_valid(rig):
+		for index in range(rig.get_bone_count()):
+			var label := String(rig.get_bone_name(index)).to_lower().replace("_","").replace(".","").replace(":","")
+			joints[label] = index
 	person.call("set_motion_proxy_suppressed",true)
 	person.scale = Vector3.ONE
-	animation_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	initialized = true
 	process_priority = 100
-	print("MyCity Albertico: El Monarca nativo listo.")
+	print("MyCity Dairon: Monarca V5 | ",DIR+APPROVED_ASSET+".glb | ",animator.get_animation_list())
 	return true
+
+func set_walking(value: bool,speed_scale: float=1.0) -> void:
+	walking = value
+	requested_speed = speed_scale
+	if initialized and not value and current=="walk": play_motion("idle",1.0)
 
 func set_airport_face(yaw: float,pitch: float,strength: float) -> void:
 	face_yaw = yaw
@@ -43,17 +47,21 @@ func set_airport_face(yaw: float,pitch: float,strength: float) -> void:
 	speaking = strength
 
 func _bone(key: String) -> int:
-	return int(joints.get(key.to_lower(),-1))
+	var target := key.to_lower()
+	if joints.has(target): return int(joints[target])
+	for label in joints:
+		if String(label).ends_with(target): return int(joints[label])
+	return -1
 
 func _joint(index: int) -> Vector3:
 	return rig.to_global(rig.get_bone_global_pose(index).origin)
 
 func _aim(index: int,child: int,direction: Vector3,weight: float=1.0) -> void:
 	if index<0 or child<0 or direction.length_squared()<.000001: return
-	var current := _joint(child)-_joint(index)
-	if current.length_squared()<.000001: return
+	var current_dir := _joint(child)-_joint(index)
+	if current_dir.length_squared()<.000001: return
 	var inverse := (rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized().inverse()
-	var from := (inverse*current.normalized()).normalized()
+	var from := (inverse*current_dir.normalized()).normalized()
 	var target := (inverse*direction.normalized()).normalized()
 	var correction := Quaternion.IDENTITY.slerp(Quaternion(from,target),weight)
 	rig.set_bone_pose_rotation(index,(rig.get_bone_pose_rotation(index)*correction).normalized())
@@ -91,24 +99,32 @@ func _grip_pair(first: Vector3,second: Vector3,weight: float=1.0) -> void:
 	_reach("Left",second,weight)
 
 func _process(delta: float) -> void:
-	if not initialized or not is_instance_valid(person) or not is_instance_valid(rig) or not is_visible_in_tree(): return
+	if not initialized or not is_instance_valid(person) or not is_visible_in_tree(): return
 	clock += delta
 	var at := person.global_position
-	var seated := bool(person.get_meta("mycity_seated",false))
+	var in_seat := bool(person.get_meta("mycity_seated",false))
 	if prior.is_finite():
 		var distance := Vector2(at.x-prior.x,at.z-prior.z).length()
 		stopped_time = stopped_time+delta if distance<.0008 else 0.0
-		if walking and (seated or stopped_time>.10 or distance>1.0): set_walking(false)
+		if walking and (in_seat or stopped_time>.10 or distance>1.0): set_walking(false)
 	prior = at
-	animation_player.advance(delta)
+	var bags_active := float(person.get_meta("mycity_luggage_reach",0.0))>.01
+	var holding := bags_active or is_instance_valid(person.get("carried")) or person.has_meta("mycity_grip_prop") or person.has_meta("mycity_money_prop")
+	# The approved asset has real Talk and Sitting clips, unlike the old pilot.
+	if in_seat: play_motion("sitting",1.0)
+	elif walking: play_motion("walk",requested_speed)
+	elif speaking>.05 and not holding: play_motion("talk",1.0)
+	else: play_motion("idle",1.0)
+	animator.advance(delta)
+	if not is_instance_valid(rig): return
 	rig.force_update_all_bone_transforms()
 	var forward := person.global_basis.z.normalized()
 	var bend := float(person.get_meta("mycity_luggage_bend",0.0))
-	model.position.y = -.36 if seated else -.26*bend
-	if seated or bend>.01:
+	model.position.y = -.26*bend if not in_seat else 0.0
+	if not in_seat and bend>.01:
 		for side: String in ["Left","Right"]:
-			_aim(_bone(side+"UpLeg"),_bone(side+"Leg"),forward if seated else (forward*.65+Vector3.DOWN).normalized(),1.0 if seated else bend)
-			_aim(_bone(side+"Leg"),_bone(side+"Foot"),Vector3.DOWN if seated else (Vector3.DOWN-forward*.5).normalized(),1.0 if seated else bend)
+			_aim(_bone(side+"UpLeg"),_bone(side+"Leg"),(forward*.65+Vector3.DOWN).normalized(),bend)
+			_aim(_bone(side+"Leg"),_bone(side+"Foot"),(Vector3.DOWN-forward*.5).normalized(),bend)
 	var bags: Array = person.get_meta("mycity_luggage_grips",[])
 	var weight := float(person.get_meta("mycity_luggage_reach",0.0))
 	if bags.size()>=2 and is_instance_valid(bags[0]) and is_instance_valid(bags[1]) and weight>.01:
@@ -129,14 +145,10 @@ func _process(delta: float) -> void:
 				_grip_pair(carried.to_global(Vector3(-.25,0,-.07)),carried.to_global(Vector3(.25,0,-.07)))
 			elif is_instance_valid(money):
 				_reach("Right",money.global_position+Vector3.DOWN*.035)
-			elif seated:
-				_grip_pair(person.to_global(Vector3(-.18,.92,.30)),person.to_global(Vector3(.18,.92,.30)))
-			elif not walking and speaking>.05:
-				_reach("Right",person.to_global(Vector3(-.24,1.10+sin(clock*5.0)*.055,.22)),clampf(speaking*.8,0.0,.65))
-	# The native asset has no facial morph targets. Use modest head motion,
-	# not a fabricated mouth animation. All body clips remain native.
+
+	# Preserve the authored Talk clip. Only add a subtle head gesture while idle.
 	var head := _bone("Head")
-	if head>=0 and not walking:
+	if head>=0 and current=="idle" and not in_seat:
 		var rotation := rig.get_bone_pose_rotation(head)
 		rig.set_bone_pose_rotation(head,(rotation*Quaternion(Vector3.UP,face_yaw)*Quaternion(Vector3.RIGHT,face_pitch)).normalized())
 	# Speech setters are refreshed by the dialogue controller only.

@@ -224,7 +224,8 @@ func _say(i: int) -> void:
 		var shot := "wide" if i==1 else ("hero" if String(LINES[i][0])=="Tú" else "visitor")
 		visit_camera.cut(shot,game.player,actor,game.play_camera)
 	var item: Array = LINES[i]
-	story.subtitle.text = String(item[0])+": "+String(item[1])
+	var display_name := "Dairon (El Monarca)" if String(item[0])=="Albertico" else String(item[0])
+	story.subtitle.text = display_name+": "+String(item[1])
 	story.voice.stop()
 	speech_left = float(item[2])+.35
 	var path := "res://audio/chapter1/investment_%02d.mp3" % (i+1)
