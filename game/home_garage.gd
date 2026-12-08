@@ -4664,7 +4664,9 @@ func _init_traffic() -> void:
 			if _spawn_ambient_two_wheeler(String(kind),route,int(counts[kind])+traffic.size()):
 				counts[kind] += 1
 				print("MyCity tráfico: ",kind," ",counts[kind],"/",desired[kind])
-				break
+				# Only one two-wheeler and rider import per refresh.
+				traffic_ready = false
+				return
 	traffic_ready = true
 	for kind in desired:
 		if int(counts[kind])<int(desired[kind]): traffic_ready = false

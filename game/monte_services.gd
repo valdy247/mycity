@@ -72,6 +72,22 @@ var main_links: Dictionary = {}
 var neighborhood_links: Dictionary = {}
 var neighborhood_candidates: Array = []
 var initialized := false
+var startup_phase := 0
+var startup_frame := -1
+var startup_started := 0
+var startup_home_candidates: Array = []
+var startup_home_cursor := 0
+var startup_route: Array = []
+var startup_car_route: Array = []
+var startup_edge_cursor := 0
+var startup_corner_ids: Array = []
+var startup_corner_cursor := 0
+var planner_shared := false
+var startup_plan: Dictionary = {}
+var secondary_plan: Dictionary = {}
+var traffic_detail_report_at := 0
+var traffic_work_frame := -1
+const STARTUP_BUDGET_USEC := 2000
 var player: CharacterBody3D
 var camera: Camera3D
 var player_bag: Node3D
@@ -917,7 +933,13 @@ func _queue_traffic(route: Array,count: int,kind: String,outer: bool = false) ->
 		traffic_serial += 1
 
 func _prepare_secondary_routes() -> void:
-	var ids := planner.plan("CERRO",anchor)
+	if secondary_plan.is_empty():
+		secondary_plan = planner.begin_plan("CERRO",anchor)
+		return
+	if not planner.plan_step(secondary_plan): return
+	var ids: Array = secondary_plan.best
+	secondary_plan.clear()
+	traffic_phase = 1
 	if ids.size()>=6:
 		var length := 0.0
 		var fresh := 0.0
@@ -970,9 +992,9 @@ func _neighborhood_loop(first: String,last: String) -> Array[String]:
 	return ids
 
 func _next_neighborhood() -> bool:
-	# At most six graph searches per update. Require a genuine closed
+	# At most one graph search per scheduled update. Require a genuine closed
 	# route with several narrow links, no immediate U-turn at a dead end.
-	for attempt in range(6):
+	for attempt in range(1):
 		if neighborhood_candidates.is_empty(): return true
 		var candidate: Dictionary = neighborhood_candidates.pop_front()
 		var ids := _neighborhood_loop(String(candidate.a),String(candidate.b))
@@ -1002,7 +1024,7 @@ func _next_neighborhood() -> bool:
 
 # Build short, real directed street loops near the rented home's curb.
 # Keep the existing long avenue routes; no imaginary roads or vehicle jumps.
-func _prepare_home_traffic() -> void:
+func _prepare_home_traffic_candidates() -> void:
 	if not prioritize_home_traffic or not home_traffic_routes.is_empty(): return
 	var candidates: Array = []
 	var seen: Dictionary = {}
@@ -1019,9 +1041,14 @@ func _prepare_home_traffic() -> void:
 		seen[key] = true
 		candidates.append({"a":first,"b":last,"distance":nearest.distance_to(anchor)})
 	candidates.sort_custom(func(a,b): return float(a.distance)<float(b.distance))
-	for candidate in candidates.slice(0,28):
+	startup_home_candidates = candidates.slice(0,28)
+
+func _prepare_home_traffic_step() -> bool:
+	if startup_home_cursor<startup_home_candidates.size() and home_traffic_routes.size()<2:
+		var candidate: Dictionary = startup_home_candidates[startup_home_cursor]
+		startup_home_cursor += 1
 		var ids := _neighborhood_loop(String(candidate.a),String(candidate.b))
-		if ids.size()<4: continue
+		if ids.size()<4: return false
 		var length := 0.0
 		var close_length := 0.0
 		var overlap := 0.0
@@ -1035,16 +1062,18 @@ func _prepare_home_traffic() -> void:
 			if ((a+b)*.5).distance_to(anchor)<150.0: close_length += span
 			if home_route_link_keys.has(key): overlap += span
 			links.append(key)
-		if length<95.0 or length>720.0 or close_length<length*.4 or overlap>length*.45: continue
+		if length<95.0 or length>720.0 or close_length<length*.4 or overlap>length*.45: return false
 		var route := _traffic_route(ids,false)
-		if route.size()<5: continue
+		if route.size()<5: return false
 		home_traffic_routes.append(route)
 		for key in links: home_route_link_keys[key] = true
-		if home_traffic_routes.size()>=2: break
-	if not home_traffic_routes.is_empty():
+		return false
+	if prioritize_home_traffic and not home_traffic_routes.is_empty():
 		print("MyCity tráfico local: ",home_traffic_routes.size()," circuitos cerca de la casa.")
-	else:
+	elif prioritize_home_traffic:
 		print("MyCity tráfico local: sin circuito corto; se mantienen las rutas generales.")
+	startup_home_candidates.clear()
+	return true
 
 func _maintain_home_traffic(delta: float) -> void:
 	if not prioritize_home_traffic or home_traffic_routes.is_empty(): return
@@ -1069,23 +1098,31 @@ func _maintain_home_traffic(delta: float) -> void:
 func _traffic_tick(delta: float) -> void:
 	traffic_clock += delta
 	if traffic_clock<.65: return
+	var frame := Engine.get_process_frames()
+	if traffic_work_frame==frame: return
+	traffic_work_frame = frame
 	traffic_clock = 0.0
-	if traffic_phase==0:
-		_prepare_secondary_routes()
-		traffic_phase = 1
-	elif traffic_phase<6:
-		if _next_neighborhood(): traffic_phase = 6
 	_maintain_home_traffic(.65)
-	if traffic_jobs.is_empty(): return
+	# Do not combine route searches and GLB construction in one frame.
+	if traffic_jobs.is_empty():
+		if traffic_phase==0:
+			_prepare_secondary_routes()
+		elif traffic_phase<6:
+			if _next_neighborhood(): traffic_phase = 6
+		return
 	var total := 0
 	for car in vehicles:
 		if not bool(car.truck) and is_instance_valid(car.body): total += 1
 	if total>=civilian_limit:
-		traffic_jobs.clear()
-		return
+		# Do not discard the municipal truck when civilian slots fill.
+		traffic_jobs = traffic_jobs.filter(func(job): return bool(job.get("truck",false)))
+		if traffic_jobs.is_empty(): return
 	var job: Dictionary = traffic_jobs.pop_front()
 	var before := vehicles.size()
-	_make_vehicle(job.route,false,int(job.serial),int(job.slots),int(job.slot),String(job.kind),bool(job.outer))
+	var began := Time.get_ticks_usec()
+	_make_vehicle(job.route,bool(job.get("truck",false)),int(job.serial),int(job.slots),int(job.slot),String(job.kind),bool(job.outer))
+	var elapsed := Time.get_ticks_usec()-began
+	if elapsed>8000: print("MyCity TRAFFIC SPAWN: ",job.kind," ms=",elapsed/1000.0)
 	if vehicles.size()==before and int(job.attempts)<3:
 		job.attempts = int(job.attempts)+1
 		job.slot = int(job.slot)+1
@@ -1195,68 +1232,107 @@ func _make_vehicle(route: Array,truck: bool,index: int,slots: int = 8,slot: int 
 			crew.append({"node":person,"state":"idle","pause":0.0})
 	vehicles.append({"body":body,"route":route,"index":start if truck else (start+1)%route.size(),"speed":0.0,"truck":truck,"crew":crew,"site":{},"blocked":0.0,"cooldown":0.0,"detour":[],"detour_index":0,"resume":0,"traffic_kind":kind})
 
+# Prepare at most one expensive startup job per rendered frame. Keep
+# simulation and construction separate; interior suspension pauses this too.
 func _initialize() -> void:
-	planner.setup(world.geography)
-	var ids := planner.plan("MONTE",anchor)
-	main_circuit_ids = ids.duplicate()
-	_prepare_home_traffic()
-	if ids.size()<5:
-		# A missing long avenue circuit must not disable all city traffic.
-		if not home_traffic_routes.is_empty():
-			civilian_route = home_traffic_routes[0]
-			for local_route in home_traffic_routes:
-				_queue_traffic(local_route,3,"home")
-		else:
-			_prepare_secondary_routes()
-			traffic_phase = 1
-		return
-	var route: Array = []
-	var car_route: Array = []
-	for i in range(ids.size()-1):
-		var edge: Dictionary = planner.edges.get(ids[i]+":"+ids[i+1],{})
-		if edge.is_empty(): continue
-		var a: Vector3 = world.geography.points[ids[i]]
-		var b: Vector3 = world.geography.points[ids[i+1]]
-		var d := (b-a).normalized()
-		var right := Vector3(-d.z,0,d.x)
-		var width := float(edge.width)
-		var lane := right*world.geography.lane_distance(edge,2.3,int(edge.get("lanes_per_direction",1))==2)
-		var passing_lane := right*world.geography.lane_distance(edge,1.83)
-		var length := a.distance_to(b)
-		if length>8.0:
-			route.append({"p":a+d*3.0+lane})
-			car_route.append({"p":a+d*3.0+passing_lane})
-		# Serve the connected circuit, including its adjoining streets.
-		# Try several positions per block before rejecting that block.
-		if sites.size()<MAX_GARBAGE_SITES and width>=6.0 and length>23.0:
-			for fraction in [.70,.55,.85,.42]:
-				var at := a+d*clampf(length*float(fraction),14.0,length-2.5)
-				var site := _new_site(at,d,width,edge)
-				if site.is_empty(): continue
-				var park: Vector3 = site.parking
-				route.append({"p":park,"stop":site})
-				break
-		route.append({"p":b+lane})
-		car_route.append({"p":b+passing_lane})
-	if route.size()<5: return
-	collection_route = route
-	if not sites.is_empty(): _make_vehicle(collection_route,true,0)
-	car_route = _civilian_route(car_route)
-	civilian_route = car_route
-	# Keep the existing rescue circuit. Spread the initial eight cars,
-	# then add the other traffic in batches while the city is running.
-	for i in range(ids.size()-1):
-		main_links[String(ids[i])+":"+String(ids[i+1])] = true
-	for i in range(8):
-		_make_vehicle(car_route,false,i,8)
-	traffic_serial = 8
-	# Place local jobs ahead of the extra long-route traffic, preserving the cap.
+	var frame := Engine.get_process_frames()
+	if frame==startup_frame: return
+	startup_frame = frame
+	var began := Time.get_ticks_usec()
+	var stage := startup_phase
+	match startup_phase:
+		0:
+			if startup_plan.is_empty():
+				startup_started = began
+				if not planner_shared: planner.setup(world.geography)
+				startup_plan = planner.begin_plan("MONTE",anchor)
+			elif planner.plan_step(startup_plan):
+				main_circuit_ids.assign(startup_plan.best)
+				startup_plan.clear()
+				startup_phase = 1
+		1:
+			_prepare_home_traffic_candidates()
+			startup_phase = 2
+		2:
+			if _prepare_home_traffic_step(): startup_phase = 3
+		3:
+			if startup_edge_cursor<main_circuit_ids.size()-1:
+				# One block includes at most one new collection site.
+				_prepare_initial_edge(startup_edge_cursor)
+				startup_edge_cursor += 1
+			else:
+				startup_phase = 4
+		4:
+			_queue_initial_traffic()
+			startup_corner_ids = world.geography.junctions.keys()
+			startup_phase = 5
+		5:
+			while startup_corner_cursor<startup_corner_ids.size():
+				var id: String = String(startup_corner_ids[startup_corner_cursor])
+				startup_corner_cursor += 1
+				var arms: Dictionary = {}
+				for item in world.geography.junctions[id]:
+					if not bool(item.driveable): continue
+					var other := String(item.b_id) if String(item.a_id)==id else String(item.a_id)
+					arms[other] = true
+				if arms.size()>=3: corner_jobs.append(id)
+				if Time.get_ticks_usec()-began>=STARTUP_BUDGET_USEC: break
+			if startup_corner_cursor>=startup_corner_ids.size():
+				startup_corner_ids.clear()
+				initialized = true
+				print("MyCity tráfico: inicialización escalonada completa | ms=", (Time.get_ticks_usec()-startup_started)/1000.0," | cola=",traffic_jobs.size())
+	var elapsed := Time.get_ticks_usec()-began
+	if elapsed>8000: print("MyCity TRAFFIC INIT: etapa=",stage," ms=",elapsed/1000.0)
+
+func _prepare_initial_edge(i: int) -> void:
+	var edge: Dictionary = planner.edges.get(main_circuit_ids[i]+":"+main_circuit_ids[i+1],{})
+	if edge.is_empty(): return
+	var a: Vector3 = world.geography.points[main_circuit_ids[i]]
+	var b: Vector3 = world.geography.points[main_circuit_ids[i+1]]
+	var d := (b-a).normalized()
+	var right := Vector3(-d.z,0,d.x)
+	var width := float(edge.width)
+	var lane := right*world.geography.lane_distance(edge,2.3,int(edge.get("lanes_per_direction",1))==2)
+	var passing_lane := right*world.geography.lane_distance(edge,1.83)
+	var length := a.distance_to(b)
+	if length>8.0:
+		startup_route.append({"p":a+d*3.0+lane})
+		startup_car_route.append({"p":a+d*3.0+passing_lane})
+	# Serve the connected circuit, including its adjoining streets.
+	# Try several positions per block before rejecting that block.
+	if sites.size()<MAX_GARBAGE_SITES and width>=6.0 and length>23.0:
+		for fraction in [.70,.55,.85,.42]:
+			var at := a+d*clampf(length*float(fraction),14.0,length-2.5)
+			var site := _new_site(at,d,width,edge)
+			if site.is_empty(): continue
+			var park: Vector3 = site.parking
+			startup_route.append({"p":park,"stop":site})
+			break
+	startup_route.append({"p":b+lane})
+	startup_car_route.append({"p":b+passing_lane})
+
+func _queue_initial_traffic() -> void:
+	if startup_route.size()>=5:
+		collection_route = startup_route
+		civilian_route = _civilian_route(startup_car_route)
+		for i in range(main_circuit_ids.size()-1):
+			main_links[main_circuit_ids[i]+":"+main_circuit_ids[i+1]] = true
+	elif not home_traffic_routes.is_empty():
+		civilian_route = home_traffic_routes[0]
+	# Bring the neighborhood to life first. All original vehicle quotas
+	# remain; spawn one vehicle per scheduled tick instead of nine at once.
 	for local_route in home_traffic_routes:
 		_queue_traffic(local_route,3,"home")
-	var outer := _traffic_route(ids,true)
-	_queue_traffic(outer,4,"avenue",true)
-	print("Comunales: ",sites.size()," puntos de basura; ",vehicles.size()," vehículos iniciales.")
-	if sites.is_empty(): print("Comunales: no se encontró un punto de recogida seguro en el circuito.")
+	if not collection_route.is_empty():
+		if not sites.is_empty():
+			traffic_jobs.push_front({"route":collection_route,"kind":"collection","truck":true,"outer":false,"slot":0,"slots":1,"attempts":0,"serial":0})
+		for i in range(8):
+			traffic_jobs.append({"route":civilian_route,"kind":"avenue","outer":false,"slot":i,"slots":8,"attempts":0,"serial":traffic_serial})
+			traffic_serial += 1
+		_queue_traffic(_traffic_route(main_circuit_ids,true),4,"avenue",true)
+	print("Comunales: ",sites.size()," puntos de basura; vehículos en cola=",traffic_jobs.size())
+	startup_route = []
+	startup_car_route = []
 
 func _begin_collection(vehicle: Dictionary,site: Dictionary) -> void:
 	vehicle.site = site
@@ -1595,11 +1671,9 @@ func tick(delta: float) -> void:
 			_register_story_van()
 	notice_time = maxf(0.0,notice_time-delta)
 	if not initialized:
-		initialized = true
 		_initialize()
-		_prepare_corner_jobs()
-	else:
-		_traffic_tick(delta)
+		return
+	_traffic_tick(delta)
 	if corner_cursor<corner_jobs.size() or not corner_pending.is_empty(): _tick_corner_bins(delta)
 	# If all berths were occupied at startup, retry without duplicating trucks.
 	truck_retry += delta
@@ -1610,13 +1684,21 @@ func tick(delta: float) -> void:
 			if bool(vehicle.truck) and is_instance_valid(vehicle.body):
 				has_truck = true
 				break
-		if not has_truck: _make_vehicle(collection_route,true,0)
+		if not has_truck:
+			for job in traffic_jobs:
+				if bool(job.get("truck",false)): has_truck = true
+			if not has_truck: traffic_jobs.push_front({"route":collection_route,"kind":"collection","truck":true,"outer":false,"slot":0,"slots":1,"attempts":0,"serial":0})
 	for vehicle in vehicles:
 		if bool(vehicle.get("incident_hold",false)): continue
 		var body: CharacterBody3D = vehicle.body
 		if not is_instance_valid(body): continue
 		var before := body.global_position
+		var began := Time.get_ticks_usec()
 		_drive(vehicle,delta)
+		var drive_usec := Time.get_ticks_usec()-began
+		if drive_usec>16000 and Time.get_ticks_msec()>=traffic_detail_report_at:
+			traffic_detail_report_at = Time.get_ticks_msec()+2000
+			print("MyCity TRAFFIC DRIVE: ",body.name," ms=",drive_usec/1000.0," | tipo=",vehicle.get("traffic_kind",""))
 		if body.has_meta("lada_wheels"):
 			var distance := (body.global_position-before).dot(body.global_basis.z)
 			for wheel in body.get_meta("lada_wheels"):

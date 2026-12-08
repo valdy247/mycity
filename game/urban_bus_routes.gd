@@ -60,7 +60,7 @@ func _loop(a: String,b: String) -> Array[String]:
 	outbound.append_array(inbound.slice(1))
 	return outbound
 
-func plan(name_value: String,anchor: Vector3) -> Array[String]:
+func begin_plan(name_value: String,anchor: Vector3) -> Dictionary:
 	var pool: Dictionary = {}
 	for edge in edges.values():
 		if not _corridor(edge,name_value): continue
@@ -76,35 +76,61 @@ func plan(name_value: String,anchor: Vector3) -> Array[String]:
 				if p.distance_to(anchor)<650.0: pool[id] = true
 	var nodes := pool.keys()
 	nodes.sort_custom(func(a,b): return anchor.distance_squared_to(data.points[a])<anchor.distance_squared_to(data.points[b]))
-	var best: Array[String] = []
-	var score := -INF
-	for i in range(mini(nodes.size(),5)):
-		var a := String(nodes[i])
-		var start: Vector3 = data.points[a]
+	return {"name":name_value,"anchor":anchor,"nodes":nodes,"i":0,"j":0,"destinations":[],"best":[],"score":-INF,"done":false}
+
+# One directed loop search per step. _loop restores the graph synchronously,
+# so buses and other users of the shared graph never observe removed edges.
+func plan_step(job: Dictionary) -> bool:
+	if bool(job.done): return true
+	var nodes: Array = job.nodes
+	var anchor: Vector3 = job.anchor
+	var name_value: String = job.name
+	var i: int = int(job.i)
+	if i>=mini(nodes.size(),5):
+		job.done = true
+		return true
+	var a := String(nodes[i])
+	var start: Vector3 = data.points[a]
+	if int(job.j)==0:
 		var destinations: Array = []
 		for id in nodes:
-			var p: Vector3 = data.points[id]
-			var dist := start.distance_to(p)
+			var point: Vector3 = data.points[id]
+			var dist := start.distance_to(point)
 			if dist>=220.0 and dist<=850.0:
 				destinations.append({"id":id,"score":absf(dist-480.0)})
 		destinations.sort_custom(func(a,b): return float(a.score)<float(b.score))
-		for j in range(mini(destinations.size(),5)):
-			var b := String(destinations[j].id)
-			var route := _loop(a,b)
-			if route.size()<6: continue
+		job.destinations = destinations
+	var candidates: Array = job.destinations
+	var j: int = int(job.j)
+	if j<mini(candidates.size(),5):
+		var b := String(candidates[j].id)
+		var route := _loop(a,b)
+		if route.size()>=6:
 			var total := 0.0
 			var major := 0.0
 			for k in range(route.size()-1):
 				var edge: Dictionary = edges[route[k]+":"+route[k+1]]
-				var p: Vector3 = data.points[route[k]]
-				var q: Vector3 = data.points[route[k+1]]
-				var length := p.distance_to(q)
+				var point: Vector3 = data.points[route[k]]
+				var next: Vector3 = data.points[route[k+1]]
+				var length := point.distance_to(next)
 				total += length
 				if _corridor(edge,name_value): major += length
-			if total<380.0 or total>2200.0: continue
-			var value := major*1.4-total*.22-start.distance_to(anchor)*.6
-			if value>score:
-				score = value
-				best = route
-		if not best.is_empty() and score>170.0: break
-	return best
+			if total>=380.0 and total<=2200.0:
+				var value := major*1.4-total*.22-start.distance_to(anchor)*.6
+				if value>float(job.score):
+					job.score = value
+					job.best = route
+		job.j = j+1
+		return false
+	job.i = i+1
+	job.j = 0
+	job.destinations = []
+	job.done = (not job.best.is_empty() and float(job.score)>170.0) or int(job.i)>=mini(nodes.size(),5)
+	return bool(job.done)
+
+func plan(name_value: String,anchor: Vector3) -> Array[String]:
+	var job := begin_plan(name_value,anchor)
+	while not plan_step(job): pass
+	var result: Array[String] = []
+	result.assign(job.best)
+	return result
