@@ -2111,6 +2111,7 @@ func _reset_player() -> void:
 	_face_cuba_home()
 
 const NORMAL_WALK_SPEED := 4.5
+const HOME_WALK_SPEED := 1.45
 
 func normal_walk_speed() -> float:
 	var speed := NORMAL_WALK_SPEED
@@ -2595,6 +2596,8 @@ func _physics_process(delta: float) -> void:
 			elif arrival_story.phase=="unload": _animate_avatar(delta,actual_speed)
 			avatar.visible = not first_person and arm.get_hit_length()>.52
 		arrival_story.update_grip_animation(delta)
+		if arrival_story.phase=="morning" and is_instance_valid(arrival_story.morning):
+			arrival_story.morning.update_hygiene_animation(delta)
 		_record_city_cost("arrival_story",started)
 		return
 	if _hold_story_input(): return
@@ -2917,7 +2920,8 @@ func _physics_process(delta: float) -> void:
 		_drive(delta, movement)
 	else:
 		var direction := Vector3(movement.x, 0, movement.y).normalized().rotated(Vector3.UP, yaw)
-		var speed: float = 8.0 if control_pressed(KEY_SHIFT) else normal_walk_speed()
+		var home_walking := is_instance_valid(garage) and garage.inside and not garage.riding
+		var speed: float = 8.0 if control_pressed(KEY_SHIFT) and not home_walking else normal_walk_speed()
 		if is_instance_valid(mixamo_visual):
 			if control_pressed(KEY_SHIFT):
 				speed = MixamoVisual.SPRINT_SPEED if control_pressed(KEY_CTRL) else MixamoVisual.RUN_SPEED
@@ -2928,7 +2932,7 @@ func _physics_process(delta: float) -> void:
 			var life_state: Dictionary = business.life.state
 			var tired := float(life_state.get("fatigue",0.0))
 			var fullness := float(life_state.get("fullness",100.0))
-			var sprinting := control_pressed(KEY_SHIFT)
+			var sprinting := control_pressed(KEY_SHIFT) and not home_walking
 			if sprinting:
 				speed *= lerpf(1.0,.78,smoothstep(70.0,100.0,tired))
 				speed *= lerpf(.75,1.0,smoothstep(0.0,25.0,fullness))
@@ -2946,6 +2950,7 @@ func _physics_process(delta: float) -> void:
 		if business!=null and business.first_story!=null and business.first_story.carrying_table(): speed = 2.1
 		if city_world != null and city_world.family_home != null and city_world.family_home.pool_inside:
 			speed = 2.0
+		if home_walking: speed = minf(speed,HOME_WALK_SPEED)
 		if is_instance_valid(mixamo_visual):
 			var horizontal := Vector2(player.velocity.x,player.velocity.z)
 			var desired := Vector2(direction.x,direction.z)*speed

@@ -4,6 +4,8 @@ extends RefCounted
 var rig: Skeleton3D
 var hand := -1
 var forearm := -1
+var upper_arm := -1
+var head_bone := -1
 var finger := -1
 var digits: Dictionary = {}
 var original_rotations: Dictionary = {}
@@ -18,6 +20,8 @@ func _find_hand(avatar: Node3D) -> void:
 	rig = null
 	hand = -1
 	forearm = -1
+	upper_arm = -1
+	head_bone = -1
 	finger = -1
 	digits.clear()
 	original_rotations.clear()
@@ -38,6 +42,8 @@ func _find_hand(avatar: Node3D) -> void:
 		finger = knuckle
 		for i in range(rig.get_bone_count()):
 			var label := String(rig.get_bone_name(i))
+			if _matches(label,["rightarm","rightupperarm","rupperarm","upperarmr"]): upper_arm = i
+			if _matches(label,["head"]): head_bone = i
 			for digit: String in ["index","middle","ring","pinky","thumb"]:
 				for segment in range(1,5):
 					var suffix := digit+str(segment)
@@ -140,3 +146,44 @@ func pose_hand(avatar: Node3D,weight: float) -> void:
 	var thumb_next: int = int(digits.get("thumb2",-1))
 	if thumb>=0 and thumb_next>=0:
 		_aim(thumb,thumb_next,(palm*.65-curl*.60).normalized(),weight*.65)
+
+# Real protagonist arm reach, shared by household actions. Positions are
+# measured from the imported skeleton so scaling never stretches the limb.
+func can_reach(avatar: Node3D) -> bool:
+	if not is_instance_valid(rig) or hand<0: _find_hand(avatar)
+	return is_instance_valid(rig) and upper_arm>=0 and forearm>=0 and hand>=0
+
+func mouth_point(avatar: Node3D) -> Vector3:
+	if can_reach(avatar) and head_bone>=0:
+		return _joint(head_bone)+Vector3.UP*.045+avatar.global_basis.z.normalized()*.105
+	return avatar.to_global(Vector3(0,.49,.14))
+
+func reach_palm(avatar: Node3D,target: Vector3,palm_direction: Vector3,weight: float) -> Vector3:
+	if not can_reach(avatar): return target
+	rig.force_update_all_bone_transforms()
+	var shoulder := _joint(upper_arm)
+	var upper_length := shoulder.distance_to(_joint(forearm))
+	var fore_length := _joint(forearm).distance_to(_joint(hand))
+	if minf(upper_length,fore_length)<.001: return _joint(hand)
+	var palm := palm_direction.normalized()
+	var palm_length := .045
+	if finger>=0: palm_length = clampf(_joint(hand).distance_to(_joint(finger))*.86,.025,.10)
+	var offset := target-palm*palm_length-shoulder
+	if offset.length_squared()<.000001: return _joint(hand)
+	var ray := offset.normalized()
+	var reach := clampf(offset.length(),absf(upper_length-fore_length)+.001,upper_length+fore_length-.002)
+	var wrist := shoulder+ray*reach
+	var along := (upper_length*upper_length+reach*reach-fore_length*fore_length)/(2.0*reach)
+	var bend := sqrt(maxf(0.0,upper_length*upper_length-along*along))
+	# Prefer the outside of the torso and downward, not through the chest.
+	var pole := -avatar.global_basis.x.normalized()*.65+Vector3.DOWN
+	var perpendicular := (pole-ray*pole.dot(ray)).normalized()
+	if perpendicular.length_squared()<.001: perpendicular = ray.cross(avatar.global_basis.z).normalized()
+	var elbow := shoulder+ray*along+perpendicular*bend
+	_aim(upper_arm,forearm,elbow-shoulder,weight)
+	_aim(forearm,hand,wrist-_joint(forearm),weight)
+	if finger>=0: _aim(hand,finger,palm,weight)
+	var solved := _joint(hand)
+	if finger>=0: solved = solved.lerp(_joint(finger),.86)
+	else: solved += palm*palm_length
+	return solved

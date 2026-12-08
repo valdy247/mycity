@@ -1001,6 +1001,7 @@ func tick(delta: float) -> void:
 			var direction: Vector2 = Vector2.ZERO if busy else game._read_controls()
 			var move := Vector3(direction.x,0,direction.y).normalized().rotated(Vector3.UP,game.yaw)
 			var speed := 1.4 if carry>=0 else (3.6 if game.control_pressed(KEY_SHIFT) else 1.65)
+			if game.garage.inside: speed = minf(speed,float(game.HOME_WALK_SPEED))
 			game.player.velocity.x = move.x*speed
 			game.player.velocity.z = move.z*speed
 			if not game.player.is_on_floor(): game.player.velocity.y -= 18.0*delta

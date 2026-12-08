@@ -194,7 +194,9 @@ func _mark(at: Vector3) -> void:
 func _walk(delta: float) -> void:
 	var input: Vector2 = game._read_controls()
 	var move := Vector3(input.x,0,input.y).normalized().rotated(Vector3.UP,game.yaw)
-	var speed := 2.1 if carry_table else (3.0 if not carry.is_empty() else 4.2)
+	var speed := 1.4 if carry_table or not carry.is_empty() else 1.65
+	if game.garage.inside: speed = minf(speed,float(game.HOME_WALK_SPEED))
+	elif not carry_table and carry.is_empty() and game.control_pressed(KEY_SHIFT): speed = 3.6
 	game.player.velocity.x = move.x*speed
 	game.player.velocity.z = move.z*speed
 	if not game.player.is_on_floor(): game.player.velocity.y -= 18.0*delta

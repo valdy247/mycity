@@ -5,6 +5,8 @@ const Residents = preload("res://resident_simulation.gd")
 const UrbanBuses = preload("res://urban_buses.gd")
 const CityHuman = preload("res://city_human_visual.gd")
 const MAX_WALKERS := 30
+# Keep routes and explicit mission actors; replace generic street crowds later.
+var ambient_population_enabled := false
 const WALKER_UPDATE_INTERVAL := .065
 const SIMULATE_AMBIENT_RESIDENTS := false
 const CELL := 4.0
@@ -742,6 +744,7 @@ func _choose_route(agent: Dictionary,force_non_bus: bool = false) -> bool:
 	return true
 
 func accept_alighting(node: Node3D) -> bool:
+	if not ambient_population_enabled: return false
 	if not initialized or not node is Person or walkers.size()>=MAX_WALKERS+8: return false
 	var person := node as Person
 	var at := person.global_position
@@ -787,6 +790,7 @@ func _resident_style(at: Vector3) -> int:
 	return serial
 
 func _populate() -> void:
+	if not ambient_population_enabled: return
 	var camera := get_viewport().get_camera_3d()
 	if camera==null: return
 	var at := camera.global_position
@@ -1139,6 +1143,7 @@ func _local_has_model(person: Node3D) -> bool:
 	return false
 
 func _tick_local_population(delta: float) -> void:
+	if not ambient_population_enabled: return
 	var camera := get_viewport().get_camera_3d()
 	if camera==null or camera.global_position.y>70.0 or world.get_parent().ambient_city_suspended(): return
 	var focus := camera.global_position

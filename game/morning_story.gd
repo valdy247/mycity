@@ -2,6 +2,7 @@ extends Node3D
 # First morning in the rental home. All tasks are checkpointed; the legacy
 # Albertico trade/tutorial is deliberately not activated.
 const Person = preload("res://street_person.gd")
+const HygieneGrip = preload("res://carry_grip.gd")
 const ENTRY := Vector3(-.7,110.86,4.85)
 const SINK := Vector3(5.65,110.86,-4.42)
 const BAG_SPOT := Vector3(-1.88,110.86,4.35)
@@ -40,6 +41,10 @@ var hand_r: Node3D
 var brush_hand: Node3D
 var cupped_water: MeshInstance3D
 var hygiene_oval: SphereMesh
+var hygiene_grip := HygieneGrip.new()
+var hygiene_manual := false
+var hygiene_real := false
+var hygiene_callback := AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 var handoff_index := 0
 var walk_index := 0
 var handed_bags: Array[Node3D] = []
@@ -321,8 +326,9 @@ func _pose_face_wash() -> void:
 func _walk(delta: float) -> void:
 	var direction: Vector2 = game._read_controls()
 	var move := Vector3(direction.x,0,direction.y).normalized().rotated(Vector3.UP,game.yaw)
-	game.player.velocity.x = move.x*4.0
-	game.player.velocity.z = move.z*4.0
+	var speed := float(game.HOME_WALK_SPEED) if game.garage.inside else (3.6 if game.control_pressed(KEY_SHIFT) else 1.65)
+	game.player.velocity.x = move.x*speed
+	game.player.velocity.z = move.z*speed
 	if not game.player.is_on_floor(): game.player.velocity.y -= 18.0*delta
 	else: game.player.velocity.y = 0.0
 	game.player.move_and_slide()
@@ -360,8 +366,10 @@ func interact() -> void:
 func _begin_hygiene(value: String) -> void:
 	phase = value
 	clock = 0.0
-	_face(Vector3(6.36,111.04,-4.42),-.32)
 	game.player.global_position = SINK
+	_face(Vector3(6.36,111.04,-4.42),-.32)
+	game.avatar.rotation.y = PI*.5
+	hygiene_real = not game.first_person and is_instance_valid(game.mixamo_visual) and hygiene_grip.can_reach(game.avatar)
 	props.show()
 	hand_l.visible = value=="washing"
 	hand_r.visible = value=="washing"
@@ -370,7 +378,13 @@ func _begin_hygiene(value: String) -> void:
 	story.fade.color.a = 0.0
 	story.objective.text = ""
 	story.subtitle.text = ""
-	if value=="brushing": _pose_brushing()
+	if hygiene_real:
+		props.hide()
+		game.avatar.show()
+		if value=="brushing":
+			teeth_prop.reparent(game.avatar,true)
+			teeth_prop.hide()
+	elif value=="brushing": _pose_brushing()
 	else: _pose_face_wash()
 	_play_effect(brush if value=="brushing" else water)
 
@@ -547,9 +561,11 @@ func tick(delta: float) -> void:
 			_mark(SINK,delta,1.1)
 			story.subtitle.text = ("[E] Cepillarte los dientes" if phase=="brush" else "[E] Lavarte la cara") if _near(SINK,1.1) else "Acércate al lavabo del baño."
 		"brushing","washing":
-			if phase=="brushing": _pose_brushing()
-			else: _pose_face_wash()
+			if not hygiene_real:
+				if phase=="brushing": _pose_brushing()
+				else: _pose_face_wash()
 			if clock>=3.7:
+				_finish_real_hygiene()
 				props.hide()
 				cupped_water.hide()
 				story.fade.color.a = 0.0
@@ -623,3 +639,55 @@ func tick(delta: float) -> void:
 			if left:
 				# Doorway is a logical transition between interior and city.
 				_finish_visit()
+
+# Sample the same locomotion rig used in third person. The camera-space
+# proxy hands remain only as the first-person/legacy-model fallback.
+func update_hygiene_animation(delta: float) -> void:
+	if not hygiene_real or phase not in ["brushing","washing"]: return
+	var visual: Node = game.mixamo_visual
+	if not is_instance_valid(visual) or not is_instance_valid(visual.animator): return
+	var animator: AnimationPlayer = visual.animator
+	if not hygiene_manual:
+		hygiene_callback = animator.callback_mode_process
+		animator.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		hygiene_manual = true
+	hygiene_grip.restore_pose()
+	visual.tick(delta,0.0,true)
+	animator.advance(delta)
+	var avatar: Node3D = game.avatar
+	var forward := avatar.global_basis.z.normalized()
+	var right := -avatar.global_basis.x.normalized()
+	var mouth: Vector3 = hygiene_grip.mouth_point(avatar)
+	var rest := avatar.to_global(Vector3(-.25,-.19,.08))
+	if phase=="brushing":
+		# Move the actual hand and brush laterally across the teeth.
+		var lift := smoothstep(0.0,.62,clock)*(1.0-smoothstep(3.08,3.65,clock))
+		var brush_axis := -right
+		var bristles := -forward
+		var basis := Basis(brush_axis.cross(bristles).normalized(),brush_axis,bristles)
+		var target := mouth-brush_axis*.142+forward*.035+right*sin(clock*19.0)*.018
+		var palm: Vector3 = hygiene_grip.reach_palm(avatar,rest.lerp(target,lift),(Vector3.UP+forward*.35).normalized(),lift)
+		teeth_prop.global_transform = Transform3D(basis,palm-basis*Vector3(0,.025,0))
+		teeth_prop.show()
+	else:
+		# Scoop at the real basin, raise the right palm to the mouth twice,
+		# then withdraw to the basin. Do not black out the third-person view.
+		var t := fmod(clock,1.85)
+		var lift := smoothstep(.40,.94,t)*(1.0-smoothstep(1.25,1.74,t))
+		var basin := avatar.to_global(Vector3(-.10,.13,.40))
+		var contact := mouth+forward*.035+right*sin(t*13.0)*.016
+		var target := basin.lerp(contact,lift)
+		hygiene_grip.reach_palm(avatar,target,forward.lerp(Vector3.UP,lift).normalized(),smoothstep(0.0,.25,clock)*(1.0-smoothstep(3.4,3.7,clock)))
+	story.fade.color.a = 0.0
+
+func _finish_real_hygiene() -> void:
+	hygiene_grip.restore_pose()
+	if hygiene_manual and is_instance_valid(game.mixamo_visual) and is_instance_valid(game.mixamo_visual.animator):
+		game.mixamo_visual.animator.callback_mode_process = hygiene_callback
+	hygiene_manual = false
+	hygiene_real = false
+	if is_instance_valid(teeth_prop) and teeth_prop.get_parent()!=brush_hand:
+		teeth_prop.hide()
+		teeth_prop.reparent(brush_hand,false)
+		teeth_prop.transform = Transform3D(Basis.IDENTITY,Vector3(0,.012,.027))
+		teeth_prop.show()
