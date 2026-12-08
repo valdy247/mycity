@@ -2,15 +2,15 @@ extends RefCounted
 # Bounded additive acting over the imported Idle pose. Every override is
 # restored before sampling the next animation frame; no accumulating rotations.
 const ALIASES := {
-	"jaw": ["jawopen","mouthopen"],
-	"round": ["mouthfunnel","mouthpucker"],
-	"wide": ["mouthstretchleft","mouthstretchright"],
-	"blink": ["eyeblinkleft","eyeblinkright","blinkleft","blinkright","blink","eyesclosed"],
-	"brow": ["browinnerup","browouterupleft","browouterupright"],
-	"smile": ["mouthsmileleft","mouthsmileright","mouthsmile","smile"],
-	"aa": ["visemeaa"],
-	"ee": ["visemee","visemeih"],
-	"oo": ["visemeo","visemeou","visemeu"]
+	"jaw": ["jawopen","mouthopen","openjaw"],
+	"round": ["mouthfunnel","mouthpucker","mouthround"],
+	"wide": ["mouthstretchleft","mouthstretchright","mouthstretch","mouthwide"],
+	"blink": ["eyeblinkleft","eyeblinkright","eyeblinkl","eyeblinkr","blinkleft","blinkright","blinkl","blinkr","eyeblink","blink","eyesclosed"],
+	"brow": ["browinnerup","browouterupleft","browouterupright","browouterupl","browouterupr","browraise"],
+	"smile": ["mouthsmileleft","mouthsmileright","mouthsmilel","mouthsmiler","mouthsmile","smileleft","smileright","smilel","smiler","smile"],
+	"aa": ["visemeaa","visemea"],
+	"ee": ["visemee","visemeee","visemeih"],
+	"oo": ["visemeo","visemeoh","visemeou","visemeu"]
 }
 var rig: Skeleton3D
 var actor: Node3D
@@ -37,16 +37,27 @@ var has_mouth_shape: bool = false
 var has_jaw_shape: bool = false
 var smile_target: float = 0.0
 var question: bool = false
+var all_shape_names: Array[String] = []
+var all_bone_names: Array[String] = []
 
 func _normalize(value: String) -> String:
 	return value.to_lower().replace("_","").replace("-","").replace(".","").replace(":","").replace(" ","")
 
 func configure(owner: Node3D,skeleton: Skeleton3D,model: Node3D) -> void:
+	restore()
 	actor = owner
 	rig = skeleton
+	bones.clear()
+	shapes.clear()
+	all_shape_names.clear()
+	all_bone_names.clear()
+	has_mouth_shape = false
+	has_jaw_shape = false
 	if is_instance_valid(rig):
 		for index in range(rig.get_bone_count()):
-			var name: String = _normalize(String(rig.get_bone_name(index)))
+			var raw_name: String = String(rig.get_bone_name(index))
+			all_bone_names.append(raw_name)
+			var name: String = _normalize(raw_name)
 			for key: String in ["head","leftarm","rightarm","leftforearm","rightforearm","jaw","lowerjaw"]:
 				if name==key or (name.begins_with("mixamorig") and name.ends_with(key) and not (key=="jaw" and name.ends_with("lowerjaw"))):
 					bones[key] = index
@@ -55,7 +66,9 @@ func configure(owner: Node3D,skeleton: Skeleton3D,model: Node3D) -> void:
 		var source_mesh: ArrayMesh = mesh.mesh as ArrayMesh
 		if source_mesh==null: continue
 		for index in range(mesh.get_blend_shape_count()):
-			var name: String = _normalize(String(source_mesh.get_blend_shape_name(index)))
+			var raw_name: String = String(source_mesh.get_blend_shape_name(index))
+			all_shape_names.append(String(mesh.name)+"/"+raw_name)
+			var name: String = _normalize(raw_name)
 			for kind in ALIASES:
 				var found: bool = false
 				for alias in ALIASES[kind]:
@@ -73,6 +86,33 @@ func configure(owner: Node3D,skeleton: Skeleton3D,model: Node3D) -> void:
 	print("MyCity FACE: ",actor.name," | morphs=",labels," | jaw=",bones.has("jaw") or bones.has("lowerjaw")," | controls=",shapes.size())
 	if not has_mouth_shape and not bones.has("jaw") and not bones.has("lowerjaw"):
 		print("MyCity FACE: model needs facial rig for real mouth movement; no mesh distortion applied.")
+
+# Inspect the actual imported asset, including controls whose names have
+# not yet been mapped. A body-only skeleton is not a facial rig.
+func facial_report() -> Dictionary:
+	var channels: Dictionary = {}
+	for entry in shapes:
+		var kind: String = String(entry.kind)
+		channels[kind] = int(channels.get(kind,0))+1
+	var jaw_bone: bool = bones.has("jaw") or bones.has("lowerjaw")
+	return {"raw_morphs":all_shape_names,"raw_bones":all_bone_names,
+		"mapped_channels":channels,"jaw_bone":jaw_bone,
+		"mouth_supported":has_mouth_shape or jaw_bone,
+		"smile_supported":channels.has("smile"),
+		"blink_supported":channels.has("blink"),
+		"brow_supported":channels.has("brow")}
+
+# Diagnostic only: exaggerate one isolated channel so that lack of actual
+# mesh deformation cannot be mistaken for subtle dialogue animation.
+func preview_expression(kind: String,weight: float) -> void:
+	if kind=="jaw" and not has_jaw_shape:
+		if has_mouth_shape:
+			_shape("aa",weight)
+		else:
+			var jaw_key: String = "jaw" if bones.has("jaw") else "lowerjaw"
+			_offset(jaw_key,Vector3.RIGHT,weight*.25)
+	else:
+		_shape(kind,weight)
 
 func begin_line(text: String,duration: float,index: int,is_speaker: bool) -> void:
 	phrase_time = 0.0
