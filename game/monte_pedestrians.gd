@@ -943,6 +943,7 @@ func _walker_update_dt(agent: Dictionary,delta: float,common_due: bool,style: in
 	return dt
 
 func tick(delta: float) -> void:
+	if world.get_parent().ambient_city_suspended(): return
 	_tick_local_population(delta)
 	# Keep monotonic elapsed time, initialized from the saved city clock.
 	if SIMULATE_AMBIENT_RESIDENTS and life!=null and life.state.has("day"):

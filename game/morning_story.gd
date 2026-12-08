@@ -3,6 +3,7 @@ extends Node3D
 # Albertico trade/tutorial is deliberately not activated.
 const Person = preload("res://street_person.gd")
 const HygieneGrip = preload("res://carry_grip.gd")
+const VisitCamera = preload("res://visit_camera.gd")
 const ENTRY := Vector3(-.7,110.86,4.85)
 const SINK := Vector3(5.65,110.86,-4.42)
 const BAG_SPOT := Vector3(-1.88,110.86,4.35)
@@ -28,6 +29,7 @@ var line := -1
 var actor: Person
 var visitor_visual: Node3D
 var visitor_using_custom_asset := false
+var visit_camera: VisitCamera
 var ambience: AudioStreamPlayer
 var effects: AudioStreamPlayer
 var knock: AudioStreamWAV
@@ -71,6 +73,8 @@ func setup(parent_story,resuming: bool) -> void:
 	_make_marker()
 	_make_sound()
 	_make_props()
+	visit_camera = VisitCamera.new()
+	add_child(visit_camera)
 	var saved := String(state.get("morning_stage","return"))
 	if resuming:
 		if saved=="return": saved = "bed"
@@ -91,6 +95,8 @@ func setup(parent_story,resuming: bool) -> void:
 	elif phase=="door":
 		_prepare_visitor()
 		_task("Abre la puerta.")
+	# Request Albertico before the knock. His model stays hidden until entry.
+	if game.garage.inside and phase in ["bed","brush","wash"]: _prepare_visitor()
 
 func _checkpoint(value: String) -> void:
 	state.morning_stage = value
@@ -138,6 +144,10 @@ func _near(at: Vector3,radius: float=1.3) -> bool:
 
 func _say(i: int) -> void:
 	line = i
+	if i>=2 and is_instance_valid(visit_camera) and is_instance_valid(actor) and actor.visible:
+		# Establish geography first, then cut to the active speaker.
+		var shot := "wide" if i in [2,7,8] else ("visitor" if String(LINES[i][0])=="Albertico" else "hero")
+		visit_camera.cut(shot,game.player,actor,game.play_camera)
 	var item: Array = LINES[i]
 	story.subtitle.text = String(item[0])+": "+String(item[1])
 	var path := "res://audio/chapter1/morning_%02d.mp3" % (i+1)
@@ -345,6 +355,7 @@ func interact() -> void:
 		"return":
 			if story._house_near():
 				game.garage._enter()
+				_prepare_visitor()
 				phase = "rest"
 				_checkpoint("bed")
 				_say(0)
@@ -435,8 +446,17 @@ func _open_visitor() -> void:
 	story.objective.text = ""
 	story.subtitle.text = ""
 	_prepare_visitor()
-	game.player.global_position = Vector3(-.72,110.86,3.35)
+	# Block the performers diagonally rather than directly behind each other.
+	var original := Vector3(-.72,110.86,3.35)
+	var proposed := Vector3(-1.95,110.86,3.0)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = game.player_shape.shape
+	query.transform = Transform3D(Basis.IDENTITY,proposed)
+	query.collision_mask = 1|4|8|16|32
+	query.exclude = [game.player.get_rid()]
+	game.player.global_position = proposed if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty() else original
 	_face(actor.global_position+Vector3.UP*1.69)
+	_face_protagonist(0.0,true)
 	visitor_path = [Vector3(-.70,110.0,4.7),Vector3(-.70,110.0,4.15)]
 	walk_index = 0
 
@@ -446,7 +466,15 @@ func _walk_visitor(delta: float,speed: float=1.35) -> bool:
 		walk_index += 1
 	return walk_index>=visitor_path.size()
 
+func _face_protagonist(delta: float,immediate: bool=false) -> void:
+	var d: Vector3 = actor.global_position-game.player.global_position
+	if d.x*d.x+d.z*d.z>.01:
+		game.avatar.rotation.y = lerp_angle(game.avatar.rotation.y,atan2(d.x,d.z),1.0 if immediate else minf(delta*7.0,1.0))
+	game.avatar.show()
+	if is_instance_valid(game.mixamo_visual): game.mixamo_visual.tick(delta,0.0,true)
+
 func _visitor_talk(delta: float) -> void:
+	_face_protagonist(delta)
 	actor.animate(delta,false)
 	var d: Vector3 = game.player.global_position-actor.global_position
 	actor.rotation.y = lerp_angle(actor.rotation.y,atan2(d.x,d.z),minf(delta*5.0,1.0))
@@ -501,6 +529,8 @@ func _animate_luggage_pickup(delta: float) -> void:
 		bag.rotation = Vector3.ZERO
 
 func _finish_visit() -> void:
+	if is_instance_valid(visit_camera): visit_camera.finish()
+	game._apply_camera_mode()
 	for bag in handed_bags:
 		if is_instance_valid(bag): bag.queue_free()
 	if is_instance_valid(actor): actor.queue_free()
@@ -595,6 +625,8 @@ func tick(delta: float) -> void:
 			if not actor.visible:
 				game.garage.set_guest_door(true)
 				actor.show()
+				visit_camera.cut("wide",game.player,actor,game.play_camera)
+			_face_protagonist(delta)
 			_face(actor.global_position+Vector3.UP*1.69)
 			if _walk_visitor(delta):
 				phase = "visit"
@@ -605,10 +637,12 @@ func tick(delta: float) -> void:
 				if line<7: _say(line+1)
 				else:
 					phase = "handoff_walk"
+					visit_camera.cut("wide",game.player,actor,game.play_camera)
 					story.subtitle.text = ""
 					visitor_path = [Vector3(-1.875,110.0,3.90)]
 					walk_index = 0
 		"handoff_walk":
+			_face_protagonist(delta)
 			_face(actor.global_position+Vector3.UP*1.1,-.30)
 			if _walk_visitor(delta):
 				phase = "handoff"
@@ -616,7 +650,9 @@ func tick(delta: float) -> void:
 				handoff_index = 0
 				actor.rotation.y = 0.0
 				_prepare_luggage_grips()
+				visit_camera.cut("bags",game.player,actor,game.play_camera)
 		"handoff":
+			_face_protagonist(delta)
 			_face(Vector3(-1.875,110.72,4.1),-.34)
 			_animate_luggage_pickup(delta)
 			if clock>=2.85:
@@ -630,9 +666,11 @@ func tick(delta: float) -> void:
 				if line==8: _say(9)
 				else:
 					phase = "visitor_leave"
+					visit_camera.cut("wide",game.player,actor,game.play_camera)
 					visitor_path = [Vector3(-.7,110.0,4.15),Vector3(-.7,110.0,5.65)]
 					walk_index = 0
 		"visitor_leave":
+			_face_protagonist(delta)
 			_face(actor.global_position+Vector3.UP*1.35)
 			var left := _walk_visitor(delta)
 			for arm in actor.arms: arm.rotation.x = -.10

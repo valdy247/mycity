@@ -988,7 +988,7 @@ func ambient_city_suspended() -> bool:
 	if is_instance_valid(carlos_mission):
 		if carlos_mission.inside: return true
 		if is_instance_valid(carlos_mission.rooftop) and carlos_mission.rooftop.active and carlos_mission.rooftop.care!=null and carlos_mission.rooftop.care.inside(): return true
-	return adaptation_mode and is_instance_valid(garage) and garage.inside and is_instance_valid(player) and player.global_position.y>70.0 and not home_exit_loading and (arrival_story==null or not arrival_story.active())
+	return adaptation_mode and is_instance_valid(garage) and garage.inside and is_instance_valid(player) and player.global_position.y>70.0 and not home_exit_loading
 
 func _record_city_cost(key: String,started: int) -> void:
 	var ms := float(Time.get_ticks_usec()-started)/1000.0
@@ -1057,7 +1057,7 @@ func _process(delta: float) -> void:
 		perf_samples.clear()
 	if is_instance_valid(mobile_controls): mobile_controls.sync()
 	if arrival_story!=null and arrival_story.active():
-		_update_vehicle_lights()
+		if not ambient_city_suspended(): _update_vehicle_lights()
 		fps_time += delta
 		if fps_time>=.5:
 			fps_time = 0.0
@@ -2574,25 +2574,30 @@ func _physics_process(delta: float) -> void:
 		return
 	if arrival_story!=null and arrival_story.active():
 		var started := Time.get_ticks_usec()
-		cuba_world.tick(delta)
-		_record_city_cost("city",started)
-		started = Time.get_ticks_usec()
-		urban_buses.tick(delta)
-		_record_city_cost("buses",started)
-		started = Time.get_ticks_usec()
-		taxis.tick(delta,cuba_world.cuba_clock)
-		_record_city_cost("taxis",started)
-		started = Time.get_ticks_usec()
-		monte_services.tick(delta)
-		_record_city_cost("traffic",started)
-		started = Time.get_ticks_usec()
-		monte_pedestrians.tick(delta)
-		_record_city_cost("pedestrians",started)
-		# Ambient vehicles must run during the taxi, sleep and house scenes.
-		# Do not run garage commerce, paint or mission systems here.
-		started = Time.get_ticks_usec()
-		if garage!=null: garage.tick_ambient_traffic(delta)
-		_record_city_cost("home_traffic",started)
+		# The rental is an isolated interior, including the chapter-one visit.
+		# Suspend outdoor AI and graph construction, not the household story.
+		if not ambient_city_suspended():
+			cuba_world.tick(delta)
+			_record_city_cost("city",started)
+			started = Time.get_ticks_usec()
+			urban_buses.tick(delta)
+			_record_city_cost("buses",started)
+			started = Time.get_ticks_usec()
+			taxis.tick(delta,cuba_world.cuba_clock)
+			_record_city_cost("taxis",started)
+			started = Time.get_ticks_usec()
+			monte_services.tick(delta)
+			_record_city_cost("traffic",started)
+			started = Time.get_ticks_usec()
+			monte_pedestrians.tick(delta)
+			_record_city_cost("pedestrians",started)
+			started = Time.get_ticks_usec()
+			if garage!=null: garage.tick_ambient_traffic(delta)
+			_record_city_cost("home_traffic",started)
+		else:
+			# Preserve the city clock without simulating distant vehicles.
+			cuba_world.cuba_clock += delta
+			cuba_world.street_geometry.signal_clock += delta
 		started = Time.get_ticks_usec()
 		var before_story_move: Vector3 = player.global_position
 		arrival_story.tick(delta)
