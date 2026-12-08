@@ -2,6 +2,8 @@ extends Node3D
 # Continuation of the airport story. The persistent box states and escrow
 # are in the same atomic ledger save as the wallet.
 const Person = preload("res://street_person.gd")
+const Monarca = preload("res://characters/monarca/monarca_story_visual.gd")
+const VisitCamera = preload("res://visit_camera.gd")
 const Bypass = preload("res://traffic_bypass.gd")
 const KEYS := ["pollo","huevos","aceite"]
 const ENTRY := Vector3(-.7,110.86,4.85)
@@ -40,6 +42,8 @@ var speech_left := 0.0
 var line := -1
 var after_talk := ""
 var actor: Person
+var visit_camera: VisitCamera
+var return_visit_camera := false
 var actor_reposition_pending := false
 var helper_manual := false
 var helper_repath_clock := 0.0
@@ -93,6 +97,8 @@ func setup(parent_story) -> void:
 	world = game.cuba_world
 	ledger = game.business.ledger
 	state = story.state
+	visit_camera = VisitCamera.new()
+	add_child(visit_camera)
 	legacy = game.business.first_story
 	old_first = game.first_person
 	game.first_person = false
@@ -142,6 +148,10 @@ func _set_phase(value: String,checkpoint: String = "") -> void:
 	if value!="table_carry" and is_instance_valid(actor):
 		actor.remove_meta("mycity_grip_prop")
 		actor.remove_meta("mycity_table_grip")
+	if return_visit_camera and value not in ["enter_actor","dialogue"]:
+		visit_camera.finish()
+		return_visit_camera = false
+		game._apply_camera_mode()
 	phase = value
 	clock = 0.0
 	retry = 0.0
@@ -210,6 +220,9 @@ func _walk(delta: float) -> void:
 
 func _say(i: int) -> void:
 	line = i
+	if return_visit_camera and i in [1,2,3,4,5] and is_instance_valid(actor):
+		var shot := "wide" if i==1 else ("hero" if String(LINES[i][0])=="Tú" else "visitor")
+		visit_camera.cut(shot,game.player,actor,game.play_camera)
 	var item: Array = LINES[i]
 	story.subtitle.text = String(item[0])+": "+String(item[1])
 	story.voice.stop()
@@ -232,7 +245,16 @@ func _dialogue(start: int,last: int,next: String) -> void:
 	story.objective.text = ""
 	_say(start)
 
+func _face_return_hero(delta: float,immediate: bool=false) -> void:
+	if not is_instance_valid(actor): return
+	var direction: Vector3 = actor.global_position-game.player.global_position
+	if direction.x*direction.x+direction.z*direction.z>.01:
+		game.avatar.rotation.y = lerp_angle(game.avatar.rotation.y,atan2(direction.x,direction.z),1.0 if immediate else minf(1.0,delta*8.0))
+	game.avatar.show()
+	game.settle_protagonist(delta)
+
 func _talk_tick(delta: float) -> void:
+	if return_visit_camera: _face_return_hero(delta)
 	var speaker: Person = clerk if line in [6,7,8] else actor
 	if is_instance_valid(speaker) and speaker.visible:
 		speaker.animate(delta,false)
@@ -257,6 +279,7 @@ func _talk_tick(delta: float) -> void:
 		return
 	if line<int(state.dialogue_end):
 		if line==1 and is_instance_valid(money_prop):
+			if is_instance_valid(actor): actor.remove_meta("mycity_money_prop")
 			money_prop.queue_free()
 			money_prop = null
 		if line==12: _make_money()
@@ -268,6 +291,7 @@ func _after_dialogue() -> void:
 	match after_talk:
 		"clean": _set_phase("clean","clean")
 		"outbound":
+			if is_instance_valid(actor): actor.remove_meta("mycity_money_prop")
 			if is_instance_valid(money_prop): money_prop.queue_free()
 			money_prop = null
 			_set_phase("outbound","outbound")
@@ -359,21 +383,11 @@ func _separate_actor_position(at: Vector3) -> Vector3:
 # return trip and permanent stall. Do not replace the actor's motion rig.
 static func _attach_albertico_model(person: Node3D) -> void:
 	if not is_instance_valid(person) or person.has_node("AlberticoHumanoid"): return
-	var adapter_path := "res://daniel_humanoid.gd"
-	var model_path := "res://characters/local/albertico.glb"
-	if not ResourceLoader.exists(adapter_path): return
-	var adapter: Variant = load(adapter_path)
-	if adapter==null or not adapter.available(model_path):
-		push_warning("MyCity Albertico: falta el avatar deportivo albertico.glb.")
-		return
-	var visual: Node3D = adapter.new()
+	var visual := Monarca.new()
 	visual.name = "AlberticoHumanoid"
-	if not visual.call("attach_airport",person,model_path,true,0):
-		visual.free()
-		return
-	person.scale = Vector3(.89,1.07,.89)
-	for child in person.get_children():
-		if child is Label3D and child.text=="23": child.hide()
+	if not visual.install(person):
+		visual.queue_free()
+		push_warning("MyCity: no se pudo cargar El Monarca; respaldo narrativo conservado.")
 
 # Reuse locally installed airport models without changing the airport.
 static func _attach_mission_human(person: Node3D,asset: String,priority: bool) -> void:
@@ -419,8 +433,14 @@ func _near_return_door() -> bool:
 func _door_return() -> void:
 	# The guest door is a logical interior threshold, as in MorningStory.
 	# Keep the player clear of the wall and use the authored guest entry path.
-	game.player.global_position = Vector3(-1.65,110.86,3.15)
-	game.player.velocity = Vector3.ZERO
+	var proposed := Vector3(-2.05,110.86,3.05)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = game.player_shape.shape
+	query.transform = Transform3D(Basis.IDENTITY,proposed)
+	query.collision_mask = 1|4|8|16|32
+	query.exclude = [game.player.get_rid()]
+	game.player.global_position = proposed if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty() else Vector3(-1.65,110.86,3.15)
+	game.settle_protagonist()
 	game.first_person = false
 	game._apply_camera_mode()
 	if not is_instance_valid(actor):
@@ -435,6 +455,8 @@ func _door_return() -> void:
 	actor_reposition_pending = false
 	actor.show()
 	game.garage.set_guest_door(true)
+	return_visit_camera = true
+	_face_return_hero(0.0,true)
 	_face(actor.global_position+Vector3.UP*1.69)
 	_set_phase("enter_actor")
 
@@ -1061,6 +1083,7 @@ func _money() -> void:
 	node.position = Vector3(.18,1.12,.31)
 	game.business._box(node,Vector3.ZERO,Vector3(.18,.035,.09),Color("#a0aa79"))
 	money_prop = node
+	actor.set_meta("mycity_money_prop",node)
 
 func _make_money() -> void:
 	if not is_instance_valid(actor): return
@@ -1358,12 +1381,15 @@ func tick(delta: float) -> void:
 			_mark(Vector3(-.7,111.3,4.25))
 			story.subtitle.text = "[E] Abrir puerta" if _near_return_door() else "Acércate a la puerta de entrada."
 		"enter_actor":
+			_face_return_hero(delta)
 			var avatar := actor.get_node_or_null("AlberticoHumanoid")
 			if is_instance_valid(avatar) and not bool(avatar.get("initialized")): return
 			_face(actor.global_position+Vector3.UP*1.69)
 			# Same short, authored threshold walk used for the first visit.
 			# The closed wall behind the visual door is not a street route.
-			if actor.walk_to(Vector3(-.7,110,4.7),delta,1.3):
+			if not visit_camera.active and actor.global_position.z<4.95:
+				visit_camera.cut("wide",game.player,actor,game.play_camera)
+			if actor.walk_to(Vector3(-.7,110,4.15),delta,1.3):
 				game.garage.set_guest_door(false)
 				_credit()
 				_money()

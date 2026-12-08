@@ -1,0 +1,29 @@
+extends SceneTree
+const Person = preload("res://street_person.gd")
+const Visual = preload("res://characters/monarca/monarca_story_visual.gd")
+const Start = preload("res://chapter_start.gd")
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	var actor := Person.new()
+	root.add_child(actor)
+	actor.setup(810)
+	var visual := Visual.new()
+	visual.name = "AlberticoHumanoid"
+	if not visual.install(actor):
+		push_error("El Monarca story integration failed")
+		quit(1)
+		return
+	actor.animate(.016,true,1.4)
+	if not visual.walking:
+		quit(1)
+		return
+	actor.animate(.016,false)
+	var data := Start.preview_life("return_door")
+	if visual.walking or not Start.valid("return_door") or data.adaptation.investment_stage!="return_door":
+		quit(1)
+		return
+	print("Monarca story integration: OK")
+	quit()

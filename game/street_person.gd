@@ -364,6 +364,9 @@ func _ambient_face(variant: int,hair: Color) -> void:
 		_part(self,"head",Vector3(0,1.612,.15),Vector3(.100,.024,.024),hair,true).name = "AmbientMoustache"
 
 func animate(delta: float,moving: bool,run_speed: float = 0.0) -> void:
+	var native_visual := get_node_or_null("AlberticoHumanoid")
+	if is_instance_valid(native_visual) and native_visual.has_method("set_walking"):
+		native_visual.call("set_walking",moving,clampf((run_speed if run_speed>0.0 else 1.4)/1.4,.45,1.8))
 	var sprint := clampf((run_speed-4.5)/4.0,0.0,1.0) if moving else 0.0
 	# Fade between idle, walk and run rather than snapping at a stop.
 	var pace := run_speed if run_speed>0.0 else 1.4

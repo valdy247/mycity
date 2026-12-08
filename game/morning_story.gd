@@ -4,6 +4,7 @@ extends Node3D
 const Person = preload("res://street_person.gd")
 const HygieneGrip = preload("res://carry_grip.gd")
 const VisitCamera = preload("res://visit_camera.gd")
+const Monarca = preload("res://characters/monarca/monarca_story_visual.gd")
 const ENTRY := Vector3(-.7,110.86,4.85)
 const SINK := Vector3(5.65,110.86,-4.42)
 const BAG_SPOT := Vector3(-1.88,110.86,4.35)
@@ -410,28 +411,14 @@ func _spawn_visitor() -> void:
 	actor.rotation.y = PI
 
 func _attach_visitor_visual() -> void:
-	# Same skeletal and facial animation adapter used by the airport.
-	# Albertico has his own athletic model, not an unrelated airport outfit.
-	var adapter_path := "res://daniel_humanoid.gd"
-	if not ResourceLoader.exists(adapter_path): return
-	var adapter_script: Variant = load(adapter_path)
-	if adapter_script==null: return
-	var model_path := "res://characters/local/albertico.glb"
-	visitor_using_custom_asset = adapter_script.available(model_path)
-	if not visitor_using_custom_asset:
-		push_warning("MyCity: falta el modelo deportivo local albertico.glb.")
+	var visual := Monarca.new()
+	visual.name = "AlberticoHumanoid"
+	if not visual.install(actor):
+		visual.queue_free()
+		push_warning("MyCity: El Monarca no está disponible; respaldo narrativo conservado.")
 		return
-	visitor_visual = adapter_script.new()
-	if not visitor_visual.call("attach_airport",actor,model_path,true,0):
-		visitor_visual.free()
-		visitor_visual = null
-		return
-	actor.scale = Vector3(.89,1.07,.89)
-	# The adapter captures procedural meshes but not the fallback jersey labels.
-	for child in actor.get_children():
-		if child is Label3D and child.text=="23":
-			child.hide()
-	print("MyCity Albertico: modelo deportivo dedicado solicitado.")
+	visitor_visual = visual
+	visitor_using_custom_asset = true
 
 # Prepare the real model while the door is still closed.
 func _prepare_visitor() -> void:

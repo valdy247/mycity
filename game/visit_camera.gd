@@ -56,14 +56,15 @@ func cut(kind: String,player: CharacterBody3D,visitor: Node3D,gameplay: Camera3D
 	var direction := -axis if kind=="visitor" else axis
 	var candidates: Array[Vector3] = []
 	if wide:
-		for distance: float in [2.8,2.3,1.85,1.45]:
+		for distance: float in [2.8,2.3,1.85,1.45,1.15]:
 			for sign_value: float in [1.0,-1.0]:
 				candidates.append(midpoint+side*distance*sign_value-axis*.15+Vector3.UP*.14)
 	else:
 		focus = speaker-Vector3.UP*.13
-		for distance: float in [1.85,1.5,1.15]:
+		for distance: float in [1.85,1.5,1.15,.85]:
 			for sign_value: float in [1.0,-1.0]:
 				candidates.append(speaker+direction*distance*.72+side*distance*.78*sign_value+Vector3.UP*.10)
+				candidates.append(speaker+direction*distance*.35+side*distance*.94*sign_value+Vector3.UP*.10)
 	for point in candidates:
 		if point.y<110.85 or point.y>112.65: continue
 		if not _free(point) or not _clear(point,focus): continue
@@ -78,6 +79,8 @@ func cut(kind: String,player: CharacterBody3D,visitor: Node3D,gameplay: Camera3D
 		camera.make_current()
 		active = true
 		return true
+	# If a tight close-up is obstructed, use a validated two-shot instead.
+	if not wide: return cut("wide",player,visitor,gameplay)
 	# No wall-safe candidate: keep the last valid composition rather than
 	# jumping through a wall. Gameplay remains the fallback on first entry.
 	return false
