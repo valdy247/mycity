@@ -663,7 +663,7 @@ func _make_player() -> void:
 	# Leave the existing models on disk as a reversible fallback.
 	if not OS.get_cmdline_user_args().has("--classic-people"):
 		# Prefer the facial variant; preserve the original as a reversible fallback.
-		for model_path: String in [MixamoVisual.preferred_model_path(),MixamoVisual.NEW_MODEL_PATH]:
+		for model_path: String in [MixamoVisual.FACIAL_MODEL_PATH,MixamoVisual.FACIAL_MODEL_V1_PATH,MixamoVisual.NEW_MODEL_PATH]:
 			if not FileAccess.file_exists(model_path): continue
 			var new_candidate := MixamoVisual.new()
 			new_candidate.name = "MixamoProtagonist"
