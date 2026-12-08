@@ -77,10 +77,10 @@ func setup(parent_story,resuming: bool) -> void:
 		if saved in ["sleep","rest"]: saved = "bed"
 		if saved in ["visit","handoff"]: saved = "door"
 		if saved in ["brush","wash"]:
-			game.player.global_position = _bed_stand()
+			game.player.global_position = SINK if get_tree().has_meta("mycity_preview_stage") else _bed_stand()
 			_start_city()
 		elif saved=="door":
-			game.player.global_position = SINK
+			game.player.global_position = ENTRY if get_tree().has_meta("mycity_preview_stage") else SINK
 			_start_city()
 	phase = saved if resuming else "return"
 	_checkpoint(phase)

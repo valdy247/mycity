@@ -189,6 +189,15 @@ func _ready() -> void:
 		return
 	_setup_building_reporter.call_deferred()
 	var args := OS.get_cmdline_user_args()
+	# Explicit preview flags also work when launching main.tscn directly.
+	var preview: String = preload("res://chapter_start.gd").requested(args)
+	if not preview.is_empty():
+		if not preload("res://chapter_start.gd").valid(preview) or args.has("--new-story"):
+			push_error("MyCity: punto de prueba inválido: "+preview)
+			get_tree().quit(2)
+			return
+		get_tree().set_meta("mycity_preview_stage",preview)
+		get_tree().set_meta("mycity_adaptation",true)
 	var party_qa := args.has("--test-fiesta-v5")
 	if party_qa and not OS.get_user_data_dir().contains("MyCity-Fiesta-QA-"):
 		push_error("Fiesta QA: usa PROBAR_FIESTA.ps1 para aislar la partida de prueba.")

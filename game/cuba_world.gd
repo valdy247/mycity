@@ -6238,7 +6238,7 @@ func reset_interaction(avatar: Node3D,legs: Array) -> void:
 	avatar.position.y = 0.0
 
 func _load_inventory() -> void:
-	if OS.get_cmdline_user_args().has("--replay-home-arrival"): return
+	if OS.get_cmdline_user_args().has("--replay-home-arrival") or get_tree().has_meta("mycity_preview_stage"): return
 	if not FileAccess.file_exists(inventory_path):
 		return
 	var file := FileAccess.open(inventory_path,FileAccess.READ)
@@ -6293,7 +6293,7 @@ func inspect_product(camera: Camera3D,player: CharacterBody3D) -> bool:
 		inventory[id] = String(item.get_meta("product"))
 		item.queue_free()
 		prompt = "Recogiste: "+String(inventory[id])+" | Inventario: "+str(inventory.size())
-		if not OS.get_cmdline_user_args().has("--replay-home-arrival"):
+		if not OS.get_cmdline_user_args().has("--replay-home-arrival") and not get_tree().has_meta("mycity_preview_stage"):
 			var file := FileAccess.open(inventory_path,FileAccess.WRITE)
 			if file!=null:
 				file.store_string(JSON.stringify(inventory))

@@ -160,7 +160,12 @@ func setup(city: World,taxi_service: Taxi,actor: CharacterBody3D,vehicle: Charac
 	if adaptation_mode:
 		ledger.save_path = "user://mycity_adaptation_v1.json"
 		ledger.cash = 0
-		if OS.get_cmdline_user_args().has("--replay-home-arrival"):
+		var preview: String = String(get_tree().get_meta("mycity_preview_stage",""))
+		if not preview.is_empty():
+			ledger.persistence_enabled = false
+			ledger.life_data = preload("res://chapter_start.gd").preview_life(preview)
+			print("MyCity QA: ",preview," | progreso narrativo en memoria")
+		elif OS.get_cmdline_user_args().has("--replay-home-arrival"):
 			# Replay is a fresh in-memory narrative, before any scene, HUD,
 			# garage or mission reads the ledger. Keep adaptation pricing.
 			ledger.persistence_enabled = false

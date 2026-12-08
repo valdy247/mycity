@@ -210,6 +210,7 @@ const AIRPORT_SAMPLE_RATE := 16000
 const AIRPORT_ANNOUNCEMENTS := ["Atención, pasajeros. Comprueben sus etiquetas antes de retirar el equipaje.","Bienvenidos al Aeropuerto Internacional José Martí. Mantengan despejadas las zonas de circulación.","Se recuerda a los pasajeros que deben mantener sus pertenencias consigo en todo momento."]
 
 const NewGameReset = preload("res://new_game_reset.gd")
+const ChapterStart = preload("res://chapter_start.gd")
 
 func _ready() -> void:
 	if OS.get_environment("MYCITY_TRAFFIC_LAB")=="1" or OS.get_cmdline_user_args().has("--test-traffic"):
@@ -223,12 +224,16 @@ func _ready() -> void:
 		get_tree().change_scene_to_file.call_deferred("res://creative_lab.tscn")
 		return
 	airport_initializing = true
-	airport_loading_layer = LoadingScreen.new()
-	add_child(airport_loading_layer)
-	airport_loading_layer.set_stage(5,"Preparando la llegada…","Aeropuerto de La Habana")
-	await get_tree().process_frame
-	await get_tree().process_frame
 	var tree := get_tree()
+	var requested := ChapterStart.requested(OS.get_cmdline_user_args())
+	if not requested.is_empty():
+		if not ChapterStart.valid(requested) or OS.get_cmdline_user_args().has("--new-story"):
+			push_error("MyCity: punto de prueba inválido o incompatible: "+requested+" | "+str(ChapterStart.STARTS))
+			tree.quit(2)
+			return
+		tree.set_meta("mycity_preview_stage",requested)
+		_enter_city_directly()
+		return
 	airport_taxi_test = OS.get_cmdline_user_args().has("--test-airport-taxi")
 	var fresh := OS.get_cmdline_user_args().has("--new-story") and not airport_taxi_test
 	if fresh and not bool(tree.get_meta("mycity_new_story_initialized",false)):
@@ -252,6 +257,13 @@ func _ready() -> void:
 		progress.ride_finished = false
 		progress.cart_attached = false
 		progress.checkpoint = Vector3(7.5,.91,11.5)
+	if ChapterStart.resume_city(progress.stage,progress.ride_finished,Progress.COMPLETE,fresh,replay_departure,airport_taxi_test):
+		_enter_city_directly()
+		return
+	airport_loading_layer = LoadingScreen.new()
+	add_child(airport_loading_layer)
+	airport_loading_layer.set_stage(5,"Preparando la llegada…","Aeropuerto de La Habana")
+	await get_tree().process_frame
 	airport_loading_layer.set_stage(15,"Construyendo la terminal…")
 	await get_tree().process_frame
 	_make_environment()
@@ -306,6 +318,16 @@ func _ready() -> void:
 		_begin_airport_loading()
 	else:
 		_finish_airport_loading()
+
+# Continue directly before creating any airport geometry, NPCs or audio.
+func _enter_city_directly() -> void:
+	var tree := get_tree()
+	entering_adaptation = true
+	tree.set_meta("mycity_adaptation",true)
+	tree.set_meta("mycity_city_load_started",Time.get_ticks_msec())
+	if tree.has_meta("mycity_classic_explicit"): tree.remove_meta("mycity_classic_explicit")
+	print("MyCity: entrada directa a la ciudad; aeropuerto omitido.")
+	tree.change_scene_to_file.call_deferred("res://main.tscn")
 
 func _begin_airport_loading() -> void:
 	airport_preparing = true
