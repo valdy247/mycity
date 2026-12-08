@@ -6557,6 +6557,17 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 		_photo_home_shaft(p,ceiling-.36,ceiling-.28,.57,material)
 		_photo_home_shaft(p,ceiling-.28,ceiling-.18,.62,material)
 		_cube(p+Vector3.UP*(ceiling-.09),Vector3(.68,.18,.66),material,angle)
+		# The visual shaft is batched; the old base-only collider allowed
+		# both the player and the spring arm to intersect the column.
+		var column_shape := CylinderShape3D.new()
+		column_shape.radius = .25
+		column_shape.height = ceiling-.24
+		var column_collision := CollisionShape3D.new()
+		column_collision.shape = column_shape
+		var column_tile := Vector2i(floori(p.x/96.0),floori(p.z/96.0))
+		var column_body := _chunk_body(column_tile,1)
+		column_body.add_child(column_collision)
+		column_collision.position = p+Vector3.UP*(.24+column_shape.height*.5)-column_body.position
 		# Small worn spots on the visible face of each column.
 		for k in range(4):
 			var y := rng.randf_range(.40,1.45 if x<=gate_x else 2.5)
@@ -6594,6 +6605,17 @@ func _photo_home_front(front: Dictionary,h: float,ceiling: float,depth: float,lo
 		elif is_gate:
 			# Maintain the actual residential entry at its original threshold.
 			_cube(q+n*.075+Vector3.UP*1.53,Vector3(w-.09,2.82,.026),dark,angle)
+			# Camera-only obstacle: do not alter the existing door trigger,
+			# pedestrian access or building footprint.
+			var gate_at := q+n*.09+Vector3.UP*1.55
+			var gate_shape := BoxShape3D.new()
+			gate_shape.size = Vector3(w,2.90,.08)
+			var gate_collision := CollisionShape3D.new()
+			gate_collision.shape = gate_shape
+			var gate_tile := Vector2i(floori(gate_at.x/96.0),floori(gate_at.z/96.0))
+			var gate_body := _chunk_body(gate_tile,256)
+			gate_body.add_child(gate_collision)
+			gate_collision.transform = Transform3D(basis,gate_at-gate_body.position)
 			for k in range(5):
 				_cube(q+n*.105+right*(float(k)/4.0-.5)*(w-.09)+Vector3.UP*1.55,Vector3(.036,2.81,.04),iron,angle)
 			for y in [.19,.90,1.63,2.30,2.91]:

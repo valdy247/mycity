@@ -635,7 +635,10 @@ func _make_player() -> void:
 	arm = SpringArm3D.new()
 	arm.spring_length = 4.5
 	arm.margin = 0.15
-	arm.collision_mask = 1 | GROUND_LAYER | 8
+	arm.collision_mask = 1 | GROUND_LAYER | VAN_LAYER | 8 | 32 | 256
+	party_camera_probe = SphereShape3D.new()
+	party_camera_probe.radius = .23
+	arm.shape = party_camera_probe
 	pivot.add_child(arm)
 	var cam := Camera3D.new()
 	cam.fov = 68.0
@@ -1087,20 +1090,20 @@ func _apply_camera_mode() -> void:
 		pivot.position.y = .45 if garage!=null and (garage.dining_seated or garage.bath_mode=="sit") else .65
 	if garage!=null and garage.inside and not first_person: arm.spring_length = 2.0
 	if is_instance_valid(daniel_mission) and daniel_mission.inside and not first_person: arm.spring_length = 2.4
-	# A compact interior needs a swept volume, not a thin camera ray:
-	# the near-plane corners must stay clear of door frames and walls.
+	# Sweep a volume in every third-person scene, not only indoors.
+	# A thin ray can clear a pillar while the near-plane corners clip it.
 	var party_interior := is_instance_valid(daniel_mission) and daniel_mission.party_v5 and daniel_mission.inside
 	var home_interior := is_instance_valid(garage) and garage.inside and not garage.riding
 	if party_interior or home_interior:
 		if party_camera_probe==null:
 			party_camera_probe = SphereShape3D.new()
 			party_camera_probe.radius = .23
-		arm.shape = party_camera_probe
+		arm.shape = null if first_person else party_camera_probe
 		arm.margin = .10
 		arm.spring_length = 0.0 if first_person else (1.65 if party_interior else 1.85)
 		play_camera.near = .035
 	else:
-		arm.shape = null
+		arm.shape = null if first_person and not driving and not (garage!=null and garage.riding) else party_camera_probe
 		arm.margin = .15
 		play_camera.near = .05
 	_update_player_draw_distance()
@@ -2583,12 +2586,13 @@ func _physics_process(delta: float) -> void:
 		started = Time.get_ticks_usec()
 		var before_story_move: Vector3 = player.global_position
 		arrival_story.tick(delta)
-		if not arrival_story.cinematic() and is_instance_valid(mixamo_visual) and not (garage!=null and (garage.dining_seated or not garage.bath_mode.is_empty())):
+		if not arrival_story.cinematic() and not (garage!=null and (garage.dining_seated or not garage.bath_mode.is_empty())):
 			var displacement: Vector3 = player.global_position-before_story_move
 			displacement.y = 0.0
 			var actual_speed := displacement.length()/maxf(delta,.0001) if displacement.length()<1.0 else 0.0
 			if actual_speed>.12: avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(displacement.x,displacement.z),minf(delta*13.0,1.0))
-			mixamo_visual.tick(delta,actual_speed,true)
+			if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,actual_speed,true)
+			elif arrival_story.phase=="unload": _animate_avatar(delta,actual_speed)
 			avatar.visible = not first_person and arm.get_hit_length()>.52
 		_record_city_cost("arrival_story",started)
 		return

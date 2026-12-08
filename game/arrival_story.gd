@@ -52,9 +52,9 @@ var cinematic_clock := 0.0
 var title_clock := 0.0
 var arrival_wait := 0.0
 var carry := -1
-var carry_walk_clock := 0.0
-const BAG_CARRY_POSITION := Vector3(.42,-.69,-.72)
-const BAG_CARRY_ROTATION := Vector3(-.08,-.13,-.10)
+const CarryGrip = preload("res://carry_grip.gd")
+var carry_grip := CarryGrip.new()
+const BAG_HANDLE := Vector3(0,.506,0)
 var dropped: Array = [false,false]
 var look := Vector2.ZERO
 var busy := false
@@ -82,6 +82,8 @@ func cinematic() -> bool:
 
 func setup(controller) -> void:
 	game = controller
+	# Sample the rendered hand after the protagonist animation has updated.
+	process_priority = 100
 	world = game.cuba_world
 	service = game.taxis
 	home = world.garage_home_site
@@ -625,8 +627,10 @@ func interact() -> void:
 func _pick_up_bag(i: int) -> void:
 	busy = true
 	carry = i
-	carry_walk_clock = 0.0
 	var bag := bags[i]
+	var toward: Vector3 = bag.global_position-game.player.global_position
+	toward.y = 0.0
+	if toward.length_squared()>.001: game.avatar.rotation.y = atan2(toward.x,toward.z)
 	# Keep the case in taxi-local coordinates until it clears the rear lip.
 	# First lift flat, then slide backwards, then stand it upright.
 	var x := bag.position.x
@@ -635,35 +639,23 @@ func _pick_up_bag(i: int) -> void:
 	tween.tween_property(bag,"position",Vector3(x,1.25,-2.90),.42)
 	tween.tween_property(bag,"rotation",Vector3.ZERO,.22)
 	await tween.finished
-	bag.reparent(game.play_camera,true)
-	bag.rotation = BAG_CARRY_ROTATION
-	_apply_safe_bag_pose(bag,BAG_CARRY_POSITION)
+	# Transfer from the trunk to the real hand, not the viewing camera.
+	bag.reparent(game.avatar,true)
+	var pickup := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	pickup.tween_property(bag,"global_transform",_carried_transform(),.32)
+	await pickup.finished
+	bag.global_transform = _carried_transform()
+	bag.show()
 	if dropped[1-i] and is_instance_valid(lid):
 		var close := create_tween()
 		close.tween_property(lid,"rotation:x",0.0,.30)
 		await close.finished
 	busy = false
 
-# Conservative taxi bounds expanded by the suitcase's enclosing sphere.
-# No new physics bodies, raycasts or allocations per frame.
-func _bag_clear_of_taxi(bag: Node3D,at: Vector3) -> bool:
-	if not is_instance_valid(cab) or game.garage.inside: return true
-	var camera: Camera3D = game.play_camera
-	var center := at+bag.basis*Vector3(0,.26,0)
-	var local_center := cab.to_local(camera.to_global(center))
-	var padded := AABB(Vector3(-1.37,-.40,-2.80),Vector3(2.74,2.90,5.60))
-	return not padded.has_point(local_center)
-
-func _apply_safe_bag_pose(bag: Node3D,desired: Vector3) -> void:
-	# Prefer the right hand, then the other side or a retracted pose.
-	# If there is no safe visible pose, hide only the carried visual until
-	# the player steps away. The carried item and mission remain intact.
-	for at in [desired,Vector3(-desired.x,desired.y,desired.z),Vector3(.38,-.76,-.36),Vector3(-.38,-.76,-.36)]:
-		if _bag_clear_of_taxi(bag,at):
-			bag.position = at
-			bag.show()
-			return
-	bag.hide()
+func _carried_transform() -> Transform3D:
+	var avatar: Node3D = game.avatar
+	var proxy: Node3D = game.limb_arms[0] if not game.limb_arms.is_empty() else null
+	return carry_grip.held_transform(avatar,proxy,BAG_HANDLE)
 
 func _lower_bag(i: int) -> void:
 	busy = true
@@ -682,16 +674,11 @@ func _lower_bag(i: int) -> void:
 	busy = false
 	if dropped[0] and dropped[1]: _begin_fare()
 
-func _update_carried_bag(delta: float, walking: bool) -> void:
-	if busy or carry<0: return
+func _process(_delta: float) -> void:
+	if busy or carry<0 or phase!="unload" or carry>=bags.size(): return
 	var bag := bags[carry]
-	if bag.get_parent()!=game.play_camera: return
-	if walking: carry_walk_clock += delta*8.0
-	var sway := Vector3(sin(carry_walk_clock)*.018,absf(sin(carry_walk_clock))*.020,cos(carry_walk_clock)*.009) if walking else Vector3.ZERO
-	var tilt := Vector3(0,0,sin(carry_walk_clock)*.025) if walking else Vector3.ZERO
-	var blend := minf(delta*12.0,1.0)
-	bag.rotation = bag.rotation.lerp(BAG_CARRY_ROTATION+tilt,blend)
-	_apply_safe_bag_pose(bag,BAG_CARRY_POSITION+sway)
+	if not is_instance_valid(bag) or bag.get_parent()!=game.avatar: return
+	bag.global_transform = _carried_transform()
 
 func _begin_fare() -> void:
 	if phase!="unload" or not dropped[0] or not dropped[1]: return
@@ -992,7 +979,6 @@ func tick(delta: float) -> void:
 			if not game.player.is_on_floor(): game.player.velocity.y -= 18.0*delta
 			else: game.player.velocity.y = 0.0
 			game.player.move_and_slide()
-			_update_carried_bag(delta,move.length_squared()>.01)
 			subtitle.text = _action()
 			if game.player.global_position.y< -12:
 				var basis: Basis = home.basis
