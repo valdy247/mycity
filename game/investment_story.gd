@@ -164,6 +164,7 @@ func _save() -> void:
 	story._save()
 
 func _set_phase(value: String,checkpoint: String = "") -> void:
+	if value!="dialogue": story.end_hero_dialogue()
 	if value!="dialogue" and is_instance_valid(actor):
 		var dialogue_visual: Node = actor.get_node_or_null("AlberticoHumanoid")
 		if is_instance_valid(dialogue_visual) and dialogue_visual.has_method("end_dialogue"):
@@ -265,6 +266,7 @@ func _say(i: int) -> void:
 		story.voice.play()
 		speech_left = audio.get_length()+.35
 	else: print("MyCity: falta grabación ",path)
+	story.begin_hero_dialogue(item,speech_left-.35,i)
 	if is_instance_valid(actor):
 		var performance: Node = actor.get_node_or_null("AlberticoHumanoid")
 		if is_instance_valid(performance) and performance.has_method("begin_dialogue_line"):

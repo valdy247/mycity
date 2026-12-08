@@ -383,6 +383,18 @@ func _make_bags_at_home() -> void:
 		bags.append(bag)
 		_place_bag_home(i)
 
+# Shared voice/face routing for the protagonist. The visual is optional;
+# all dialogue and story progression work with an unrigged model too.
+func begin_hero_dialogue(item: Array,duration: float,index: int) -> void:
+	var visual: Node = game.mixamo_visual
+	if is_instance_valid(visual) and visual.has_method("begin_dialogue_line"):
+		visual.call("begin_dialogue_line",String(item[1]),maxf(.25,duration),index,String(item[0])=="Tú",voice)
+
+func end_hero_dialogue() -> void:
+	var visual: Node = game.mixamo_visual
+	if is_instance_valid(visual) and visual.has_method("end_dialogue"):
+		visual.call("end_dialogue")
+
 func _play_fare_line(i: int) -> void:
 	var item: Array = FARE_LINES[i]
 	subtitle.text = String(item[0])+": "+String(item[1])
@@ -400,6 +412,7 @@ func _play_fare_line(i: int) -> void:
 	else:
 		fare_audio_missing.append(path)
 		push_warning("MyCity: missing dialogue "+path+"; subtitle still required.")
+	begin_hero_dialogue(item,fare_wait-.32,i)
 	# The timer follows the real MP3 length; each line is emitted once.
 	print("MyCity: fare dialogue ",i+1,"/",FARE_LINES.size()," | ",String(item[1]))
 	fare_active = true
@@ -792,6 +805,7 @@ func _tick_fare(delta: float) -> void:
 	if fare_active:
 		fare_active = false
 		voice.stop()
+		end_hero_dialogue()
 		subtitle.text = ""
 		fare_index += 1
 		fare_completed_lines = fare_index

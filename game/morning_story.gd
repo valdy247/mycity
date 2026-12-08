@@ -167,6 +167,7 @@ func _say(i: int) -> void:
 		# The final Cuban voices are a separate audio pack. Never silently
 		# substitute an unrelated protagonist voice or charge for new takes.
 		print("MyCity: morning subtitle; recording not installed: ",path)
+	story.begin_hero_dialogue(item,speech_left-.38,i)
 	if is_instance_valid(visitor_visual) and visitor_visual.has_method("begin_dialogue_line"):
 		visitor_visual.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.38),i,String(item[0])=="Albertico",story.voice)
 
@@ -526,6 +527,7 @@ func _animate_luggage_pickup(delta: float) -> void:
 		bag.rotation = Vector3.ZERO
 
 func _finish_visit() -> void:
+	story.end_hero_dialogue()
 	if is_instance_valid(visit_camera): visit_camera.finish()
 	game._apply_camera_mode()
 	for bag in handed_bags:

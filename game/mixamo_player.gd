@@ -13,6 +13,9 @@ var current := ""
 var proxy_meshes: Array[MeshInstance3D] = []
 var proxy_visibility: Array[bool] = []
 var model: Node3D
+const Acting = preload("res://dialogue_acting.gd")
+var facial := Acting.new()
+var facial_available: bool = false
 
 func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	if not FileAccess.file_exists(model_path):
@@ -101,8 +104,32 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	animator.active = true
 	animator.play(clips["idle"])
 	current = "idle"
+	_configure_facial(actor)
 	print("MyCity: protagonista listo | ",model_path," | ",animator.get_animation_list())
 	return true
+
+func _configure_facial(actor: Node3D) -> void:
+	var skeleton: Skeleton3D = null
+	for item in model.find_children("*","Skeleton3D",true,false):
+		skeleton = item as Skeleton3D
+		break
+	facial.configure(actor,skeleton,model)
+	var report: Dictionary = facial.facial_report()
+	facial_available = not facial.shapes.is_empty() or bool(report.get("jaw_bone",false))
+	# No body overrides: grip, hygiene and locomotion own the limbs.
+	process_priority = 90
+	set_process(facial_available)
+
+func begin_dialogue_line(text: String,duration: float,index: int,active: bool,recording: AudioStreamPlayer=null) -> void:
+	if facial_available: facial.begin_line(text,duration,index,active,recording)
+
+func end_dialogue() -> void:
+	facial.stop_dialogue()
+
+func _process(delta: float) -> void:
+	if not facial_available: return
+	facial.restore()
+	facial.tick(delta,false)
 
 func _align_fbx_forward() -> void:
 	# Determine the forward direction from the bind-pose feet, so FBX
@@ -160,5 +187,6 @@ func stop_locomotion() -> void:
 	animator.speed_scale = 1.0
 
 func _exit_tree() -> void:
+	facial.restore()
 	for i in range(proxy_meshes.size()):
 		if is_instance_valid(proxy_meshes[i]): proxy_meshes[i].visible = proxy_visibility[i]
