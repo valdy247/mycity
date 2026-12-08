@@ -674,7 +674,7 @@ func _lower_bag(i: int) -> void:
 	busy = false
 	if dropped[0] and dropped[1]: _begin_fare()
 
-func _process(_delta: float) -> void:
+func _sync_carried_bag() -> void:
 	if busy or carry<0 or phase!="unload" or carry>=bags.size(): return
 	var bag := bags[carry]
 	if not is_instance_valid(bag) or bag.get_parent()!=game.avatar: return
@@ -884,6 +884,7 @@ func investment_finished() -> void:
 	game._update_hud()
 
 func _process(_delta: float) -> void:
+	_sync_carried_bag()
 	if phase in ["morning","investment","done"] and not departure_record.is_empty() and service.passenger.get("body")==cab and service.arrived:
 		var record: Dictionary = service.passenger
 		service.finish_trip()
