@@ -38,17 +38,18 @@ func _run() -> void:
 		quit(1)
 		return
 	actor.animate(.016,false)
-	# Continuous speech must never alternate Talk and Idle mid-line.
+	# Dialogue acts over the native Idle without repeatedly restarting clips.
+	visual.begin_dialogue_line("Oye, conozco una tienda.",3.0,2,true)
 	for frame in range(120):
 		visual.set_dialogue_speaking(true)
 		visual._process(.016)
-		if visual.current!="talk":
-			push_error("Talk interrupted during a continuous line")
+		if visual.current!="idle":
+			push_error("Acting must not restart the native base animation")
 			quit(1)
 			return
-	visual.set_dialogue_speaking(false)
+	visual.end_dialogue()
 	visual._process(.016)
-	if visual.current!="idle":
+	if visual.current!="idle" or visual.acting.speaking:
 		push_error("Listener must return to Idle")
 		quit(1)
 		return

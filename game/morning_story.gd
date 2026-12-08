@@ -167,6 +167,8 @@ func _say(i: int) -> void:
 		# The final Cuban voices are a separate audio pack. Never silently
 		# substitute an unrelated protagonist voice or charge for new takes.
 		print("MyCity: morning subtitle; recording not installed: ",path)
+	if is_instance_valid(visitor_visual) and visitor_visual.has_method("begin_dialogue_line"):
+		visitor_visual.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.38),i,String(item[0])=="Albertico")
 
 func _make_sound() -> void:
 	ambience = AudioStreamPlayer.new()
@@ -631,6 +633,7 @@ func tick(delta: float) -> void:
 			if speech_left<=0.0:
 				if line<7: _say(line+1)
 				else:
+					if is_instance_valid(visitor_visual): visitor_visual.call("end_dialogue")
 					phase = "handoff_walk"
 					visit_camera.cut("wide",game.player,actor,game.play_camera)
 					story.subtitle.text = ""
@@ -660,6 +663,7 @@ func tick(delta: float) -> void:
 			if speech_left<=0.0:
 				if line==8: _say(9)
 				else:
+					if is_instance_valid(visitor_visual): visitor_visual.call("end_dialogue")
 					phase = "visitor_leave"
 					visit_camera.cut("wide",game.player,actor,game.play_camera)
 					visitor_path = [Vector3(-.7,110.0,4.15),Vector3(-.7,110.0,5.65)]

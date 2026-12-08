@@ -166,8 +166,8 @@ func _save() -> void:
 func _set_phase(value: String,checkpoint: String = "") -> void:
 	if value!="dialogue" and is_instance_valid(actor):
 		var dialogue_visual: Node = actor.get_node_or_null("AlberticoHumanoid")
-		if is_instance_valid(dialogue_visual) and dialogue_visual.has_method("set_dialogue_speaking"):
-			dialogue_visual.call("set_dialogue_speaking",false)
+		if is_instance_valid(dialogue_visual) and dialogue_visual.has_method("end_dialogue"):
+			dialogue_visual.call("end_dialogue")
 	if value!="table_carry" and is_instance_valid(actor):
 		actor.remove_meta("mycity_grip_prop")
 		actor.remove_meta("mycity_table_grip")
@@ -265,7 +265,10 @@ func _say(i: int) -> void:
 		story.voice.play()
 		speech_left = audio.get_length()+.35
 	else: print("MyCity: falta grabación ",path)
-
+	if is_instance_valid(actor):
+		var performance: Node = actor.get_node_or_null("AlberticoHumanoid")
+		if is_instance_valid(performance) and performance.has_method("begin_dialogue_line"):
+			performance.call("begin_dialogue_line",String(item[1]),maxf(.25,speech_left-.35),i,String(item[0])=="Albertico")
 
 func _dialogue(start: int,last: int,next: String) -> void:
 	_set_phase("dialogue")

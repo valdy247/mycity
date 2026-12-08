@@ -6,7 +6,8 @@ var rig: Skeleton3D
 var joints: Dictionary = {}
 var dialogue_hold: float = 0.0
 const DIALOGUE_HOLD_SECONDS: float = .50
-const TALK_PLAYBACK_RATE: float = .80
+const Acting = preload("res://dialogue_acting.gd")
+var acting := Acting.new()
 var clock := 0.0
 var prior := Vector3.INF
 var stopped_time := 0.0
@@ -38,6 +39,7 @@ func install(actor: Node3D) -> bool:
 		for index in range(rig.get_bone_count()):
 			var label := String(rig.get_bone_name(index)).to_lower().replace("_","").replace(".","").replace(":","")
 			joints[label] = index
+	acting.configure(person,rig,model)
 	person.call("set_motion_proxy_suppressed",true)
 	person.scale = Vector3.ONE
 	initialized = true
@@ -56,6 +58,15 @@ func set_walking(value: bool,speed_scale: float=1.0) -> void:
 # when another character speaks. The lease also prevents stale Talk on exit.
 func set_dialogue_speaking(active: bool) -> void:
 	dialogue_hold = DIALOGUE_HOLD_SECONDS if active else 0.0
+	acting.set_speaking(active)
+
+func begin_dialogue_line(text: String,duration: float,index: int,active: bool) -> void:
+	acting.begin_line(text,duration,index,active)
+	set_dialogue_speaking(active)
+
+func end_dialogue() -> void:
+	dialogue_hold = 0.0
+	acting.stop_dialogue()
 
 func set_airport_face(_yaw: float,_pitch: float,strength: float) -> void:
 	# Compatibility for older controllers. Never layer head rotations onto
@@ -126,14 +137,18 @@ func _process(delta: float) -> void:
 	prior = at
 	var bags_active := float(person.get_meta("mycity_luggage_reach",0.0))>.01
 	var holding := bags_active or is_instance_valid(person.get("carried")) or person.has_meta("mycity_grip_prop") or person.has_meta("mycity_money_prop")
-	# The approved asset has real Talk and Sitting clips, unlike the old pilot.
+	# Keep native Idle under the bounded acting accents, rather than looping
+	# the same Talk movement. Locomotion and object IK retain priority.
 	if in_seat: play_motion("sitting",1.0)
 	elif walking: play_motion("walk",requested_speed)
-	elif dialogue_hold>0.0 and not holding: play_motion("talk",TALK_PLAYBACK_RATE)
 	else: play_motion("idle",1.0)
 	cash_grip.restore_pose()
+	acting.restore()
 	animator.advance(delta)
 	dialogue_hold = maxf(0.0,dialogue_hold-delta)
+	if dialogue_hold<=0.0: acting.set_speaking(false)
+	if is_instance_valid(rig): rig.force_update_all_bone_transforms()
+	acting.tick(delta,not walking and not in_seat and not holding)
 	if not is_instance_valid(rig): return
 	rig.force_update_all_bone_transforms()
 	var forward := person.global_basis.z.normalized()
