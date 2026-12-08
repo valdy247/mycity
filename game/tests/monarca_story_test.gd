@@ -9,6 +9,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var actor := Person.new()
 	root.add_child(actor)
+	actor.set_meta("mycity_explicit_monarca",true)
 	actor.setup(810)
 	var visual := Visual.new()
 	visual.name = "AlberticoHumanoid"
@@ -22,6 +23,13 @@ func _run() -> void:
 		return
 	if visual.asset_name!="monarca" or not visual.clips.has("talk"):
 		push_error("Wrong Monarca asset or missing native Talk animation")
+		quit(1)
+		return
+	preload("res://city_human_visual.gd").watch(actor)
+	await process_frame
+	await process_frame
+	if actor.has_node("CityHumanStream") or not visual.is_in_group("mycity_humanoid_visuals"):
+		push_error("Named Monarca visual must own the actor exclusively")
 		quit(1)
 		return
 	actor.animate(.016,true,1.4)

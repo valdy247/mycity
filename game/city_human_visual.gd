@@ -21,7 +21,7 @@ var failed := false
 var current_activity := ""
 var priority_actor := false
 static func watch(actor: Node3D) -> void:
-	if actor.has_node("CityHumanStream"): return
+	if actor.has_meta("mycity_explicit_monarca") or actor.has_node("CityHumanStream"): return
 	var watcher := new()
 	watcher.name = "CityHumanStream"
 	watcher.person = actor
@@ -105,6 +105,10 @@ func _process(delta: float) -> void:
 	wait -= delta
 	if wait>0.0: return
 	if not is_instance_valid(person): return
+	if person.has_meta("mycity_explicit_monarca"):
+		release_for_explicit_visual()
+		set_process(false)
+		return
 	wait = .35+float(posmod(person.get_instance_id(),7))*.025
 	# An explicit mission/airport adapter owns its visual. Never attach a
 	# second skeleton to the same person, including queued airport loads.
@@ -234,3 +238,17 @@ func release_ambient_visual() -> void:
 	if not counted or not is_instance_valid(visual): return
 	_retire_visual()
 	retry_after = Time.get_ticks_msec()+2500
+
+# Explicit named actors must not share a generic visual or queued loader.
+func release_for_explicit_visual() -> void:
+	if is_instance_valid(visual):
+		if pending!=null and pending.get_ref()==visual: pending = null
+		visual.hide()
+		visual.set_process(false)
+		if visual.get_parent()!=null: visual.get_parent().remove_child(visual)
+		visual.queue_free()
+	visual = null
+	if counted: active_count = maxi(0,active_count-1)
+	counted = false
+	attempted = false
+	set_process(false)

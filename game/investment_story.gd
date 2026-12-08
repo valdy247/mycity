@@ -383,12 +383,24 @@ func _separate_actor_position(at: Vector3) -> Vector3:
 # Preserve the same dedicated avatar across the second visit, shopping,
 # return trip and permanent stall. Do not replace the actor's motion rig.
 static func _attach_albertico_model(person: Node3D) -> void:
-	if not is_instance_valid(person) or person.has_node("AlberticoHumanoid"): return
+	if not is_instance_valid(person): return
+	var existing := person.get_node_or_null("AlberticoHumanoid")
+	if is_instance_valid(existing) and existing is Monarca and existing.initialized: return
+	person.set_meta("mycity_explicit_monarca",true)
+	var watcher := person.get_node_or_null("CityHumanStream")
+	if is_instance_valid(watcher):
+		watcher.call("release_for_explicit_visual")
+		person.remove_child(watcher)
+		watcher.queue_free()
+	if is_instance_valid(existing):
+		existing.hide()
+		if existing.get_parent()==person: person.remove_child(existing)
+		existing.queue_free()
 	var visual := Monarca.new()
 	visual.name = "AlberticoHumanoid"
 	if not visual.install(person):
 		visual.queue_free()
-		push_warning("MyCity: no se pudo cargar El Monarca; respaldo narrativo conservado.")
+		push_error("MyCity: no se pudo cargar El Monarca V5; sustitución antigua desactivada.")
 
 # Reuse locally installed airport models without changing the airport.
 static func _attach_mission_human(person: Node3D,asset: String,priority: bool) -> void:
@@ -411,6 +423,7 @@ func _spawn_actor(at: Vector3) -> void:
 	if created:
 		actor = Person.new()
 		add_child(actor)
+		actor.set_meta("mycity_explicit_monarca",true)
 		actor.setup(810)
 		_attach_albertico_model(actor)
 		actor.remove_from_group("social_people")
@@ -447,6 +460,7 @@ func _door_return() -> void:
 	if not is_instance_valid(actor):
 		actor = Person.new()
 		add_child(actor)
+		actor.set_meta("mycity_explicit_monarca",true)
 		actor.setup(810)
 		_attach_albertico_model(actor)
 		actor.remove_from_group("social_people")

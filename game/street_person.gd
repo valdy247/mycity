@@ -297,7 +297,7 @@ func setup(style: int,worker: bool = false,ambient: bool = false) -> void:
 		(item as Label3D).layers = 0
 	# Explicit story and airport attachments run before the deferred watcher.
 	# Daniel keeps his dedicated story rig before generic streaming begins.
-	if has_meta("party_mixamo_preview"): return
+	if has_meta("party_mixamo_preview") or has_meta("mycity_explicit_monarca"): return
 	if style==915 and not worker and not ambient and DanielHumanoid.available():
 		_attach_daniel_humanoid.call_deferred()
 	_request_real_visual.call_deferred()
@@ -309,7 +309,7 @@ func _attach_daniel_humanoid() -> void:
 	if not adapter.attach_to(self) and adapter.get_parent()==null: adapter.free()
 
 func _request_real_visual() -> void:
-	if not is_inside_tree() or is_queued_for_deletion(): return
+	if not is_inside_tree() or is_queued_for_deletion() or has_meta("mycity_explicit_monarca"): return
 	if not ResourceLoader.exists("res://city_human_visual.gd"): return
 	var service: Variant = load("res://city_human_visual.gd")
 	if service!=null: service.watch(self)

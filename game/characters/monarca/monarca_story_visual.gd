@@ -17,6 +17,13 @@ const APPROVED_ASSET := "monarca"
 
 func install(actor: Node3D) -> bool:
 	person = actor
+	actor.set_meta("mycity_explicit_monarca",true)
+	# Remove any previously streamed athlete before attaching the approved rig.
+	var watcher := actor.get_node_or_null("CityHumanStream")
+	if is_instance_valid(watcher):
+		watcher.call("release_for_explicit_visual")
+		actor.remove_child(watcher)
+		watcher.queue_free()
 	# Use exactly the approved Fiesta V5 asset and its existing importer.
 	# Never substitute the older monarca_mobile prototype.
 	if not attach(actor,APPROVED_ASSET,false):
@@ -32,6 +39,7 @@ func install(actor: Node3D) -> bool:
 	person.call("set_motion_proxy_suppressed",true)
 	person.scale = Vector3.ONE
 	initialized = true
+	add_to_group("mycity_humanoid_visuals")
 	process_priority = 100
 	print("MyCity Dairon: Monarca V5 | ",DIR+APPROVED_ASSET+".glb | ",animator.get_animation_list())
 	return true

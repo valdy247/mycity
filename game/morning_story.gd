@@ -404,6 +404,7 @@ func _begin_hygiene(value: String) -> void:
 func _spawn_visitor() -> void:
 	actor = Person.new()
 	add_child(actor)
+	actor.set_meta("mycity_explicit_monarca",true)
 	actor.setup(810)
 	_attach_visitor_visual()
 	actor.remove_from_group("social_people")
@@ -416,7 +417,7 @@ func _attach_visitor_visual() -> void:
 	visual.name = "AlberticoHumanoid"
 	if not visual.install(actor):
 		visual.queue_free()
-		push_warning("MyCity: El Monarca no está disponible; respaldo narrativo conservado.")
+		push_error("MyCity: El Monarca V5 no está disponible; no se usará el antiguo Albertico.")
 		return
 	visitor_visual = visual
 	visitor_using_custom_asset = true
