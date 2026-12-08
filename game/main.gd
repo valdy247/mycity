@@ -354,10 +354,10 @@ func _ready() -> void:
 			traffic_anchor = cuba_world.garage_home_site.get("road",cuba_world.garage_home_site.door)
 		monte_services.setup(cuba_world,traffic_anchor,avoid,player,play_camera,urban_buses.stops)
 		# Bus and civilian routing use the same directed road graph. Avoid
-	# rebuilding all AStar nodes when the player first leaves the house.
-	monte_services.planner = urban_buses.planner
-	monte_services.planner_shared = true
-	monte_services.prioritize_home_traffic = adaptation_mode
+		# rebuilding all AStar nodes when the player first leaves the house.
+		monte_services.planner = urban_buses.planner
+		monte_services.planner_shared = true
+		monte_services.prioritize_home_traffic = adaptation_mode
 		monte_pedestrians = MontePedestrians.new()
 		add_child(monte_pedestrians)
 		monte_pedestrians.setup(cuba_world,urban_buses,business.life)

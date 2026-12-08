@@ -90,8 +90,12 @@ var cash_animator: AnimationPlayer
 var cash_previous_mode := AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 var cash_from_hero := false
 var cash_received := false
-var cash_duration := 1.0
-var cash_warning := false
+var cash_clock := 0.0
+var cash_contact_at := -1.0
+const CASH_CONTACT_BEGIN := .62
+const CASH_CONTACT_DEADLINE := 1.08
+const CASH_RETRACT := .46
+const CASH_CONTACT_LIMIT := .075
 var retry := 0.0
 var dirt_keys: Array = []
 var old_first := true
@@ -247,7 +251,7 @@ func _say(i: int) -> void:
 		story.voice.play()
 		speech_left = audio.get_length()+.35
 	else: print("MyCity: falta grabación ",path)
-	if i in [1,13] and is_instance_valid(money_prop): cash_duration = maxf(.5,speech_left)
+
 
 func _dialogue(start: int,last: int,next: String) -> void:
 	_set_phase("dialogue")
@@ -285,6 +289,8 @@ func _talk_tick(delta: float) -> void:
 		if String(LINES[line][0])!="Tú":
 			speaker.arms[1].rotation.x = -.30+.10*sin(clock*5.0)
 	if speech_left>0.0: return
+	# A short gesture may finish after a particularly short recording.
+	if line in [1,13] and is_instance_valid(money_prop): return
 	if line==7:
 		_set_phase("thinking")
 		return
@@ -453,13 +459,19 @@ func _door_return() -> void:
 	# The guest door is a logical interior threshold, as in MorningStory.
 	# Keep the player clear of the wall and use the authored guest entry path.
 	# Conversation distance: both hands must be able to meet at the exchange.
-	var proposed := Vector3(-1.65,110.86,3.55)
+	var proposed := Vector3(-1.65,110.86,3.15)
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = game.player_shape.shape
-	query.transform = Transform3D(Basis.IDENTITY,proposed)
 	query.collision_mask = 1|4|8|16|32
 	query.exclude = [game.player.get_rid()]
-	game.player.global_position = proposed if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty() else Vector3(-1.65,110.86,3.15)
+	# Prefer a reachable handover distance, but never force a body
+	# through the wall or the nearby furniture.
+	for candidate: Vector3 in [Vector3(-1.52,110.86,4.02),Vector3(-1.43,110.86,3.77),Vector3(-1.57,110.86,3.90),Vector3(-1.65,110.86,3.55)]:
+		query.transform = Transform3D(Basis.IDENTITY,candidate)
+		if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty():
+			proposed = candidate
+			break
+	game.player.global_position = proposed
 	game.settle_protagonist()
 	game.first_person = false
 	game._apply_camera_mode()
@@ -1103,7 +1115,8 @@ func _money(from_hero: bool=false) -> void:
 	_clear_money()
 	cash_from_hero = from_hero
 	cash_received = false
-	cash_warning = false
+	cash_clock = 0.0
+	cash_contact_at = -1.0
 	var node := Node3D.new()
 	add_child(node)
 	# A slim, layered stack, scaled to the width of a real hand.
@@ -1131,16 +1144,22 @@ func _clear_money() -> void:
 
 func _update_money(delta: float) -> void:
 	if not is_instance_valid(money_prop): return
+	cash_clock += minf(delta,.15)
 	if not is_instance_valid(actor) or not is_instance_valid(game.avatar):
+		_clear_money()
+		return
+	# The gesture has a finite lifetime even if a rig is missing or the
+	# performers cannot reach. Never leave either actor frozen in an offer.
+	if cash_clock>CASH_CONTACT_DEADLINE and not cash_received:
+		push_warning("MyCity: cash contact could not be reached; releasing gesture.")
+		_clear_money()
+		return
+	if cash_received and cash_clock-cash_contact_at>=CASH_RETRACT:
 		_clear_money()
 		return
 	var visual := actor.get_node_or_null("AlberticoHumanoid") as Monarca
 	if not is_instance_valid(visual) or not visual.initialized or not visual.cash_grip.ready_for(actor) or not hero_cash_grip.ready_for(game.avatar):
-		# Never display a floating stack if the expected hand rig is absent.
 		money_prop.hide()
-		if not cash_warning:
-			push_warning("MyCity: cash exchange requires articulated right hands.")
-			cash_warning = true
 		return
 	var hero_visual = game.mixamo_visual
 	if not is_instance_valid(hero_visual) or not is_instance_valid(hero_visual.animator):
@@ -1159,29 +1178,55 @@ func _update_money(delta: float) -> void:
 	direction = direction.normalized()
 	var guest_home: Vector3 = visual.cash_grip.offer_point(actor,direction)
 	var hero_home: Vector3 = hero_cash_grip.offer_point(hero,-direction)
-	if not guest_home.is_finite() or not hero_home.is_finite():
+	var guest_shoulder: Vector3 = visual.cash_grip.shoulder_point(actor)
+	var hero_shoulder: Vector3 = hero_cash_grip.shoulder_point(hero)
+	if not guest_home.is_finite() or not hero_home.is_finite() or not guest_shoulder.is_finite() or not hero_shoulder.is_finite():
 		money_prop.hide()
 		return
-	var guest_pose := Transform3D(Basis.IDENTITY,Vector3.INF)
-	var hero_pose := Transform3D(Basis.IDENTITY,Vector3.INF)
-	var giving := line==1 or line==13
-	var progress := clampf(1.0-speech_left/maxf(.5,cash_duration),0.0,1.0) if giving else 1.0
-	var meeting := (guest_home+hero_home)*.5
-	var extend := smoothstep(.18,.62,progress)
-	var release := smoothstep(.80,1.0,progress) if cash_received else 0.0
-	var guest_target := guest_home.lerp(meeting+Vector3.UP*(.025 if not cash_from_hero else 0.0),extend*(1.0-release))
-	var hero_target := hero_home.lerp(meeting+Vector3.UP*(.025 if cash_from_hero else 0.0),extend*(1.0-release))
-	# Both performers use their actual hands. The exchange happens only
-	# when the two solved grip points meet, never by interpolating the prop
-	# through empty space or moving it relative to a camera.
-	guest_pose = visual.cash_grip.pose_cash(actor,guest_target,direction,1.0 if not cash_received or cash_from_hero else 1.0-release)
-	var hero_weight := 1.0-release if cash_from_hero and cash_received else (extend if not cash_from_hero and not cash_received else 1.0)
-	hero_pose = hero_cash_grip.pose_cash(hero,hero_target,-direction,hero_weight)
-	if not cash_received and progress>=.62 and guest_pose.origin.is_finite() and hero_pose.origin.is_finite():
-		if guest_pose.origin.distance_to(hero_pose.origin)<=.095: cash_received = true
+	# Center the handover between the actual right shoulders. The lower
+	# height keeps elbows naturally bent rather than reaching at chest level.
+	var meeting := (guest_shoulder+hero_shoulder)*.5+Vector3.DOWN*.25
+	var extend := smoothstep(.0,CASH_CONTACT_BEGIN,cash_clock)
+	var receiver_extend := smoothstep(.10,CASH_CONTACT_BEGIN,cash_clock)
+	var close_grip := smoothstep(.40,CASH_CONTACT_BEGIN,cash_clock)
+	var withdraw := 0.0
+	if cash_received: withdraw = smoothstep(0.0,CASH_RETRACT,cash_clock-cash_contact_at)
+	var guest_target := guest_home.lerp(meeting,extend if not cash_from_hero else receiver_extend)
+	var hero_target := hero_home.lerp(meeting,extend if cash_from_hero else receiver_extend)
+	var guest_weight := extend if not cash_from_hero else receiver_extend
+	var hero_weight := extend if cash_from_hero else receiver_extend
+	var guest_grasp := 1.0 if not cash_from_hero else close_grip
+	var hero_grasp := 1.0 if cash_from_hero else close_grip
+	var guest_direction := direction
+	var hero_direction := -direction
+	if cash_received:
+		# The giver opens and drops their arm; the receiver retracts
+		# the closed hand to the hip and pockets the money.
+		if cash_from_hero:
+			hero_weight = 1.0-withdraw
+			hero_grasp = 1.0-withdraw
+			hero_target = meeting.lerp(hero_home,withdraw)
+			guest_target = meeting.lerp(visual.cash_grip.pocket_point(actor,direction),withdraw)
+			guest_direction = direction.lerp(Vector3.DOWN,withdraw).normalized()
+		else:
+			guest_weight = 1.0-withdraw
+			guest_grasp = 1.0-withdraw
+			guest_target = meeting.lerp(guest_home,withdraw)
+			hero_target = meeting.lerp(hero_cash_grip.pocket_point(hero,-direction),withdraw)
+			hero_direction = (-direction).lerp(Vector3.DOWN,withdraw).normalized()
+	var guest_pose: Transform3D = visual.cash_grip.pose_cash(actor,guest_target,guest_direction,guest_weight,guest_grasp,not cash_from_hero)
+	var hero_pose: Transform3D = hero_cash_grip.pose_cash(hero,hero_target,hero_direction,hero_weight,hero_grasp,cash_from_hero)
+	if not cash_received and cash_clock>=CASH_CONTACT_BEGIN and guest_pose.origin.is_finite() and hero_pose.origin.is_finite():
+		if guest_pose.origin.distance_to(hero_pose.origin)<=CASH_CONTACT_LIMIT:
+			cash_received = true
+			cash_contact_at = cash_clock
+			print("MyCity CASH: contacto y transferencia | s=",cash_clock," | distancia=",guest_pose.origin.distance_to(hero_pose.origin))
 	var use_hero := cash_from_hero != cash_received
 	var held_pose := hero_pose if use_hero else guest_pose
-	if held_pose.origin.is_finite():
+	if held_pose.origin.is_finite() and cash_clock>.05:
+		# Opposite palms have opposite normal/length axes. Keep the
+		# banknotes consistently oriented when the receiver closes on them.
+		if cash_received: held_pose.basis = held_pose.basis*Basis(Vector3.RIGHT,PI)
 		money_prop.global_transform = held_pose
 		money_prop.show()
 	else: money_prop.hide()
