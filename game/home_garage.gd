@@ -804,7 +804,7 @@ func set_guest_door(opened: bool) -> void:
 	guest_door_open = opened
 	if is_instance_valid(guest_door_tween): guest_door_tween.kill()
 	guest_door_tween = create_tween()
-	guest_door_tween.tween_property(guest_door,"rotation:y",1.25 if opened else 0.0,.30)
+	guest_door_tween.tween_property(guest_door,"rotation:y",PI*.5 if opened else 0.0,.30)
 
 func _refresh_furniture(id: String) -> void:
 	if furniture_nodes.has(id):

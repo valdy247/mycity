@@ -8,6 +8,10 @@ const CashGrip = preload("res://cash_grip.gd")
 const Bypass = preload("res://traffic_bypass.gd")
 const KEYS := ["pollo","huevos","aceite"]
 const ENTRY := Vector3(-.7,110.86,4.85)
+# Authored threshold is entirely inside the isolated rental room.
+const RETURN_GUEST_PATH := [Vector3(-.70,110,4.65),Vector3(-.70,110,4.15)]
+const RETURN_VISIT_SPACING := .78
+const RETURN_DOOR_SETTLE := .34
 const FRIDGE := Vector3(-5.18,110.86,.85)
 const OIL := Vector3(-5.38,110.86,-.65)
 # Clear aisle between the sofa and the dining chair in the current rental layout.
@@ -45,6 +49,8 @@ var after_talk := ""
 var actor: Person
 var visit_camera: VisitCamera
 var return_visit_camera := false
+var return_entry_step := 0
+var return_door_closed_at := -1.0
 var actor_reposition_pending := false
 var helper_manual := false
 var helper_repath_clock := 0.0
@@ -486,12 +492,37 @@ func _door_return() -> void:
 	actor.global_position = Vector3(-.7,110,5.5)
 	actor.rotation.y = PI
 	actor_reposition_pending = false
+	actor.remove_meta("conversation_until")
+	return_entry_step = 0
+	return_door_closed_at = -1.0
 	actor.show()
 	game.garage.set_guest_door(true)
 	return_visit_camera = true
 	_face_return_hero(0.0,true)
 	_face(actor.global_position+Vector3.UP*1.69)
 	_set_phase("enter_actor")
+
+# The doorway is a logical interior portal, not a physical opening through
+# the exterior wall. Use the authored path and wait for the moving leaf.
+# Generic NPC separation must not teleport an actor along this short path.
+func _tick_return_entry(delta: float) -> bool:
+	if clock<RETURN_DOOR_SETTLE:
+		actor.animate(delta,false)
+		return false
+	if return_entry_step<RETURN_GUEST_PATH.size():
+		var target: Vector3 = RETURN_GUEST_PATH[return_entry_step]
+		if actor.walk_to(target,delta,1.3):
+			return_entry_step += 1
+		return false
+	if return_door_closed_at<0.0:
+		actor.animate(delta,false)
+		game.garage.set_guest_door(false)
+		return_door_closed_at = clock
+		return false
+	return clock-return_door_closed_at>=RETURN_DOOR_SETTLE
+
+static func return_visit_minimum(authored_visit: bool) -> float:
+	return RETURN_VISIT_SPACING if authored_visit else 1.10
 
 func _credit() -> void:
 	if not bool(state.get("suitcase_sale_paid",false)):
@@ -1524,12 +1555,10 @@ func tick(delta: float) -> void:
 			var avatar := actor.get_node_or_null("AlberticoHumanoid")
 			if is_instance_valid(avatar) and not bool(avatar.get("initialized")): return
 			_face(actor.global_position+Vector3.UP*1.69)
-			# Same short, authored threshold walk used for the first visit.
-			# The closed wall behind the visual door is not a street route.
-			if not visit_camera.active and actor.global_position.z<4.95:
+			if _tick_return_entry(delta):
+				# The leaf is closed and both actors are in the room.
+				# Only now cut to the conversation and initiate the handover.
 				visit_camera.cut("wide",game.player,actor,game.play_camera)
-			if actor.walk_to(Vector3(-.7,110,4.15),delta,1.3):
-				game.garage.set_guest_door(false)
 				_credit()
 				_money()
 				_dialogue(1,5,"outbound")
@@ -1612,8 +1641,12 @@ func tick(delta: float) -> void:
 		var storage: String = game.garage.storage_action(game.player.global_position)
 		if not storage.is_empty(): story.subtitle.text = storage
 
-	# Final guard after scripted moves, checkpoint restoration and helper actions.
-	if phase!="ride" and is_instance_valid(actor) and not actor.is_queued_for_deletion() and (actor_reposition_pending or (actor.visible and _actor_overlaps_player(actor.global_position))):
+	# During the staged visit, the performers deliberately stand close
+	# enough to exchange cash. The usual 1.10 m guard repeatedly moved
+	# the guest away from the door before walk_to could finish.
+	var authored_visit := return_visit_camera or (phase=="outbound" and game.garage.inside)
+	var minimum := return_visit_minimum(authored_visit)
+	if phase!="ride" and is_instance_valid(actor) and not actor.is_queued_for_deletion() and (actor_reposition_pending or (actor.visible and _actor_overlaps_player(actor.global_position,minimum))):
 		var safe := _separate_actor_position(actor.global_position)
 		if safe.is_finite():
 			actor.global_position = safe
