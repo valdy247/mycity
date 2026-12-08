@@ -45,7 +45,7 @@ func install(actor: Node3D) -> bool:
 	initialized = true
 	add_to_group("mycity_humanoid_visuals")
 	process_priority = 100
-	print("MyCity Dairon: Monarca V5 | ",DIR+APPROVED_ASSET+".glb | ",animator.get_animation_list())
+	print("MyCity Dairon: Monarca V5 | ",asset_path," | ",animator.get_animation_list())
 	return true
 
 func set_walking(value: bool,speed_scale: float=1.0) -> void:

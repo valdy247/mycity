@@ -9,13 +9,20 @@ var seated := false
 var stop_time := 0.0
 var walk_rate := 1.0
 var asset_name := ""
+var asset_path := ""
+const MONARCA_FACE := "res://characters/local/fiesta/monarca_facial_v1.glb"
 # Each imported sitting clip has a different measured shoe-to-floor offset.
 const SEAT_LIFT := {"invitado_01":.011,"invitado_02":.031,"invitada_03":.053}
 const HEIGHT_FIX := {"daniel":1.05}
 
+static func resolve_asset_path(asset: String) -> String:
+	if asset=="monarca" and FileAccess.file_exists(MONARCA_FACE): return MONARCA_FACE
+	return DIR+asset+".glb"
+
 func attach(actor: Node3D,asset: String,sit: bool = false) -> bool:
 	asset_name = asset
-	var path := DIR+asset+".glb"
+	asset_path = resolve_asset_path(asset)
+	var path: String = asset_path
 	if not FileAccess.file_exists(path):
 		push_warning("Fiesta V5: falta "+path)
 		return false

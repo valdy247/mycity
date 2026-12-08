@@ -2,7 +2,7 @@ extends SceneTree
 # Standalone preview. Never loads airport, world, saves or traffic.
 const Model = preload("res://party_mixamo.gd")
 const Acting = preload("res://dialogue_acting.gd")
-const ASSET := "res://characters/local/fiesta/monarca.glb"
+var asset_path: String = ""
 const CHANNELS := ["neutral","jaw","smile","blink","brow","round","wide","aa","ee","oo"]
 var acting := Acting.new()
 var visual: Model
@@ -17,8 +17,9 @@ func _initialize() -> void:
 	call_deferred("_setup")
 
 func _setup() -> void:
-	if not FileAccess.file_exists(ASSET):
-		push_error("MyCity FACE LAB: falta "+ASSET)
+	asset_path = Model.resolve_asset_path("monarca")
+	if not FileAccess.file_exists(asset_path):
+		push_error("MyCity FACE LAB: falta "+asset_path)
 		quit(1)
 		return
 	actor = Node3D.new()
@@ -37,8 +38,8 @@ func _setup() -> void:
 		break
 	acting.configure(actor,rig,visual.model)
 	report = acting.facial_report()
-	report["asset"] = ASSET
-	report["sha256"] = FileAccess.get_sha256(ASSET)
+	report["asset"] = asset_path
+	report["sha256"] = FileAccess.get_sha256(asset_path)
 	report["animations"] = Array(visual.animator.get_animation_list())
 	print("MyCity FACE AUDIT: ",JSON.stringify(report))
 	if OS.get_cmdline_user_args().has("--audit-only"):

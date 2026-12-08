@@ -121,7 +121,7 @@ func begin_line(text: String,duration: float,index: int,is_speaker: bool) -> voi
 	dialogue_active = true
 	speaking = is_speaker
 	var lower: String = text.to_lower()
-	smile_target = .13 if is_speaker and ("gracias" in lower or "tremenda" in lower or "claro" in lower) else 0.0
+	smile_target = .30 if is_speaker and ("gracias" in lower or "tremenda" in lower or "claro" in lower) else 0.0
 	question = is_speaker and "?" in text
 	vowels.clear()
 	for k in range(text.length()):
@@ -217,9 +217,9 @@ func tick(delta: float,allow_body: bool) -> void:
 		var ch: String = vowels[mini(floori(position),vowels.size()-1)]
 		var envelope: float = sin(PI*fposmod(position,1.0))
 		if ch!=" ":
-			opening = envelope*(.60 if ch in ["a","á"] else .35)
-			round_target = envelope*.55 if ch in ["o","ó","u","ú","ü"] else 0.0
-			wide_target = envelope*.35 if ch in ["e","é","i","í"] else 0.0
+			opening = envelope*(.82 if ch in ["a","á"] else .47)
+			round_target = envelope*.68 if ch in ["o","ó","u","ú","ü"] else 0.0
+			wide_target = envelope*.48 if ch in ["e","é","i","í"] else 0.0
 	mouth = move_toward(mouth,opening,delta*7.0)
 	rounded = move_toward(rounded,round_target,delta*6.0)
 	spread = move_toward(spread,wide_target,delta*6.0)
