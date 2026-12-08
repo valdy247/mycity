@@ -4,6 +4,7 @@ const MapData = preload("res://pilar_map.gd")
 const MapCache = preload("res://city_map_cache.gd")
 const DerivedCache = preload("res://city_derived_cache.gd")
 const CompiledCache = preload("res://city_compiled_cache.gd")
+const GeometryFingerprint = preload("res://city_geometry_fingerprint.gd")
 var compiled_material_ids: Dictionary = {}
 var compiled_materials: Array = []
 var compiled_visual_chunks: Dictionary = {}
@@ -2699,7 +2700,7 @@ func _begin_building_cache() -> void:
 	if base.is_empty(): return
 	var inputs: Array = [base,Engine.get_version_info().get("string","")]
 	for path in ["res://city_palette_batch.gd","res://cuba_world.gd","res://mapped_height.gd","res://city_derived_cache.gd"]:
-		var digest := FileAccess.get_sha256(path)
+		var digest := GeometryFingerprint.source_digest(path)
 		if digest.is_empty(): return
 		inputs.append(digest)
 	derived_key = DerivedCache.key_for(inputs)
@@ -3109,7 +3110,7 @@ func _compiled_key() -> String:
 	inputs.append(photo_home_plan)
 	inputs.append(OS.get_cmdline_user_args().has("--monte-pila-pilot"))
 	for path in ["res://city_palette_batch.gd","res://cuba_world.gd","res://tejas_facade_plan.gd","res://tejas_opposite_facade.gd","res://monte_pila_matadero_facades.gd","res://data/monte_pila_matadero_profiles.json","res://real_facades.gd","res://city_parks.gd","res://latino_stadium.gd","res://havana_textures.gd","res://city_world.gd","res://city_compiled_cache.gd"]:
-		var digest := FileAccess.get_sha256(path)
+		var digest := GeometryFingerprint.source_digest(path)
 		if digest.is_empty(): return ""
 		inputs.append(digest)
 	return DerivedCache.key_for(inputs)
