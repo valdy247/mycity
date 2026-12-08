@@ -2019,7 +2019,7 @@ func _enter() -> void:
 	previous_first = game.first_person
 	game.first_person = false
 	game.player.global_position = ROOM+Vector3(-.7,.86,4.85)
-	game.player.velocity = Vector3.ZERO
+	game.settle_protagonist()
 	game.yaw = 0.0
 	game.pitch = -.12
 	game.pivot.rotation = Vector3(game.pitch,game.yaw,0)
@@ -2075,7 +2075,7 @@ func _exit() -> void:
 	inside = false
 	_stop_home_paint()
 	game.player.global_position = destination
-	game.player.velocity = Vector3.ZERO
+	game.settle_protagonist()
 	if game.yordi_mission!=null: game.yordi_mission.on_home_exit()
 	game.yaw = atan2(basis.z.x,basis.z.z)+PI
 	game.pitch = -.12

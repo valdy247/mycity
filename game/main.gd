@@ -1992,6 +1992,16 @@ func _make_cartoon_avatar() -> void:
 	_sphere(avatar,"Nose",Vector3(0,.548,.152),Vector3(.046,.069,.058),skin)
 	_sphere(avatar,"Mouth",Vector3(0,.479,.151),Vector3(.065,.012,.012),_material(Color("#996e5c")))
 
+# Stop the movement state separately from the camera and story state.
+# A scripted position change is never a walking animation.
+func settle_protagonist(delta: float = .016) -> void:
+	if is_instance_valid(player): player.velocity = Vector3.ZERO
+	if is_instance_valid(mixamo_visual):
+		mixamo_visual.stop_locomotion()
+	else:
+		avatar_stride_weight = 0.0
+		_animate_avatar(delta,0.0)
+
 func _animate_avatar(delta: float, speed: float) -> void:
 	var moving := speed > 0.1 and player.is_on_floor()
 	var strength := lerpf(.45,.86,smoothstep(2.0,8.0,speed))
@@ -2601,14 +2611,24 @@ func _physics_process(delta: float) -> void:
 		started = Time.get_ticks_usec()
 		var before_story_move: Vector3 = player.global_position
 		arrival_story.tick(delta)
-		if not arrival_story.cinematic() and not (garage!=null and (garage.dining_seated or not garage.bath_mode.is_empty())):
-			var displacement: Vector3 = player.global_position-before_story_move
-			displacement.y = 0.0
-			var actual_speed := displacement.length()/maxf(delta,.0001) if displacement.length()<1.0 else 0.0
-			if actual_speed>.12: avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(displacement.x,displacement.z),minf(delta*13.0,1.0))
-			if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,actual_speed,true)
-			elif arrival_story.phase=="unload": _animate_avatar(delta,actual_speed)
-			avatar.visible = not first_person and arm.get_hit_length()>.52
+		var special_pose := garage!=null and (garage.dining_seated or not garage.bath_mode.is_empty())
+		var hygiene_pose := arrival_story.phase=="morning" and is_instance_valid(arrival_story.morning) and arrival_story.morning.hygiene_real and arrival_story.morning.phase in ["brushing","washing"]
+		if not special_pose and not hygiene_pose:
+			if arrival_story.cinematic():
+				# Previously the last Walk/Run clip kept looping because this
+				# branch was skipped completely during cinematic phases.
+				settle_protagonist(delta)
+			else:
+				var displacement: Vector3 = player.global_position-before_story_move
+				displacement.y = 0.0
+				var commanded := Vector2(player.velocity.x,player.velocity.z).length()
+				var actual_speed := displacement.length()/maxf(delta,.0001) if displacement.length()<1.0 and commanded>.12 else 0.0
+				# Ignore teleports, collision corrections and doorway snaps.
+				if actual_speed>commanded+.75: actual_speed = 0.0
+				if actual_speed>.12: avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(displacement.x,displacement.z),minf(delta*13.0,1.0))
+				if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,actual_speed,true)
+				else: _animate_avatar(delta,actual_speed)
+				avatar.visible = not first_person and arm.get_hit_length()>.52
 		arrival_story.update_grip_animation(delta)
 		if arrival_story.phase=="morning" and is_instance_valid(arrival_story.morning):
 			arrival_story.morning.update_hygiene_animation(delta)

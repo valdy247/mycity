@@ -141,12 +141,23 @@ func tick(delta: float,speed: float,grounded: bool) -> void:
 		else:
 			next = "walk"
 			rate = clampf(speed/WALK_SPEED,.35,1.35)
-	if next!=current:
+	# The engine is authoritative: another action may have changed the clip
+	# while the cached locomotion state was still idle.
+	if next!=current or String(animator.assigned_animation)!=String(clips[next]) or not animator.is_playing():
 		animator.speed_scale = rate
 		animator.play(clips[next],.12)
 		current = next
 	else:
 		animator.speed_scale = move_toward(animator.speed_scale,rate,delta*5.0)
+
+# Call at teleports and when a cinematic takes ownership of movement.
+# Do not restart Idle every frame: allow its breathing cycle to continue.
+func stop_locomotion() -> void:
+	if not is_instance_valid(animator) or not clips.has("idle"): return
+	if current!="idle" or String(animator.assigned_animation)!=String(clips["idle"]) or not animator.is_playing():
+		animator.play(clips["idle"],.08)
+		current = "idle"
+	animator.speed_scale = 1.0
 
 func _exit_tree() -> void:
 	for i in range(proxy_meshes.size()):

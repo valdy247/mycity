@@ -461,17 +461,22 @@ func _open_visitor() -> void:
 	walk_index = 0
 
 func _walk_visitor(delta: float,speed: float=1.35) -> bool:
-	if walk_index>=visitor_path.size(): return true
+	if walk_index>=visitor_path.size():
+		actor.animate(delta,false)
+		return true
 	if actor.walk_to(visitor_path[walk_index],delta,speed):
 		walk_index += 1
-	return walk_index>=visitor_path.size()
+	if walk_index>=visitor_path.size():
+		actor.animate(delta,false)
+		return true
+	return false
 
 func _face_protagonist(delta: float,immediate: bool=false) -> void:
 	var d: Vector3 = actor.global_position-game.player.global_position
 	if d.x*d.x+d.z*d.z>.01:
 		game.avatar.rotation.y = lerp_angle(game.avatar.rotation.y,atan2(d.x,d.z),1.0 if immediate else minf(delta*7.0,1.0))
 	game.avatar.show()
-	if is_instance_valid(game.mixamo_visual): game.mixamo_visual.tick(delta,0.0,true)
+	game.settle_protagonist(delta)
 
 func _visitor_talk(delta: float) -> void:
 	_face_protagonist(delta)
