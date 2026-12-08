@@ -2,7 +2,8 @@ extends Node3D
 # Opt-in Mixamo pilot. The existing player collider and gameplay remain authoritative.
 const MODEL_PATH := "res://characters/local/mycity_v5.glb"
 const NEW_MODEL_PATH := "res://characters/local/fiesta/Protagonista_MyCity_12_Animaciones.fbx"
-const FACIAL_MODEL_PATH := "res://characters/local/fiesta/Protagonista_Facial_V3.fbx"
+const FACIAL_MODEL_PATH := "res://characters/local/fiesta/Protagonista_Facial_V4.fbx"
+const FACIAL_MODEL_V3_PATH := "res://characters/local/fiesta/Protagonista_Facial_V3.fbx"
 const FACIAL_MODEL_V2_PATH := "res://characters/local/fiesta/Protagonista_Facial_V2.fbx"
 const FACIAL_MODEL_V1_PATH := "res://characters/local/fiesta/Protagonista_Facial_V1.fbx"
 const REQUIRED := ["idle","walk","run","sprint","jump"]
@@ -22,6 +23,7 @@ var facial_available: bool = false
 
 static func preferred_model_path() -> String:
 	if FileAccess.file_exists(FACIAL_MODEL_PATH): return FACIAL_MODEL_PATH
+	if FileAccess.file_exists(FACIAL_MODEL_V3_PATH): return FACIAL_MODEL_V3_PATH
 	if FileAccess.file_exists(FACIAL_MODEL_V2_PATH): return FACIAL_MODEL_V2_PATH
 	if FileAccess.file_exists(FACIAL_MODEL_V1_PATH): return FACIAL_MODEL_V1_PATH
 	return NEW_MODEL_PATH
@@ -113,13 +115,35 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	animator.active = true
 	animator.play(clips["idle"])
 	current = "idle"
+	if model_path==FACIAL_MODEL_PATH: _configure_dental_material()
 	_configure_facial(actor)
-	if model_path in [FACIAL_MODEL_PATH,FACIAL_MODEL_V2_PATH,FACIAL_MODEL_V1_PATH]:
+	if model_path in [FACIAL_MODEL_PATH,FACIAL_MODEL_V3_PATH,FACIAL_MODEL_V2_PATH,FACIAL_MODEL_V1_PATH]:
 		var report: Dictionary = facial.facial_report()
 		if not bool(report.get("mouth_supported",false)) or not bool(report.get("smile_supported",false)) or not bool(report.get("blink_supported",false)):
 			push_warning("MyCity: el FBX facial no expone todos los controles esperados; revisa FACE AUDIT.")
 	print("MyCity: protagonista listo | ",model_path," | ",animator.get_animation_list())
 	return true
+
+# Enamel uses a dedicated surface, not the skin material. Preserve the
+# embedded color atlas and avoid bright, plastic-like specular highlights.
+func _configure_dental_material() -> void:
+	var surfaces: int = 0
+	for item in model.find_children("*","MeshInstance3D",true,false):
+		var mesh: MeshInstance3D = item as MeshInstance3D
+		if mesh.mesh==null: continue
+		for index in range(mesh.mesh.get_surface_count()):
+			var material: Material = mesh.get_active_material(index)
+			if not material is StandardMaterial3D: continue
+			if not material.resource_name.to_lower().contains("mycitydentalenamel"): continue
+			var enamel: StandardMaterial3D = material.duplicate() as StandardMaterial3D
+			enamel.roughness = .46
+			enamel.metallic = 0.0
+			enamel.metallic_specular = .24
+			enamel.emission_enabled = false
+			mesh.set_surface_override_material(index,enamel)
+			surfaces += 1
+	print("MyCity DENTAL: enamel surfaces=",surfaces)
+	if surfaces==0: push_warning("MyCity DENTAL: named enamel material not found; embedded atlas retained.")
 
 func _configure_facial(actor: Node3D) -> void:
 	var skeleton: Skeleton3D = null

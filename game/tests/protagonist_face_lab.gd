@@ -47,7 +47,7 @@ func _setup() -> void:
 	report["sha256"] = FileAccess.get_sha256(asset_path)
 	report["animations"] = Array(visual.animator.get_animation_list())
 	print("MyCity FACE AUDIT: ",JSON.stringify(report))
-	if asset_path in [Model.FACIAL_MODEL_PATH,Model.FACIAL_MODEL_V2_PATH,Model.FACIAL_MODEL_V1_PATH]:
+	if asset_path in [Model.FACIAL_MODEL_PATH,Model.FACIAL_MODEL_V3_PATH,Model.FACIAL_MODEL_V2_PATH,Model.FACIAL_MODEL_V1_PATH]:
 		for channel: String in ["jaw","smile","blink","brow","aa","ee","oo"]:
 			if not acting.supports_expression(channel):
 				push_error("MyCity FACE LAB: el importador no expone "+channel)
