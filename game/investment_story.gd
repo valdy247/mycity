@@ -1644,8 +1644,8 @@ func tick(delta: float) -> void:
 	# During the staged visit, the performers deliberately stand close
 	# enough to exchange cash. The usual 1.10 m guard repeatedly moved
 	# the guest away from the door before walk_to could finish.
-	var authored_visit := return_visit_camera or (phase=="outbound" and game.garage.inside)
-	var minimum := return_visit_minimum(authored_visit)
+	var authored_visit: bool = return_visit_camera or (phase=="outbound" and bool(game.garage.inside))
+	var minimum: float = return_visit_minimum(authored_visit)
 	if phase!="ride" and is_instance_valid(actor) and not actor.is_queued_for_deletion() and (actor_reposition_pending or (actor.visible and _actor_overlaps_player(actor.global_position,minimum))):
 		var safe := _separate_actor_position(actor.global_position)
 		if safe.is_finite():
