@@ -164,6 +164,10 @@ func _save() -> void:
 	story._save()
 
 func _set_phase(value: String,checkpoint: String = "") -> void:
+	if value!="dialogue" and is_instance_valid(actor):
+		var dialogue_visual: Node = actor.get_node_or_null("AlberticoHumanoid")
+		if is_instance_valid(dialogue_visual) and dialogue_visual.has_method("set_dialogue_speaking"):
+			dialogue_visual.call("set_dialogue_speaking",false)
 	if value!="table_carry" and is_instance_valid(actor):
 		actor.remove_meta("mycity_grip_prop")
 		actor.remove_meta("mycity_table_grip")
@@ -239,6 +243,10 @@ func _walk(delta: float) -> void:
 
 func _say(i: int) -> void:
 	line = i
+	if is_instance_valid(actor):
+		var dialogue_visual: Node = actor.get_node_or_null("AlberticoHumanoid")
+		if is_instance_valid(dialogue_visual) and dialogue_visual.has_method("set_dialogue_speaking"):
+			dialogue_visual.call("set_dialogue_speaking",String(LINES[i][0])=="Albertico")
 	if return_visit_camera and i in [1,2,3,4,5] and is_instance_valid(actor):
 		var shot := "wide" if i==1 else ("hero" if String(LINES[i][0])=="Tú" else "visitor")
 		visit_camera.cut(shot,game.player,actor,game.play_camera)
@@ -282,9 +290,9 @@ func _talk_tick(delta: float) -> void:
 		_face(speaker.global_position+Vector3.UP*(1.69 if speaker==actor else 1.45))
 		if speaker==actor:
 			var visual := actor.get_node_or_null("AlberticoHumanoid")
-			if is_instance_valid(visual) and visual.has_method("set_airport_face"):
-				var strength := absf(sin(clock*8.5))*.75 if String(LINES[line][0])=="Albertico" and speech_left>0.0 else 0.0
-				visual.call("set_airport_face",sin(clock*1.4)*.045,sin(clock*2.0)*.035,strength)
+			if is_instance_valid(visual) and visual.has_method("set_dialogue_speaking"):
+				var speaking_now: bool = String(LINES[line][0])=="Albertico" and speech_left>.35
+				visual.call("set_dialogue_speaking",speaking_now)
 		elif speaker==clerk:
 			var clerk_visual := clerk.get_node_or_null("MissionHumanoid")
 			if is_instance_valid(clerk_visual) and clerk_visual.has_method("set_airport_face"):

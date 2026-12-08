@@ -4,9 +4,9 @@ extends "res://party_mixamo.gd"
 var person: Node3D
 var rig: Skeleton3D
 var joints: Dictionary = {}
-var face_yaw := 0.0
-var face_pitch := 0.0
-var speaking := 0.0
+var dialogue_hold: float = 0.0
+const DIALOGUE_HOLD_SECONDS: float = .50
+const TALK_PLAYBACK_RATE: float = .80
 var clock := 0.0
 var prior := Vector3.INF
 var stopped_time := 0.0
@@ -51,10 +51,16 @@ func set_walking(value: bool,speed_scale: float=1.0) -> void:
 	requested_speed = speed_scale
 	if initialized and not value and current=="walk": play_motion("idle",1.0)
 
-func set_airport_face(yaw: float,pitch: float,strength: float) -> void:
-	face_yaw = yaw
-	face_pitch = pitch
-	speaking = strength
+# Dialogue state is binary, not a sinusoidal proxy for speech volume.
+# Refresh the short lease while the line is active; clear it immediately
+# when another character speaks. The lease also prevents stale Talk on exit.
+func set_dialogue_speaking(active: bool) -> void:
+	dialogue_hold = DIALOGUE_HOLD_SECONDS if active else 0.0
+
+func set_airport_face(_yaw: float,_pitch: float,strength: float) -> void:
+	# Compatibility for older controllers. Never layer head rotations onto
+	# this native animation, or use low instantaneous strength to restart it.
+	if strength>.05: set_dialogue_speaking(true)
 
 func _bone(key: String) -> int:
 	var target := key.to_lower()
@@ -123,10 +129,11 @@ func _process(delta: float) -> void:
 	# The approved asset has real Talk and Sitting clips, unlike the old pilot.
 	if in_seat: play_motion("sitting",1.0)
 	elif walking: play_motion("walk",requested_speed)
-	elif speaking>.05 and not holding: play_motion("talk",1.0)
+	elif dialogue_hold>0.0 and not holding: play_motion("talk",TALK_PLAYBACK_RATE)
 	else: play_motion("idle",1.0)
 	cash_grip.restore_pose()
 	animator.advance(delta)
+	dialogue_hold = maxf(0.0,dialogue_hold-delta)
 	if not is_instance_valid(rig): return
 	rig.force_update_all_bone_transforms()
 	var forward := person.global_basis.z.normalized()
@@ -154,10 +161,5 @@ func _process(delta: float) -> void:
 				_grip_pair(carried.to_global(Vector3(-.25,0,-.07)),carried.to_global(Vector3(.25,0,-.07)))
 			# Cash is solved after animation sampling by InvestmentStory.
 
-	# Preserve the authored Talk clip. Only add a subtle head gesture while idle.
-	var head := _bone("Head")
-	if head>=0 and current=="idle" and not in_seat:
-		var rotation := rig.get_bone_pose_rotation(head)
-		rig.set_bone_pose_rotation(head,(rotation*Quaternion(Vector3.UP,face_yaw)*Quaternion(Vector3.RIGHT,face_pitch)).normalized())
-	# Speech setters are refreshed by the dialogue controller only.
-	speaking = move_toward(speaking,0.0,delta*5.0)
+	# Native Talk already contains head, spine and arm gestures.
+	# Do not accumulate additional rotations on top of Idle or Talk.

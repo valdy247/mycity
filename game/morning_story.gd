@@ -473,10 +473,11 @@ func _visitor_talk(delta: float) -> void:
 	var d: Vector3 = game.player.global_position-actor.global_position
 	actor.rotation.y = lerp_angle(actor.rotation.y,atan2(d.x,d.z),minf(delta*5.0,1.0))
 	_face(actor.global_position+Vector3.UP*1.69)
-	var talking := line>=2 and line<LINES.size() and String(LINES[line][0])=="Albertico"
-	if is_instance_valid(visitor_visual) and visitor_visual.has_method("set_airport_face"):
-		visitor_visual.call("set_airport_face",sin(clock*1.4)*.045,sin(clock*2.0)*.035,absf(sin(clock*8.5))*.75 if talking else 0.0)
-	actor.arms[1].rotation.x = lerpf(actor.arms[1].rotation.x,-.35+.12*sin(clock*6.0) if talking else 0.0,minf(delta*5.0,1.0))
+	var talking: bool = line>=2 and line<LINES.size() and String(LINES[line][0])=="Albertico" and speech_left>.38
+	if is_instance_valid(visitor_visual) and visitor_visual.has_method("set_dialogue_speaking"):
+		visitor_visual.call("set_dialogue_speaking",talking)
+	else:
+		actor.arms[1].rotation.x = lerpf(actor.arms[1].rotation.x,-.35+.12*sin(clock*6.0) if talking else 0.0,minf(delta*5.0,1.0))
 
 func _prepare_luggage_grips() -> void:
 	var grips: Array[Node3D] = []

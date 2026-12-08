@@ -38,6 +38,30 @@ func _run() -> void:
 		quit(1)
 		return
 	actor.animate(.016,false)
+	# Continuous speech must never alternate Talk and Idle mid-line.
+	for frame in range(120):
+		visual.set_dialogue_speaking(true)
+		visual._process(.016)
+		if visual.current!="talk":
+			push_error("Talk interrupted during a continuous line")
+			quit(1)
+			return
+	visual.set_dialogue_speaking(false)
+	visual._process(.016)
+	if visual.current!="idle":
+		push_error("Listener must return to Idle")
+		quit(1)
+		return
+	# A prop handover overrides Talk so that the IK owns the hands.
+	actor.set_meta("mycity_money_prop",true)
+	visual.set_dialogue_speaking(true)
+	visual._process(.016)
+	if visual.current!="idle":
+		push_error("Talk must not override the cash pose")
+		quit(1)
+		return
+	actor.remove_meta("mycity_money_prop")
+	visual.set_dialogue_speaking(false)
 	var grip = visual.cash_grip
 	if not grip.ready_for(actor):
 		push_error("Monarca V5 must expose an articulated right palm for cash")
