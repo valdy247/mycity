@@ -2,6 +2,7 @@ extends Node3D
 # Opt-in Mixamo pilot. The existing player collider and gameplay remain authoritative.
 const MODEL_PATH := "res://characters/local/mycity_v5.glb"
 const NEW_MODEL_PATH := "res://characters/local/fiesta/Protagonista_MyCity_12_Animaciones.fbx"
+const FACIAL_MODEL_PATH := "res://characters/local/fiesta/Protagonista_Facial_V1.fbx"
 const REQUIRED := ["idle","walk","run","sprint","jump"]
 const OPTIONAL := ["sit","punch","boxing_1","boxing_2","kick_1","kick_2","kiss"]
 const WALK_SPEED := 1.65
@@ -16,6 +17,10 @@ var model: Node3D
 const Acting = preload("res://dialogue_acting.gd")
 var facial := Acting.new()
 var facial_available: bool = false
+
+static func preferred_model_path() -> String:
+	if FileAccess.file_exists(FACIAL_MODEL_PATH): return FACIAL_MODEL_PATH
+	return NEW_MODEL_PATH
 
 func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	if not FileAccess.file_exists(model_path):
@@ -105,6 +110,10 @@ func attach(actor: Node3D, model_path: String = MODEL_PATH) -> bool:
 	animator.play(clips["idle"])
 	current = "idle"
 	_configure_facial(actor)
+	if model_path==FACIAL_MODEL_PATH:
+		var report: Dictionary = facial.facial_report()
+		if not bool(report.get("mouth_supported",false)) or not bool(report.get("smile_supported",false)) or not bool(report.get("blink_supported",false)):
+			push_warning("MyCity: el FBX facial no expone todos los controles esperados; revisa FACE AUDIT.")
 	print("MyCity: protagonista listo | ",model_path," | ",animator.get_animation_list())
 	return true
 

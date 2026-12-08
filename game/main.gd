@@ -661,11 +661,17 @@ func _make_player() -> void:
 	var party_qa := OS.get_cmdline_user_args().has("--test-fiesta-v5")
 	# Prefer the new protagonist wherever the third-person player is used.
 	# Leave the existing models on disk as a reversible fallback.
-	if not OS.get_cmdline_user_args().has("--classic-people") and FileAccess.file_exists(MixamoVisual.NEW_MODEL_PATH):
-		var new_candidate := MixamoVisual.new()
-		new_candidate.name = "MixamoProtagonist"
-		if new_candidate.attach(avatar,MixamoVisual.NEW_MODEL_PATH): mixamo_visual = new_candidate
-		else: new_candidate.free()
+	if not OS.get_cmdline_user_args().has("--classic-people"):
+		# Prefer the facial variant; preserve the original as a reversible fallback.
+		for model_path: String in [MixamoVisual.preferred_model_path(),MixamoVisual.NEW_MODEL_PATH]:
+			if not FileAccess.file_exists(model_path): continue
+			var new_candidate := MixamoVisual.new()
+			new_candidate.name = "MixamoProtagonist"
+			if new_candidate.attach(avatar,model_path):
+				mixamo_visual = new_candidate
+				break
+			new_candidate.free()
+			if model_path==MixamoVisual.NEW_MODEL_PATH: break
 	if mixamo_visual==null and (party_qa or OS.get_cmdline_user_args().has("--mixamo-v5")):
 		var candidate := MixamoVisual.new()
 		candidate.name = "MixamoProtagonist"

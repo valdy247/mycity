@@ -21,7 +21,7 @@ func _initialize() -> void:
 	call_deferred("_setup")
 
 func _setup() -> void:
-	asset_path = Model.NEW_MODEL_PATH
+	asset_path = Model.preferred_model_path()
 	if not FileAccess.file_exists(asset_path):
 		push_error("MyCity FACE LAB: falta "+asset_path)
 		quit(1)
@@ -47,6 +47,10 @@ func _setup() -> void:
 	report["sha256"] = FileAccess.get_sha256(asset_path)
 	report["animations"] = Array(visual.animator.get_animation_list())
 	print("MyCity FACE AUDIT: ",JSON.stringify(report))
+	if asset_path==Model.FACIAL_MODEL_PATH:
+		for channel: String in ["jaw","smile","blink","brow","aa","ee","oo"]:
+			if not acting.supports_expression(channel):
+				push_error("MyCity FACE LAB: el importador no expone "+channel)
 	if OS.get_cmdline_user_args().has("--audit-only"):
 		quit()
 		return
