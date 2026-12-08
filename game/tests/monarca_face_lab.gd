@@ -98,11 +98,11 @@ func _process(delta: float) -> bool:
 	var kind: String = CHANNELS[segment]
 	var t: float = fposmod(clock,2.6)
 	var weight: float = smoothstep(.15,.65,t)*(1.0-smoothstep(1.85,2.35,t))
-	var channels: Dictionary = report.get("mapped_channels",{})
-	var supported: bool = kind=="neutral" or channels.has(kind) or (kind=="jaw" and bool(report.get("mouth_supported",false)))
+	var supported: bool = acting.supports_expression(kind)
 	if supported and kind!="neutral": acting.preview_expression(kind,weight)
 	var status: String = "control disponible" if supported else "sin control facial"
-	label.text = "MYCITY / MONARCA V5 · PRUEBA FACIAL\n"+kind.to_upper()+" · "+status+"\nCada expresión se aísla durante 2,6 s.\nESC: cerrar"
+	if supported and kind in ["aa","ee","oo"] and acting.has_jaw_shape: status = "expresión compuesta"
+	label.text = "MYCITY / "+asset_path.get_file()+" · PRUEBA FACIAL\n"+kind.to_upper()+" · "+status+"\nCada expresión se aísla durante 2,6 s.\nESC: cerrar"
 	if Input.is_key_pressed(KEY_ESCAPE):
 		quit()
 	return false

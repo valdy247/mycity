@@ -26,12 +26,17 @@ func _run() -> void:
 		push_error("Wrong Monarca asset or missing native Talk animation")
 		quit(1)
 		return
-	if visual.asset_path==Visual.MONARCA_FACE:
+	if visual.asset_path in [Visual.MONARCA_FACE,Visual.MONARCA_FACE_V1]:
 		var face: Dictionary = visual.acting.facial_report()
 		if not bool(face.mouth_supported) or not bool(face.blink_supported) or not bool(face.smile_supported) or not bool(face.brow_supported):
 			push_error("Facial V1 must expose mouth, eyelids, smile and brow controls")
 			quit(1)
 			return
+		for vowel: String in ["aa","ee","oo"]:
+			if not visual.acting.supports_expression(vowel):
+				push_error("Missing composed vowel "+vowel)
+				quit(1)
+				return
 	preload("res://city_human_visual.gd").watch(actor)
 	await process_frame
 	await process_frame

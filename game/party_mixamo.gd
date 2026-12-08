@@ -10,13 +10,16 @@ var stop_time := 0.0
 var walk_rate := 1.0
 var asset_name := ""
 var asset_path := ""
-const MONARCA_FACE := "res://characters/local/fiesta/monarca_facial_v1.glb"
+const MONARCA_FACE := "res://characters/local/fiesta/monarca_facial_v2.glb"
+const MONARCA_FACE_V1 := "res://characters/local/fiesta/monarca_facial_v1.glb"
 # Each imported sitting clip has a different measured shoe-to-floor offset.
 const SEAT_LIFT := {"invitado_01":.011,"invitado_02":.031,"invitada_03":.053}
 const HEIGHT_FIX := {"daniel":1.05}
 
 static func resolve_asset_path(asset: String) -> String:
-	if asset=="monarca" and FileAccess.file_exists(MONARCA_FACE): return MONARCA_FACE
+	if asset=="monarca":
+		if FileAccess.file_exists(MONARCA_FACE): return MONARCA_FACE
+		if FileAccess.file_exists(MONARCA_FACE_V1): return MONARCA_FACE_V1
 	return DIR+asset+".glb"
 
 func attach(actor: Node3D,asset: String,sit: bool = false) -> bool:

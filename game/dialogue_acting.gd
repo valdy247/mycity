@@ -104,7 +104,24 @@ func facial_report() -> Dictionary:
 
 # Diagnostic only: exaggerate one isolated channel so that lack of actual
 # mesh deformation cannot be mistaken for subtle dialogue animation.
+func supports_expression(kind: String) -> bool:
+	if kind=="neutral": return true
+	var channels: Dictionary = facial_report().get("mapped_channels",{})
+	if kind=="jaw" or kind=="aa":
+		return channels.has(kind) or has_jaw_shape or bones.has("jaw") or bones.has("lowerjaw") or channels.has("aa")
+	if kind=="ee": return channels.has("ee") or (has_jaw_shape and channels.has("wide"))
+	if kind=="oo": return channels.has("oo") or (has_jaw_shape and channels.has("round"))
+	return channels.has(kind)
+
 func preview_expression(kind: String,weight: float) -> void:
+	if has_jaw_shape and kind in ["aa","ee","oo"]:
+		_shape("jaw",weight*(1.0 if kind=="aa" else (.42 if kind=="ee" else .58)))
+		if kind=="ee": _shape("wide",weight*.8)
+		elif kind=="oo": _shape("round",weight*.85)
+		return
+	if kind=="aa" and not has_mouth_shape:
+		preview_expression("jaw",weight)
+		return
 	if kind=="jaw" and not has_jaw_shape:
 		if has_mouth_shape:
 			_shape("aa",weight)
