@@ -2594,6 +2594,7 @@ func _physics_process(delta: float) -> void:
 			if is_instance_valid(mixamo_visual): mixamo_visual.tick(delta,actual_speed,true)
 			elif arrival_story.phase=="unload": _animate_avatar(delta,actual_speed)
 			avatar.visible = not first_person and arm.get_hit_length()>.52
+		arrival_story.update_grip_animation(delta)
 		_record_city_cost("arrival_story",started)
 		return
 	if _hold_story_input(): return

@@ -54,6 +54,8 @@ var arrival_wait := 0.0
 var carry := -1
 const CarryGrip = preload("res://carry_grip.gd")
 var carry_grip := CarryGrip.new()
+var grip_manual_animation := false
+var grip_weight := 0.0
 const BAG_HANDLE := Vector3(0,.506,0)
 var dropped: Array = [false,false]
 var look := Vector2.ZERO
@@ -673,6 +675,30 @@ func _lower_bag(i: int) -> void:
 	_save()
 	busy = false
 	if dropped[0] and dropped[1]: _begin_fare()
+
+# Only take ownership of animation sampling while a bag is in the hand.
+# The airport uses the same advance-then-pose order.
+func update_grip_animation(delta: float) -> void:
+	var visual: Node = game.mixamo_visual
+	if not is_instance_valid(visual) or not is_instance_valid(visual.animator):
+		grip_manual_animation = false
+		return
+	var animator: AnimationPlayer = visual.animator
+	var attached := false
+	if phase=="unload" and carry>=0 and carry<bags.size():
+		attached = is_instance_valid(bags[carry]) and bags[carry].get_parent()==game.avatar
+	carry_grip.restore_pose()
+	if attached:
+		if not grip_manual_animation:
+			animator.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			grip_manual_animation = true
+		animator.advance(delta)
+		grip_weight = move_toward(grip_weight,1.0,delta*10.0)
+		carry_grip.pose_hand(game.avatar,grip_weight)
+	elif grip_manual_animation:
+		animator.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+		grip_manual_animation = false
+		grip_weight = 0.0
 
 func _sync_carried_bag() -> void:
 	if busy or carry<0 or phase!="unload" or carry>=bags.size(): return

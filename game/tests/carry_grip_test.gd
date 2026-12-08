@@ -29,5 +29,12 @@ func _run() -> void:
 		push_error("Suitcase must follow animated hand and remain upright")
 		quit(1)
 		return
+	# A rig without finger bones must retain the wrist fallback and never fail.
+	grip.pose_hand(avatar,1.0)
+	grip.restore_pose()
+	if not (grip.held_transform(avatar,null,handle)*handle).is_equal_approx(second*handle):
+		push_error("Restoring a grip must preserve the animated hand")
+		quit(1)
+		return
 	print("Carry grip regression: OK")
 	quit()

@@ -5,6 +5,8 @@ var rig: Skeleton3D
 var hand := -1
 var forearm := -1
 var finger := -1
+var digits: Dictionary = {}
+var original_rotations: Dictionary = {}
 
 func _matches(label: String, aliases: Array) -> bool:
 	var name := label.to_lower().replace("_","").replace(".","").replace(":","")
@@ -17,6 +19,8 @@ func _find_hand(avatar: Node3D) -> void:
 	hand = -1
 	forearm = -1
 	finger = -1
+	digits.clear()
+	original_rotations.clear()
 	for node in avatar.find_children("*","Skeleton3D",true,false):
 		var candidate := node as Skeleton3D
 		var wrist := -1
@@ -32,6 +36,12 @@ func _find_hand(avatar: Node3D) -> void:
 		hand = wrist
 		forearm = elbow
 		finger = knuckle
+		for i in range(rig.get_bone_count()):
+			var label := String(rig.get_bone_name(i))
+			for digit: String in ["index","middle","ring","pinky","thumb"]:
+				for segment in range(1,5):
+					var suffix := digit+str(segment)
+					if _matches(label,["righthand"+suffix,"right"+suffix]): digits[suffix] = i
 		return
 
 func _joint(index: int) -> Vector3:
@@ -45,7 +55,7 @@ func held_transform(avatar: Node3D,proxy: Node3D,handle: Vector3) -> Transform3D
 		# Use the palm rather than the wrist; imported models may have
 		# different bone scales and finger naming conventions.
 		if finger>=0:
-			grip = grip.lerp(_joint(finger),.65)
+			grip = grip.lerp(_joint(finger),.86)
 		elif forearm>=0:
 			grip += (grip-_joint(forearm)).normalized()*.045
 	elif is_instance_valid(proxy):
@@ -54,3 +64,79 @@ func held_transform(avatar: Node3D,proxy: Node3D,handle: Vector3) -> Transform3D
 	# with the avatar. Never inherit bone scaling or wrist-roll jitter.
 	var orientation := Basis(Vector3.UP,avatar.global_rotation.y+PI*.5)
 	return Transform3D(orientation,grip-orientation*handle)
+
+# Restore the sampled animation before advancing it again. In particular,
+# idle/walk clips may not key every finger, so never accumulate corrections.
+func restore_pose() -> void:
+	if is_instance_valid(rig):
+		for index in original_rotations:
+			rig.set_bone_pose_rotation(int(index),original_rotations[index])
+	original_rotations.clear()
+
+func _rotate(index: int,correction: Quaternion) -> void:
+	if not original_rotations.has(index):
+		original_rotations[index] = rig.get_bone_pose_rotation(index)
+	rig.set_bone_pose_rotation(index,(rig.get_bone_pose_rotation(index)*correction).normalized())
+	rig.force_update_all_bone_transforms()
+
+func _world_basis(index: int) -> Basis:
+	return (rig.global_basis*rig.get_bone_global_pose(index).basis).orthonormalized()
+
+func _aim(index: int,child: int,direction: Vector3,weight: float) -> void:
+	if index<0 or child<0: return
+	var current_dir := _joint(child)-_joint(index)
+	if current_dir.length_squared()<.000001 or direction.length_squared()<.000001: return
+	var inverse := _world_basis(index).inverse()
+	var from := (inverse*current_dir.normalized()).normalized()
+	var target := (inverse*direction.normalized()).normalized()
+	_rotate(index,Quaternion.IDENTITY.slerp(Quaternion(from,target),weight))
+
+# Same wrist twist and phalanx approach as the airport protagonist, but
+# expressed in world coordinates so it works with the city avatar's basis.
+func pose_hand(avatar: Node3D,weight: float) -> void:
+	restore_pose()
+	if not is_instance_valid(rig) or hand<0: _find_hand(avatar)
+	if not is_instance_valid(rig) or hand<0 or finger<0: return
+	var palm := Vector3.DOWN
+	var bar := (Basis(Vector3.UP,avatar.global_rotation.y+PI*.5).x).normalized()
+	var index: int = int(digits.get("index1",-1))
+	var pinky: int = int(digits.get("pinky1",-1))
+	_aim(hand,finger,palm,weight)
+	# Use the actual palm axis while blending into the grasp.
+	palm = (_joint(finger)-_joint(hand)).normalized()
+	if palm.length_squared()<.001: return
+	if index>=0 and pinky>=0:
+		var across := _joint(pinky)-_joint(index)
+		across = (across-palm*across.dot(palm)).normalized()
+		var target := (bar-palm*bar.dot(palm)).normalized()
+		if across.length_squared()>.001 and target.length_squared()>.001:
+			if across.dot(target)<0.0: target = -target
+			var twist := atan2(palm.dot(across.cross(target)),across.dot(target))
+			var axis := (_world_basis(hand).inverse()*palm).normalized()
+			_rotate(hand,Quaternion(axis,twist*weight))
+	# Curl toward the palm, rather than using a fixed world-side sign.
+	# The thumb identifies the radial edge; a cross-product gives the
+	# palm normal. Choose the inward-facing normal for the right hand.
+	var curl := -avatar.global_basis.x.normalized()
+	var thumb: int = int(digits.get("thumb1",-1))
+	if index>=0 and pinky>=0:
+		var span := (_joint(pinky)-_joint(index)).normalized()
+		var normal := palm.cross(span).normalized()
+		if normal.length_squared()>.001:
+			if normal.dot(curl)<0.0: normal = -normal
+			curl = normal
+	for digit: String in ["index","middle","ring","pinky"]:
+		for segment in range(1,4):
+			var bone: int = int(digits.get(digit+str(segment),-1))
+			var child: int = int(digits.get(digit+str(segment+1),-1))
+			if child<0 and bone>=0:
+				var children := rig.get_bone_children(bone)
+				if not children.is_empty(): child = children[0]
+			if bone<0 or child<0: continue
+			var desired := palm*.75+curl*.66
+			if segment==2: desired = curl
+			elif segment==3: desired = curl*.48-palm*.87
+			_aim(bone,child,desired,weight)
+	var thumb_next: int = int(digits.get("thumb2",-1))
+	if thumb>=0 and thumb_next>=0:
+		_aim(thumb,thumb_next,(palm*.65-curl*.60).normalized(),weight*.65)
