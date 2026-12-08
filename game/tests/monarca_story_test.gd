@@ -2,6 +2,7 @@ extends SceneTree
 const Person = preload("res://street_person.gd")
 const Visual = preload("res://characters/monarca/monarca_story_visual.gd")
 const Start = preload("res://chapter_start.gd")
+const CashGrip = preload("res://cash_grip.gd")
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -37,6 +38,24 @@ func _run() -> void:
 		quit(1)
 		return
 	actor.animate(.016,false)
+	var grip = visual.cash_grip
+	if not grip.ready_for(actor):
+		push_error("Monarca V5 must expose an articulated right palm for cash")
+		quit(1)
+		return
+	var direction := Vector3.FORWARD
+	var target: Vector3 = grip.offer_point(actor,direction)
+	var pose: Transform3D = grip.pose_cash(actor,target,direction)
+	if not pose.origin.is_finite() or pose.basis.y.dot(Vector3.UP)<.65:
+		push_error("Cash must rest on an upward-facing palm")
+		quit(1)
+		return
+	var wrist: Vector3 = grip.rig.to_global(grip.rig.get_bone_global_pose(grip.hand).origin)
+	if (pose.origin-wrist).dot(pose.basis.y)<CashGrip.THICKNESS*.5:
+		push_error("Banknotes intersect the wrist instead of resting on the palm")
+		quit(1)
+		return
+	grip.restore_pose()
 	var data := Start.preview_life("return_door")
 	if visual.walking or not Start.valid("return_door") or data.adaptation.investment_stage!="return_door":
 		quit(1)

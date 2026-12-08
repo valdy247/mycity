@@ -14,6 +14,8 @@ var initialized := false
 var walking := false
 var requested_speed := 1.0
 const APPROVED_ASSET := "monarca"
+const CashGrip = preload("res://cash_grip.gd")
+var cash_grip := CashGrip.new()
 
 func install(actor: Node3D) -> bool:
 	person = actor
@@ -123,6 +125,7 @@ func _process(delta: float) -> void:
 	elif walking: play_motion("walk",requested_speed)
 	elif speaking>.05 and not holding: play_motion("talk",1.0)
 	else: play_motion("idle",1.0)
+	cash_grip.restore_pose()
 	animator.advance(delta)
 	if not is_instance_valid(rig): return
 	rig.force_update_all_bone_transforms()
@@ -147,12 +150,9 @@ func _process(delta: float) -> void:
 		else:
 			var raw_carried: Variant = person.get("carried")
 			var carried: Node3D = raw_carried as Node3D if is_instance_valid(raw_carried) else null
-			var raw_money: Variant = person.get_meta("mycity_money_prop") if person.has_meta("mycity_money_prop") else null
-			var money: Node3D = raw_money as Node3D if is_instance_valid(raw_money) else null
 			if is_instance_valid(carried):
 				_grip_pair(carried.to_global(Vector3(-.25,0,-.07)),carried.to_global(Vector3(.25,0,-.07)))
-			elif is_instance_valid(money):
-				_reach("Right",money.global_position+Vector3.DOWN*.035)
+			# Cash is solved after animation sampling by InvestmentStory.
 
 	# Preserve the authored Talk clip. Only add a subtle head gesture while idle.
 	var head := _bone("Head")
